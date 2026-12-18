@@ -1,31 +1,15 @@
 #pragma once
-#include <stdint.h>
+#include "imu.h"
 
+namespace imu {
 struct Raw3 {
     int16_t x, y, z;
 };
-struct Vec3 {
-    float x, y, z;
-};
-struct Quaternion {
-    float w, x, y, z;
-};
+void parse_fifo(const uint8_t *words);
 
-// 读取者在同一中断中取一次指针并使用。主线程是唯一写入者。
-struct SixAxis {
-    uint64_t ticks;
-    uint32_t published;
-    Vec3 accel, gyro;
-};
-struct Fusion {
-    uint64_t ticks;
-    uint32_t published;
-    Quaternion q;
-    Vec3 gravity, bias;
-};
-extern const SixAxis *volatile latest_axes;
-extern const Fusion *volatile latest_fusion;
-
+#if TELEMETRY
+extern int8_t fine;
+extern uint32_t slot_ticks;
 struct Timing {
     uint32_t sum, peak;
     void add(uint32_t cycles) {
@@ -39,11 +23,13 @@ struct Stats {
     uint32_t period, idle, stack;
     Timing transfer, timer, dma, parse, response;
     uint32_t irq_count, scheduled, busy_end;
+    uint32_t step, divider, words, split_axes, split_fusion;
+    uint32_t misses, busy_skips, full_skips, overlap, queued, load_irqs;
 };
 extern Stats *stats;
-extern int8_t fine;
-void parse_fifo(const uint8_t *words);
 void trace(const SixAxis &sample, Raw3 accel, Raw3 gyro);
 void trace(const Fusion &sample, const uint16_t xyz[3], Raw3 gravity, Raw3 bias);
 void clock_pair(uint32_t ticks, uint32_t cycles);
 void report();
+#endif
+} // namespace imu

@@ -74,13 +74,13 @@ async function update(){
     vector('g',d[2].slice(7,10));vector('bias',d[2].slice(10))
     put('at',stamp(d[1]));put('ft',stamp(d[2]))
     put('norm',Math.hypot(...a).toFixed(3)+' m/s²')
-    put('axes',axes+' Hz');put('fusion',fusion+' Hz');put('rate','DMA '+bursts+' 次/s')
+    put('axes',axes+' Hz');put('fusion',fusion+' Hz');put('rate','DMA '+bursts+' 次/s × '+d.status.words+' 字')
     const cpu=(100*(1-idle/period)).toFixed(2)
-    put('perf','CPU '+cpu+'% · 栈峰值 '+stack+' B · RTT '+(bytes/1000).toFixed(2)+' KB/s'+
+    put('perf','CPU '+cpu+'%'+(stack?' · 栈峰值 '+stack+' B':'')+' · RTT '+(bytes/1000).toFixed(2)+' KB/s'+
         (irq_count?' · 中断体 '+(100*(timer+dma)/period).toFixed(2)+'% · DMA '+(transfer/bursts/64).toFixed(2)+' µs':''))
     put('ages',ages.every(x=>x!==null)?'估计发布时差 · 六轴 '+Math.round(ages[0])+' µs · SFLP '+Math.round(ages[1])+' µs':'')
     put('fifo','FIFO 最近 / 峰值 '+level+' / '+backlog+' 字 · 溢出 '+overflow+' · 补读 '+extra)
-    put('errors','本秒间隔异常 '+gaps+' · 残缺 '+incomplete+' · 采集错误 '+errors+' · RTT 丢弃 '+dropped)
+    put('errors','本秒间隔异常 '+gaps+' · 残缺 '+incomplete+' · 采集错误 '+errors+' · 跳过 '+(d.status.busy_skips+d.status.full_skips)+' · RTT 丢弃 '+dropped)
     put('clock','FINE '+fine+' · '+us.toFixed(4)+' µs/tick')
   }catch{live(false)}
 }

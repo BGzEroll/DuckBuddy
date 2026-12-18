@@ -1,11 +1,12 @@
 #include "stream.h"
 #include "stm32g031xx.h"
-#include <math.h>
 #include <string.h>
 
-int8_t fine;
-const SixAxis *volatile latest_axes;
-const Fusion *volatile latest_fusion;
+namespace imu {
+static const SixAxis *volatile latest_axes;
+static const Fusion *volatile latest_fusion;
+const SixAxis *get_axes() { return latest_axes; }
+const Fusion *get_fusion() { return latest_fusion; }
 
 namespace {
 struct Slot {
@@ -42,65 +43,100 @@ Vec3 scale(Raw3 v, float k) { return {scaled(v.x, k), scaled(v.y, k), scaled(v.z
 
 // SFLP 的有限 binary16 分量均可精确扩展到 binary32。
 float half(uint16_t h) {
-    unsigned exponent = (h >> 10) & 31;
-    if (!exponent) {
-        float v = (h & 1023) * 0x1p-24f;
-        return h & 0x8000 ? -v : v;
+    uint32_t bits = uint32_t(h & 0x8000) << 16;
+    unsigned exp = (h >> 10) & 31;
+    unsigned fraction = h & 1023;
+    if (exp) {
+        bits |= ((exp + 112) << 23) | (fraction << 13);
+    } else if (fraction) {
+        // binary16 次正规数的值是 fraction × 2^-24。
+        unsigned top = 31 - __builtin_clz(fraction);
+        bits |= ((103 + top) << 23) | ((fraction << (23 - top)) & 0x7fffff);
     }
-    uint32_t bits = (uint32_t(h & 0x8000) << 16) | ((exponent + 112) << 23) | (uint32_t(h & 1023) << 13);
-    float v;
-    memcpy(&v, &bits, 4);
-    return v;
+    float value;
+    memcpy(&value, &bits, 4);
+    return value;
 }
 
-Quaternion rotation(const uint16_t xyz[3]) {
-    static Quaternion last;
+// IEEE 754 逐位开方。这里的输入只有 +0 或正的正规数。
+// 每轮产生一位有效数。最终余数 > q 才向上舍入，平方根不会恰落在两值中点。
+float root(float value) {
+    uint32_t bits;
+    memcpy(&bits, &value, 4);
+    if (!bits) return 0;
+    int e = int(bits >> 23) - 127;
+    uint32_t rem = ((bits & 0x7fffff) | 0x800000) << (e & 1);
+    uint32_t q = 0;
+    for (uint32_t bit = 1u << 23; bit; bit >>= 1) {
+        uint32_t trial = 2 * q + bit;
+        if (rem >= trial) {
+            rem -= trial;
+            q += bit;
+        }
+        rem <<= 1;
+    }
+    bits = (uint32_t((e >> 1) + 126) << 23) + q + ((rem >> 1) > q);
+    memcpy(&value, &bits, 4);
+    return value;
+}
+
+Quaternion rotation(const uint16_t xyz[3], const Fusion *previous) {
     float x = half(xyz[0]), y = half(xyz[1]), z = half(xyz[2]);
     float norm2 = x * x + y * y + z * z;
     float w = 0;
     if (norm2 > 1) { // ST sflp2q：半精度舍入可能使向量超出单位球
-        float k = 1 / sqrtf(norm2);
+        float k = 1 / root(norm2);
         x *= k;
         y *= k;
         z *= k;
     } else {
-        w = sqrtf(1 - norm2);
+        w = root(1 - norm2);
     }
-    if (w * last.w + x * last.x + y * last.y + z * last.z < 0)
-        last = {-w, -x, -y, -z};
-    else
-        last = {w, x, y, z};
-    return last;
+    if (previous) {
+        const auto &last = previous->q;
+        if (w * last.w + x * last.x + y * last.y + z * last.z < 0) return {-w, -x, -y, -z};
+    }
+    return {w, x, y, z};
 }
 
 // 写入非活动槽，全部字段就绪后才切换单个对齐指针。
 void publish_axes() {
     static SixAxis buffers[2];
-    auto &a = buffers[latest_axes == buffers];
-    if (latest_axes && slot.ticks - latest_axes->ticks != 48) stats->gaps++;
+    const auto *previous = latest_axes;
+    auto &a = buffers[previous == buffers];
+#if TELEMETRY
+    if (previous && slot.ticks - previous->ticks != slot_ticks) stats->gaps++;
+#endif
     a.ticks = slot.ticks;
     a.accel = scale(slot.accel, 0.000244f * g);
     a.gyro = scale(slot.gyro, 0.035f * rad);
     a.published = TIM2->CNT;
     __DMB();
     latest_axes = &a;
+#if TELEMETRY
     stats->axes++;
     trace(a, slot.accel, slot.gyro);
+#endif
 }
 
 void publish_fusion() {
     static Fusion buffers[2];
-    auto &f = buffers[latest_fusion == buffers];
-    if (latest_fusion && slot.ticks - latest_fusion->ticks != 96) stats->gaps++;
+    const auto *previous = latest_fusion;
+    auto &f = buffers[previous == buffers];
+#if TELEMETRY
+    if (previous && slot.ticks - previous->ticks != 2 * slot_ticks) stats->gaps++;
+#endif
     f.ticks = slot.ticks;
-    f.q = rotation(slot.xyz);
+    f.q = rotation(slot.xyz, previous);
     f.gravity = scale(slot.gravity, 0.000061f * g);
     f.bias = scale(slot.bias, 0.004375f * rad);
     f.published = TIM2->CNT;
     __DMB();
     latest_fusion = &f;
+#if TELEMETRY
     stats->fusion++;
     trace(f, slot.xyz, slot.gravity, slot.bias);
+#endif
 }
 
 uint16_t le16(const uint8_t *p) { return p[0] | uint16_t(p[1] << 8); }
@@ -109,30 +145,44 @@ Raw3 vector(const uint8_t *p) { return {int16_t(le16(p)), int16_t(le16(p + 2)), 
 void timestamp(const uint8_t *p) {
     uint32_t raw = le16(p) | (uint32_t(le16(p + 2)) << 16);
     uint32_t delta = raw - uint32_t(slot.ticks);
-    if (slot.ticks && delta != 48) stats->gaps++;
-    slot.ticks += delta;
+#if TELEMETRY
+    if (slot.ticks && delta != slot_ticks) stats->gaps++;
     stats->timestamps++;
+#endif
+    slot.ticks += delta;
     slot.mask |= Time;
 }
 } // namespace
 
 void parse_fifo(const uint8_t *p) {
-#if FIFO_WORDS == 4
-    if ((p[0] | p[7] | p[14] | p[21]) < 8) {
-        stats->empty += 4;
+    // 编译期确定的 TAG 偏移。空字的低三位及载荷不保证为零。
+    unsigned tags = 0;
+    for (unsigned i = 0; i < FIFO_WORDS; ++i) tags |= p[7 * i];
+    if (tags < 8) {
+#if TELEMETRY
+        stats->empty += FIFO_WORDS;
+#endif
         return;
     }
+#if PROFILE
+    bool carried = slot.mask & Time;
 #endif
     for (unsigned i = 0; i < FIFO_WORDS; i++, p += 7) {
         unsigned tag = p[0] >> 3;
         if (!tag) {
+#if TELEMETRY
             stats->empty++;
+#endif
             continue;
         }
         unsigned cnt = (p[0] >> 1) & 3;
-        // 每个新时间戳开启时隙。空字可能夹在有效字之间，SFLP 可能跨越多次 DMA。
         if (cnt != slot.cnt || tag == 0x04) {
+#if PROFILE
+            carried = false;
+#endif
+#if TELEMETRY
             if (slot.mask & (axes | sflp)) stats->incomplete++;
+#endif
             slot.cnt = cnt;
             slot.mask = 0;
         }
@@ -161,17 +211,26 @@ void parse_fifo(const uint8_t *p) {
             slot.mask |= Gravity;
             break;
         default:
+#if TELEMETRY
             stats->errors++;
+#endif
             continue;
         }
         if (!(slot.mask & Time)) continue;
         if ((slot.mask & axes) == axes) {
             slot.mask &= ~axes;
+#if PROFILE
+            if (carried) stats->split_axes++;
+#endif
             publish_axes();
         }
         if ((slot.mask & sflp) == sflp) {
             slot.mask &= ~sflp;
+#if PROFILE
+            if (carried) stats->split_fusion++;
+#endif
             publish_fusion();
         }
     }
 }
+} // namespace imu

@@ -12,7 +12,8 @@ Stats = namedtuple("Stats", """
     checks level backlog overflow extra period idle stack
     transfer transfer_max timer timer_max dma dma_max parse parse_max response response_max
     irq_count scheduled busy_end
-""")
+    step divider words split_axes split_fusion misses busy_skips full_skips overlap queued load_irqs
+""", defaults=(48, 1, 4) + (0,)*8)  # 9158f5d 的 31 字统计包
 AXES, FUSION, STATUS, CLOCK = 1, 2, 3, 4
 
 
@@ -40,14 +41,14 @@ def records(read, log=None):
         while len(buf) >= 4:
             magic, kind, fine, words = struct.unpack_from("<BBbB", buf)
             if magic != 0xda or not (kind == 0xb1 and 7 <= words <= 59 or
-                                    kind == 0xb4 and words == 31 or kind == 0xb5 and words == 2):
+                                    kind == 0xb4 and words in (31, len(Stats._fields)) or kind == 0xb5 and words == 2):
                 del buf[0]
                 continue
             end = 4 + words*4
             if len(buf) < end:
                 break
             if kind == 0xb4:
-                yield STATUS, fine, Stats(*struct.unpack_from("<31I", buf, 4))
+                yield STATUS, fine, Stats(*struct.unpack_from(f"<{words}I", buf, 4))
             elif kind == 0xb5:
                 yield CLOCK, fine, struct.unpack_from("<II", buf, 4)
             else:
@@ -122,12 +123,12 @@ def monitor(source, show_all):
             latest[kind] = s
             continue
         print(f"六轴 {s.axes} Hz  SFLP {s.fusion} Hz  TS {s.timestamps} Hz  FINE {fine}  tick {us:.4f} µs")
-        print(f"DMA {s.bursts}/s  CPU {100*(1-s.idle/s.period):.2f}%  栈峰值 {s.stack} B  "
+        print(f"DMA {s.bursts}/s × {s.words} 字  CPU {100*(1-s.idle/s.period):.2f}%  时隙 {s.step} tick  "
               f"FIFO {s.level}/{s.backlog} 字  溢出 {s.overflow}  补读 {s.extra}")
         if s.irq_count:
-            print(f"传输 {s.transfer/s.bursts/64:.2f} µs  中断体 {100*(s.timer+s.dma)/s.period:.2f}%  "
+            print(f"栈峰值 {s.stack} B  传输 {s.transfer/s.bursts/64:.2f} µs  中断体 {100*(s.timer+s.dma)/s.period:.2f}%  "
                   f"TIM/DMA/解析峰值 {s.timer_max/64:.2f}/{s.dma_max/64:.2f}/{s.parse_max/64:.2f} µs")
-        print(f"间隔异常 {s.gaps}  残缺 {s.incomplete}  错误 {s.errors}  RTT {s.bytes} B/s 丢弃 {s.dropped} 条")
+        print(f"间隔异常 {s.gaps}  残缺 {s.incomplete}  错误 {s.errors}  重排 {s.misses}  跳过 {s.busy_skips+s.full_skips}  RTT {s.bytes} B/s 丢弃 {s.dropped} 条")
         if not show_all:
             for key in sorted(latest):
                 print(sample(key, latest[key], us))

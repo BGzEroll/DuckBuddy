@@ -2,6 +2,15 @@
 #include "stream.h"
 #include <string.h>
 
+namespace imu {
+int8_t fine;
+#if TELEMETRY
+uint32_t slot_ticks;
+static uint32_t window_start;
+#endif
+
+float tick_us() { return 1e6f / (46080 * (1 + 0.0013f * fine)); }
+
 namespace {
 constexpr unsigned period = 64000000 / POLL_HZ;
 constexpr unsigned cs = 1 << 4;
@@ -20,7 +29,9 @@ uint8_t aux[5];
 enum Request : uint8_t { Idle, Fifo, Status, Clock };
 volatile Request busy, reply;
 volatile uint32_t produced, consumed;
+#if PROFILE
 uint32_t started;
+#endif
 
 void delay_ms(unsigned ms) {
     const uint32_t start = TIM2->CNT;
@@ -49,8 +60,11 @@ uint8_t reg(uint8_t addr, uint8_t value = 0) {
 uint8_t read(uint8_t addr) { return reg(addr | 0x80); }
 } // namespace
 
-volatile uint8_t who;
-void start_imu() {
+bool init() {
+    RCC->APBENR1 |= RCC_APBENR1_TIM2EN | RCC_APBENR1_DBGEN;
+    DBG->APBFZ1 |= DBG_APB_FZ1_DBG_TIM2_STOP;
+    TIM2->ARR = 0xffffffff;
+    TIM2->CR1 = TIM_CR1_CEN;
     RCC->IOPENR |= RCC_IOPENR_GPIOAEN;
     RCC->APBENR2 |= RCC_APBENR2_SPI1EN;
     RCC->AHBENR |= RCC_AHBENR_DMA1EN;
@@ -60,8 +74,7 @@ void start_imu() {
     SPI1->CR2 = SPI_CR2_FRXTH | (7 << SPI_CR2_DS_Pos);
     SPI1->CR1 = SPI_CR1_MSTR | SPI_CR1_SSI | SPI_CR1_SSM | SPI_CR1_BR_1 | SPI_CR1_CPOL | SPI_CR1_CPHA |
                 SPI_CR1_SPE;
-    who = read(0x0f);
-    if (who != 0x70) return;
+    if (read(0x0f) != 0x70) return false;
     reg(0x01, 4); // SW_POR，重新加载出厂参数
     delay_ms(30);
     reg(0x12, 0x44); // BDU, IF_INC
@@ -71,14 +84,29 @@ void start_imu() {
     reg(0x50, 0x40); // timestamp
     reg(0x01, 0x80);
     reg(0x44, 0x32);                            // game rotation, gravity, bias
-    reg(0x5e, (read(0x5e) & ~0x38) | (5 << 3)); // 480 Hz
+    reg(0x5e, (read(0x5e) & ~0x38) | (5 << 3)); // SFLP 半速档
     reg(0x04, read(0x04) | 2);
     reg(0x66, 2);
     reg(0x01, 0);
-    reg(0x09, 0x99); // gyro + accel BDR 960 Hz
+    reg(0x09, 0x99); // 两路 BDR 与 ODR 同档
     reg(0x0a, 0x46); // continuous, DEC_TS_BATCH = 1
+#if HAODR
+    // AN5763 §3.1/3.2：两路掉电时选择 HA01，同模式，先启动陀螺仪。
+    reg(0x62, 1);
+    reg(0x10, 0x10);
+    reg(0x11, 0x10);
+    delay_ms(1);
+    reg(0x11, 0x19);
+    reg(0x10, 0x19);
+#else
     reg(0x10, 9);
     reg(0x11, 9);
+#endif
+#if TELEMETRY
+    // 仅用于间隔统计。实际发布一律使用 FIFO 的原生时间戳。
+    slot_ticks = HAODR ? uint32_t(1000.0f / tick_us() + 0.5f) : 48;
+    window_start = TIM2->CNT;
+#endif
 
     DMAMUX1_Channel0->CCR = 16; // SPI1_RX
     DMAMUX1_Channel1->CCR = 17; // SPI1_TX
@@ -93,6 +121,7 @@ void start_imu() {
     TIM2->CCR1 = TIM2->CNT + period;
     TIM2->SR = 0;
     TIM2->DIER = TIM_DIER_CC1IE;
+    return true;
 }
 
 static inline void transfer(Request type, const uint8_t *command, unsigned len) {
@@ -106,24 +135,35 @@ static inline void transfer(Request type, const uint8_t *command, unsigned len) 
 }
 
 void timer_irq() {
+#if PROFILE
     const uint32_t begin = TIM2->CNT;
+#endif
     TIM2->SR = 0;
     const uint32_t due = TIM2->CCR1;
     const uint32_t next = due + period;
     TIM2->CCR1 = next;
-    // 若高优先级处理跨过下一比较点，重新定相，避免等 32 位计数器回绕。
     if (int32_t(next - TIM2->CNT) <= 0) {
         TIM2->CCR1 = TIM2->CNT + period;
         TIM2->SR = 0;
-        stats->errors++;
+#if TELEMETRY
+        stats->misses++;
+#endif
     }
-    stats->scheduled++;
-    if (busy == Idle && produced - consumed < 2) {
+    const unsigned queued = produced - consumed;
+    if (busy == Idle && queued < 2) {
+#if PROFILE
         started = begin;
+        if (queued) stats->overlap++;
+#endif
         transfer(Fifo, tx, sizeof tx);
-    } else {
-        stats->errors++;
     }
+#if TELEMETRY
+    else if (queued >= 2)
+        stats->full_skips++;
+    else
+        stats->busy_skips++;
+    stats->scheduled++;
+#endif
 #if PROFILE
     stats->response.add(begin - due);
     stats->timer.add(TIM2->CNT - begin);
@@ -146,10 +186,14 @@ void dma_irq() {
     busy = Idle;
     __DMB();
     if (flags & DMA_ISR_TEIF1) {
+#if TELEMETRY
         stats->errors++;
+#endif
     } else if (done == Fifo) {
         produced++;
 #if PROFILE
+        unsigned depth = produced - consumed;
+        if (depth > stats->queued) stats->queued = depth;
         stats->transfer.add(begin - started);
 #endif
     } else {
@@ -165,7 +209,7 @@ void dma_irq() {
 }
 
 static void auxiliary(Request type) {
-    // 不挤占下一次定时事务。最长补读为 29 µs（8 字版本 57 µs）。
+    // 不挤占下一次定时事务。按固定字节数预留补读时间。
     __disable_irq();
     if (busy == Idle && reply == Idle &&
         int32_t(TIM2->CCR1 - TIM2->CNT) > int32_t((sizeof tx + 10) * 64)) {
@@ -177,8 +221,12 @@ static void auxiliary(Request type) {
             transfer(Clock, clock_tx, sizeof clock_tx);
 #endif
         } else if (produced - consumed < 2) {
+#if TELEMETRY
             stats->extra++;
+#endif
+#if PROFILE
             started = TIM2->CNT;
+#endif
             transfer(Fifo, tx, sizeof tx);
         }
     }
@@ -187,12 +235,15 @@ static void auxiliary(Request type) {
 
 static void handle_reply() {
     if (reply == Status) {
+        unsigned level = aux[1] | ((aux[2] & 1u) << 8);
+#if TELEMETRY
         stats->checks++;
-        stats->level = aux[1] | ((aux[2] & 1u) << 8);
+        stats->level = level;
         if (stats->level > stats->backlog) stats->backlog = stats->level;
         if (aux[2] & 0x48) stats->overflow++;
+#endif
         reply = Idle;
-        if (stats->level >= FIFO_WORDS) auxiliary(Fifo);
+        if (level >= FIFO_WORDS) auxiliary(Fifo);
 #if PROFILE
     } else if (reply == Clock) {
         uint32_t raw;
@@ -203,40 +254,31 @@ static void handle_reply() {
     }
 }
 
-void run_imu() {
-    uint32_t start = TIM2->CNT;
-    for (;;) {
-        // PRIMASK 下检查并休眠，期间到达的 NVIC pending 同样会唤醒 WFI。
-        __disable_irq();
-        if (produced == consumed && reply == Idle) {
-            uint32_t sleep = TIM2->CNT;
-            __DSB();
-            __WFI();
-            stats->idle += TIM2->CNT - sleep;
-        }
-        __enable_irq();
-        if (reply != Idle) handle_reply();
-        if (produced == consumed) continue;
-        __DMB();
+bool pending() { return produced != consumed || reply != Idle; }
+
+void process() {
+    if (reply != Idle) handle_reply();
+    if (produced == consumed) return;
+    __DMB();
 #if PROFILE
-        uint32_t begin = TIM2->CNT;
+    uint32_t begin = TIM2->CNT;
 #endif
-        parse_fifo(fifo[consumed & 1].bytes + 1);
-        __DMB();
-        consumed++;
+    parse_fifo(fifo[consumed & 1].bytes + 1);
+    __DMB();
+    unsigned completed = ++consumed;
 #if PROFILE
-        stats->parse.add(TIM2->CNT - begin);
+    stats->parse.add(TIM2->CNT - begin);
+    if ((completed & 127) == 0) auxiliary(Clock);
 #endif
-        ++stats->bursts;
-        if ((stats->bursts & 63) == 31) auxiliary(Status);
-#if PROFILE
-        if ((stats->bursts & 127) == 0) auxiliary(Clock);
-#endif
-        if (stats->scheduled >= POLL_HZ) {
-            uint32_t now = TIM2->CNT;
-            stats->period = now - start;
-            start = now;
-            report();
-        }
+    if ((completed & 63) == 31) auxiliary(Status);
+#if TELEMETRY
+    ++stats->bursts;
+    if (stats->scheduled >= POLL_HZ) {
+        uint32_t now = TIM2->CNT;
+        stats->period = now - window_start;
+        window_start = now;
+        report();
     }
+#endif
 }
+} // namespace imu

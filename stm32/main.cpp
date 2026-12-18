@@ -1,13 +1,31 @@
 #include "stm32g031xx.h"
+#include "imu.h"
+#if TELEMETRY
+#include "stream.h"
+#endif
 
 extern "C" {
 extern uint32_t _load, _data, _edata, _bss, _ebss, _stack;
 void reset();
 }
-void start_imu();
-void run_imu();
+namespace imu {
 void timer_irq();
 void dma_irq();
+}
+
+#if TEST_LOAD
+// 仅测量固件，997 Hz 使负载相位相对 TIM2 缓慢滑动。
+static volatile bool work_due;
+static void occupy(unsigned us) {
+    uint32_t start = TIM2->CNT;
+    while (TIM2->CNT - start < us * 64) {}
+}
+static void load_irq() {
+    occupy(TEST_LOAD == 1 ? 20 : 55);
+    work_due = true;
+    imu::stats->load_irqs++;
+}
+#endif
 
 static void fault() {
     for (;;) __WFI();
@@ -18,9 +36,14 @@ __attribute__((section(".vectors"), used))
 static const Handler vectors[48] = {
     reinterpret_cast<Handler>(&_stack), reset, fault, fault,
     nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, fault,
-    nullptr, nullptr, fault, fault,
+    nullptr, nullptr, fault,
+#if TEST_LOAD
+    load_irq,
+#else
+    fault,
+#endif
     nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-    nullptr, dma_irq, nullptr, nullptr, nullptr, nullptr, nullptr, timer_irq,
+    nullptr, imu::dma_irq, nullptr, nullptr, nullptr, nullptr, nullptr, imu::timer_irq,
 };
 
 void reset() {
@@ -28,7 +51,9 @@ void reset() {
     for (auto p = &_data; p < &_edata;) *p++ = *src++;
     for (auto p = &_bss; p < &_ebss;) *p++ = 0;
 
+#if PROFILE
     for (volatile uint32_t *p = &_ebss; p < (uint32_t *)__get_MSP(); ++p) *p = 0xa55a3cc3;
+#endif
 
     // 等待 IMU 上电 50 ms，期间保持 HSI16 和 SWD。
     SysTick->LOAD = 800000 - 1;
@@ -48,11 +73,35 @@ void reset() {
     RCC->CFGR = RCC_CFGR_SW_1;
     while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_PLLRCLK) {}
 
-    RCC->APBENR1 |= RCC_APBENR1_TIM2EN | RCC_APBENR1_DBGEN;
-    DBG->APBFZ1 |= DBG_APB_FZ1_DBG_TIM2_STOP;
-    TIM2->ARR = 0xffffffff;
-    TIM2->CR1 = TIM_CR1_CEN;
-    start_imu();
-    run_imu();
-    for (;;) __WFI();
+    if (!imu::init()) fault();
+#if TEST_LOAD
+    SysTick_Config(64000000 / 997);
+    NVIC_SetPriority(SysTick_IRQn, 0);
+#endif
+    for (;;) {
+        imu::process();
+#if TEST_LOAD
+        if (work_due) {
+            work_due = false;
+            occupy(TEST_LOAD == 1 ? 65 : 165);
+        }
+#endif
+        // 所有前台任务共用一次 WFI，PRIMASK 下的 pending 也能唤醒内核。
+        __disable_irq();
+        if (!imu::pending()
+#if TEST_LOAD
+            && !work_due
+#endif
+        ) {
+#if TELEMETRY
+            uint32_t sleep = TIM2->CNT;
+#endif
+            __DSB();
+            __WFI();
+#if TELEMETRY
+            imu::stats->idle += TIM2->CNT - sleep;
+#endif
+        }
+        __enable_irq();
+    }
 }

@@ -2,6 +2,9 @@
 #include "stream.h"
 #include <string.h>
 
+extern "C" uint32_t _stack, _ebss;
+
+namespace imu {
 static Stats windows[2];
 Stats *stats = windows;
 
@@ -107,8 +110,6 @@ void clock_pair(uint32_t ticks, uint32_t cycles) {
     send(0xb5, data, sizeof data);
 }
 
-extern "C" uint32_t _stack, _ebss;
-
 void report() {
     flush();
     // 清零和发送都在临界区外。切换指针时仅屏蔽数条指令。
@@ -118,8 +119,14 @@ void report() {
     __disable_irq();
     stats = next;
     __enable_irq();
+    sample->step = slot_ticks;
+    sample->divider = RTT_DIV;
+    sample->words = FIFO_WORDS;
+#if PROFILE
     volatile uint32_t *p = &_ebss;
     while (p < &_stack && *p == 0xa55a3cc3) ++p;
     sample->stack = uint32_t(&_stack) - uint32_t(p);
+#endif
     send(0xb4, sample, sizeof *sample);
 }
+} // namespace imu
