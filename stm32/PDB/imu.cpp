@@ -1,5 +1,6 @@
 #include "stm32g031xx.h"
 #include "stream.h"
+#include "timebase.h"
 #include <string.h>
 
 namespace imu {
@@ -9,7 +10,8 @@ uint32_t slot_ticks;
 static uint32_t window_start;
 #endif
 
-float tick_us() { return 1e6f / (46080 * (1 + 0.0013f * fine)); }
+static float tick_duration_us;
+float tick_us() { return tick_duration_us; }
 
 namespace {
 constexpr unsigned period = 64000000 / POLL_HZ;
@@ -79,6 +81,8 @@ bool init() {
     delay_ms(30);
     reg(0x12, 0x44); // BDU, IF_INC
     fine = read(0x4f);
+    tick_duration_us = 1e6f / (46080 * (1 + 0.0013f * fine));
+    tick_seconds = tick_duration_us * 1e-6f;
     reg(0x17, 2);    // ±8 g
     reg(0x15, 3);    // ±1000 dps
     reg(0x50, 0x40); // timestamp
@@ -135,9 +139,8 @@ static inline void transfer(Request type, const uint8_t *command, unsigned len) 
 }
 
 void timer_irq() {
-#if PROFILE
     const uint32_t begin = TIM2->CNT;
-#endif
+    clock64::update(begin);
     TIM2->SR = 0;
     const uint32_t due = TIM2->CCR1;
     const uint32_t next = due + period;

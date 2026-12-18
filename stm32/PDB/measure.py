@@ -5,7 +5,7 @@ from pathlib import Path
 import statistics
 import sys
 
-from monitor import AXES, FUSION, CLOCK, STATUS, records
+from monitor import AXES, FUSION, CLOCK, STATUS, SERVO, records
 
 
 def delta(a, b):
@@ -27,6 +27,8 @@ def analyze(path):
     index = 0
     with open(path, "rb") as source:
         for kind, fine, data in records(source.read):
+            if kind == SERVO:
+                continue
             if kind != STATUS:
                 batches[kind].append(data)
                 continue

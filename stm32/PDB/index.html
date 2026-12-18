@@ -20,7 +20,7 @@ strong{color:#6ce2c2;font-size:21px}
 .values{display:flex;gap:8px;margin-top:4px;justify-content:space-between}
 .values b{color:#edf8ff;font:500 clamp(14px,2vw,18px)/1.4 monospace}
 .values span{display:grid;gap:2px}
-section:last-child,.pose{grid-column:1/-1}
+section:last-child,#servo,.pose{grid-column:1/-1}
 .pose{padding:0;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) 254px}
 .scene{position:relative;background:radial-gradient(ellipse at center,#203b48,#12202b 80%)}
 .scene article{position:absolute;inset:14px 18px auto;pointer-events:none}
@@ -102,6 +102,13 @@ footer{margin:16px 0;font-size:13px}
 <div class="row">重力 · m/s²<div class="values" id="g"></div></div>
 <div class="row">陀螺零偏 · rad/s<div class="values" id="bias"></div></div>
 </section>
+<section id="servo" hidden>
+<article><h2>HD-1910 · 舵机反馈</h2><strong id="sid"></strong></article>
+<small id="sclock"></small>
+<div class="row" id="position"></div>
+<div id="motor"></div>
+<div id="flags"></div>
+</section>
 <section>
 <article><h2>采集状态</h2><strong id="rate">—</strong></article>
 <div class="row" id="perf"></div><div id="ages"></div><div id="fifo"></div><div id="errors"></div>
@@ -157,10 +164,20 @@ function update(d){
     put('axes',axes+' Hz');put('fusion',fusion+' Hz');put('rate','DMA '+bursts+' 次/s × '+d.status.words+' 字')
     const cpu=(100*(1-idle/period)).toFixed(2)
     put('perf','CPU '+cpu+'%'+(stack?' · 栈峰值 '+stack+' B':'')+' · RTT '+(bytes/1000).toFixed(2)+' KB/s'+
-        (irq_count?' · 中断体 '+(100*(timer+dma)/period).toFixed(2)+'% · DMA '+(transfer/bursts/64).toFixed(2)+' µs':''))
+        (irq_count?' · IMU 中断体 '+(100*(timer+dma)/period).toFixed(2)+'% · DMA '+(transfer/bursts/64).toFixed(2)+' µs':''))
     put('ages',ages.every(x=>x!==null)?'估计发布时差 · 六轴 '+Math.round(ages[0])+' µs · SFLP '+Math.round(ages[1])+' µs':'')
     put('fifo','FIFO 最近 / 峰值 '+level+' / '+backlog+' 字 · 溢出 '+overflow+' · 补读 '+extra)
     put('errors','本秒间隔异常 '+gaps+' · 残缺 '+incomplete+' · 采集错误 '+errors+' · 跳过 '+(d.status.busy_skips+d.status.full_skips)+' · RTT 丢弃 '+dropped)
+    const s=d.servo
+    el('servo').hidden=!s
+    if(s){
+      const valid=s.id!==255 && d.now-s.time<1
+      put('sid',valid?'ID '+s.id:'无有效反馈')
+      put('sclock',valid?'USART2 IDLE · '+s.received_us+' µs':'')
+      put('position',valid?'位置 '+s.position.toFixed(5)+' rad ('+s.position_raw+') · 速度 '+s.velocity.toFixed(4)+' rad/s · 负载 '+s.load:'')
+      put('motor',valid?'电流估计 '+s.current.toFixed(5)+' A · 电压 '+s.voltage.toFixed(1)+' V · 温度 '+s.temperature+' °C · 运动 '+s.movement+' · 状态 0x'+s.status.toString(16).padStart(2,'0'):'')
+      put('flags','累计读取 '+s.ok+' · 失败 '+s.failed+' · 跳过 '+s.skipped)
+    }
     put('clock','FINE '+fine+' · '+us.toFixed(4)+' µs/tick')
 }
 // 姿态用最新的四元数，文字独立限频。

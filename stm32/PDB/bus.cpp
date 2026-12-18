@@ -1,0 +1,194 @@
+#include "bus.h"
+#include "stm32g031xx.h"
+
+namespace bus {
+uint8_t tx[MaxTx];
+namespace {
+uint8_t rx[512]; // 23 字节 Sync Read 回显 + 15 × 21 字节状态包
+constexpr unsigned mask = sizeof rx - 1;
+unsigned first, wanted, bit_divider;
+volatile bool active, ready, tick;
+volatile uint16_t period;
+Completion result;
+
+unsigned cursor() { return (sizeof rx - DMA1_Channel3->CNDTR) & mask; }
+
+void deadline(unsigned us) {
+    TIM3->CCR1 = TIM3->CNT + us;
+    TIM3->SR = ~TIM_SR_CC1IF;
+    TIM3->DIER |= TIM_DIER_CC1IE;
+}
+
+void complete(uint32_t stamp, unsigned received, bool timeout) {
+    TIM3->DIER &= ~TIM_DIER_CC1IE;
+    USART2->CR1 &= ~(USART_CR1_IDLEIE | USART_CR1_TCIE);
+    active = false;
+    result.cycles = stamp;
+    result.count = received;
+    result.timeout = timeout;
+    __DMB();
+    ready = true;
+}
+} // namespace
+#if PROFILE
+Metrics metrics;
+#if BENCH
+uint32_t de_high, de_low;
+#endif
+#endif
+
+void set_baud(unsigned baud) {
+    USART2->CR1 = 0;
+    bit_divider = (64000000u + baud / 2) / baud;
+    USART2->BRR = bit_divider;
+    USART2->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
+}
+
+void init(unsigned baud) {
+    RCC->IOPENR |= RCC_IOPENR_GPIOAEN;
+    RCC->AHBENR |= RCC_AHBENR_DMA1EN;
+    RCC->APBENR1 |= RCC_APBENR1_USART2EN;
+    GPIOA->AFR[0] = (GPIOA->AFR[0] & ~0xfff0u) | 0x1110;
+    GPIOA->OSPEEDR |= 0x3c;
+    GPIOA->PUPDR = (GPIOA->PUPDR & ~0xfcu) | 0x48; // DE 下拉，RX 上拉
+    GPIOA->MODER = (GPIOA->MODER & ~0xfcu) | 0xa8;
+    DMAMUX1_Channel2->CCR = 52;
+    DMAMUX1_Channel3->CCR = 53;
+    DMA1_Channel3->CPAR = uint32_t(&USART2->RDR);
+    DMA1_Channel4->CPAR = uint32_t(&USART2->TDR);
+    DMA1_Channel3->CMAR = uint32_t(rx);
+    DMA1_Channel3->CNDTR = sizeof rx;
+    DMA1_Channel3->CCR = DMA_CCR_MINC | DMA_CCR_CIRC | DMA_CCR_EN;
+    USART2->CR3 = USART_CR3_DEM | USART_CR3_DMAR | USART_CR3_DMAT;
+    DMA1_Channel4->CMAR = uint32_t(tx);
+    set_baud(baud);
+    RCC->APBENR1 |= RCC_APBENR1_TIM3EN;
+    TIM3->PSC = 63;
+    TIM3->ARR = 0xffff;
+    TIM3->EGR = TIM_EGR_UG;
+    TIM3->SR = 0;
+    TIM3->CR1 = TIM_CR1_CEN;
+    NVIC_SetPriority(USART2_IRQn, 2);
+    NVIC_SetPriority(TIM3_IRQn, 2);
+    NVIC_EnableIRQ(USART2_IRQn);
+    NVIC_EnableIRQ(TIM3_IRQn);
+#if PROFILE
+    NVIC_SetPriority(DMA1_Ch4_5_DMAMUX1_OVR_IRQn, 2);
+    NVIC_EnableIRQ(DMA1_Ch4_5_DMAMUX1_OVR_IRQn);
+#endif
+}
+
+void start(unsigned size, unsigned response_bytes, unsigned devices) {
+    DMA1_Channel4->CCR = 0;
+    DMA1->IFCR = DMA_IFCR_CGIF4;
+    DMA1_Channel4->CNDTR = size;
+    first = cursor();
+    wanted = response_bytes ? size + response_bytes : 0;
+    result.line_error = false;
+    active = true;
+    // 8N1，含回显和状态包的线时，另给每台设备留应答时间。
+    deadline(((size + response_bytes) * 10 * bit_divider >> 6) + 500 + 500 * devices);
+    USART2->ICR = USART_ICR_TCCF | USART_ICR_IDLECF | USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF;
+    unsigned flags = DMA_CCR_DIR | DMA_CCR_MINC | DMA_CCR_EN;
+#if PROFILE
+    flags |= DMA_CCR_TCIE;
+    metrics.start = TIM2->CNT;
+#endif
+    DMA1_Channel4->CCR = flags;
+    USART2->CR1 |= USART_CR1_TCIE | USART_CR1_IDLEIE;
+}
+
+void wait_us(unsigned us) {
+    active = true;
+    deadline(us);
+}
+
+bool pending() { return ready; }
+Completion finish() {
+    __DMB();
+    ready = false;
+    return result;
+}
+uint8_t byte(unsigned offset) { return rx[(first + offset) & mask]; }
+
+void uart_irq() {
+    const uint32_t now = TIM2->CNT;
+    const uint32_t status = USART2->ISR;
+    USART2->ICR =
+        status & (USART_ICR_TCCF | USART_ICR_IDLECF | USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF);
+    if (status & (USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE)) result.line_error = true;
+    if (status & USART_ISR_TC) {
+        USART2->CR1 &= ~USART_CR1_TCIE;
+#if PROFILE
+        metrics.tx_end = now;
+#if BENCH
+        if (!(GPIOA->IDR & (1u << 1))) ++de_low;
+#endif
+#endif
+    }
+    // TX DMA TC 只表示 TDR 已装载。最后停止位由 USART TC 确认，DE 自动释放。
+    const unsigned received = (cursor() - first) & mask;
+    if (active && (wanted ? (status & USART_ISR_IDLE) && received >= wanted : (status & USART_ISR_TC))) {
+        complete(now, received, false);
+#if PROFILE
+        metrics.end = now;
+#endif
+    }
+#if PROFILE
+    uint32_t dt = TIM2->CNT - now;
+    ++metrics.uart_count;
+    metrics.uart_cycles += dt;
+    if (dt > metrics.uart_peak) metrics.uart_peak = dt;
+#endif
+}
+
+#if PROFILE
+void dma_irq() {
+    uint32_t now = TIM2->CNT;
+    DMA1->IFCR = DMA_IFCR_CGIF4;
+    metrics.dma_end = now;
+#if BENCH
+    if (GPIOA->IDR & (1u << 1)) ++de_high;
+#endif
+    uint32_t dt = TIM2->CNT - now;
+    ++metrics.dma_count;
+    metrics.dma_cycles += dt;
+    if (dt > metrics.dma_peak) metrics.dma_peak = dt;
+}
+#endif
+
+void periodic(unsigned hz) {
+    TIM3->DIER &= ~TIM_DIER_CC2IE;
+    tick = false;
+    if (!hz) return;
+    period = 1000000u / hz;
+    TIM3->CCR2 = TIM3->CNT + period;
+    TIM3->SR = ~TIM_SR_CC2IF;
+    TIM3->DIER |= TIM_DIER_CC2IE;
+}
+bool tick_pending() { return tick; }
+bool take_tick() {
+    if (!tick) return false;
+    tick = false;
+    return true;
+}
+
+void timer_irq() {
+    uint32_t now = TIM2->CNT;
+    unsigned flags = TIM3->SR & TIM3->DIER;
+    TIM3->SR = ~flags;
+    if (flags & TIM_SR_CC2IF) {
+        uint16_t next = TIM3->CCR2 + period;
+        if (int16_t(next - TIM3->CNT) <= 0) next = TIM3->CNT + period;
+        TIM3->CCR2 = next;
+        tick = true;
+    }
+    if ((flags & TIM_SR_CC1IF) && active) complete(now, (cursor() - first) & mask, true);
+#if PROFILE
+    uint32_t dt = TIM2->CNT - now;
+    ++metrics.timer_count;
+    metrics.timer_cycles += dt;
+    if (dt > metrics.timer_peak) metrics.timer_peak = dt;
+#endif
+}
+} // namespace bus

@@ -6,7 +6,7 @@ from pathlib import Path
 import threading
 import time
 
-from monitor import live_records, physical, AXES, FUSION, CLOCK, STATUS, tick_us
+from monitor import live_records, physical, AXES, FUSION, CLOCK, STATUS, SERVO, tick_us
 
 page = Path(__file__).with_name("index.html").read_bytes()
 viewer = Path(__file__).with_name("attitude.js").read_bytes()
@@ -67,6 +67,8 @@ def receive():
             latest["status"] = dict(data._asdict(), time=time.monotonic(), fine=fine,
                                     ages=[sum(v)/len(v) if v else None for v in ages.values()])
             ages = {AXES: [], FUSION: []}
+        elif kind == SERVO:
+            latest["servo"] = dict(data._asdict(), time=time.monotonic())
         elif kind == CLOCK:
             sync = data
         else:

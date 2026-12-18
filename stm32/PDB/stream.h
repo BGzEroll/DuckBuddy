@@ -5,6 +5,7 @@ namespace imu {
 struct Raw3 {
     int16_t x, y, z;
 };
+extern float tick_seconds;
 void parse_fifo(const uint8_t *words);
 
 #if TELEMETRY
@@ -27,8 +28,8 @@ struct Stats {
     uint32_t misses, busy_skips, full_skips, overlap, queued, load_irqs;
 };
 extern Stats *stats;
-void trace(const SixAxis &sample, Raw3 accel, Raw3 gyro);
-void trace(const Fusion &sample, const uint16_t xyz[3], Raw3 gravity, Raw3 bias);
+void trace(uint32_t cycles, const SixAxis &sample, Raw3 accel, Raw3 gyro);
+void trace(uint32_t cycles, const Fusion &sample, const uint16_t xyz[3], Raw3 gravity, Raw3 bias);
 void clock_pair(uint32_t ticks, uint32_t cycles);
 void report();
 #endif

@@ -10,13 +10,15 @@ struct Quaternion {
 };
 
 struct SixAxis {
-    uint64_t ticks;     // IMU 时隙，低 32 位是芯片原值
-    uint32_t published; // TIM2，64 MHz
-    Vec3 accel, gyro;   // m/s²，rad/s
+    uint64_t ticks;        // IMU 时隙，低 32 位是芯片原值
+    uint32_t published_us; // STM32 发布时间，按 uint32_t 作差
+    float dt_s;            // 相邻同类 IMU 采样间隔，首帧为 0
+    Vec3 accel, gyro;      // m/s²，rad/s
 };
 struct Fusion {
     uint64_t ticks;
-    uint32_t published;
+    uint32_t published_us; // STM32 发布时间，按 uint32_t 作差
+    float dt_s;
     Quaternion q;
     Vec3 gravity, bias; // m/s²，rad/s
 };

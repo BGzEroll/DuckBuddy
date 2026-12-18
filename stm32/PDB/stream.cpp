@@ -1,8 +1,11 @@
 #include "stream.h"
+#include "timebase.h"
+#include "units.h"
 #include "stm32g031xx.h"
 #include <string.h>
 
 namespace imu {
+float tick_seconds;
 static const SixAxis *volatile latest_axes;
 static const Fusion *volatile latest_fusion;
 const SixAxis *get_axes() { return latest_axes; }
@@ -20,26 +23,7 @@ enum : uint8_t { Time = 1, Acc = 2, Gyro = 4, Rotation = 8, Gravity = 16, Bias =
 constexpr uint8_t axes = Acc | Gyro, sflp = Rotation | Gravity | Bias;
 constexpr float g = 9.80665f, rad = 0.01745329252f;
 
-// int16 × 正常量。把 binary32 的 24 位尾数拆开做两次整数乘法，
-// 保留 40 位乘积，再一次舍入到最近偶数。系数位型在编译期确定。
-__attribute__((noinline)) float scaled(int16_t v, float k) {
-    if (!v) return 0;
-    uint32_t bits;
-    memcpy(&bits, &k, 4);
-    uint32_t n = v < 0 ? -v : v;
-    uint32_t low = n * (bits & 65535);
-    uint32_t high = n * (((bits >> 16) & 127) | 128) + (low >> 16);
-    unsigned shift = 24 - __builtin_clz(high);
-    uint32_t mantissa = (high << (16 - shift)) | ((low & 65535) >> shift);
-    uint32_t remainder = low & ((1u << shift) - 1);
-    uint32_t round = (remainder + (((1u << shift) - 1 + (mantissa & 1)) >> 1)) >> shift;
-    bits = (uint32_t(v < 0) << 31) + (bits & 0x7f800000) + (shift << 23) + (mantissa - 0x800000) + round;
-    float value;
-    memcpy(&value, &bits, 4);
-    return value;
-}
-
-Vec3 scale(Raw3 v, float k) { return {scaled(v.x, k), scaled(v.y, k), scaled(v.z, k)}; }
+Vec3 scale(Raw3 v, float k) { return {scale_count(v.x, k), scale_count(v.y, k), scale_count(v.z, k)}; }
 
 // SFLP 的有限 binary16 分量均可精确扩展到 binary32。
 float half(uint16_t h) {
@@ -110,12 +94,14 @@ void publish_axes() {
     a.ticks = slot.ticks;
     a.accel = scale(slot.accel, 0.000244f * g);
     a.gyro = scale(slot.gyro, 0.035f * rad);
-    a.published = TIM2->CNT;
+    a.dt_s = previous ? uint32_t(a.ticks - previous->ticks) * tick_seconds : 0.0f;
+    const uint32_t cycles = TIM2->CNT;
+    a.published_us = clock64::microseconds(cycles);
     __DMB();
     latest_axes = &a;
 #if TELEMETRY
     stats->axes++;
-    trace(a, slot.accel, slot.gyro);
+    trace(cycles, a, slot.accel, slot.gyro);
 #endif
 }
 
@@ -130,12 +116,14 @@ void publish_fusion() {
     f.q = rotation(slot.xyz, previous);
     f.gravity = scale(slot.gravity, 0.000061f * g);
     f.bias = scale(slot.bias, 0.004375f * rad);
-    f.published = TIM2->CNT;
+    f.dt_s = previous ? uint32_t(f.ticks - previous->ticks) * tick_seconds : 0.0f;
+    const uint32_t cycles = TIM2->CNT;
+    f.published_us = clock64::microseconds(cycles);
     __DMB();
     latest_fusion = &f;
 #if TELEMETRY
     stats->fusion++;
-    trace(f, slot.xyz, slot.gravity, slot.bias);
+    trace(cycles, f, slot.xyz, slot.gravity, slot.bias);
 #endif
 }
 

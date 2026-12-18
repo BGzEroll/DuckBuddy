@@ -1,5 +1,13 @@
 #include "stm32g031xx.h"
 #include "imu.h"
+#include "servo.h"
+#include "bus.h"
+#if TELEMETRY && !BENCH
+#include "diagnostics.h"
+#endif
+#if BENCH
+void bench_process();
+#endif
 #if TELEMETRY
 #include "stream.h"
 #endif
@@ -43,7 +51,15 @@ static const Handler vectors[48] = {
     fault,
 #endif
     nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-    nullptr, imu::dma_irq, nullptr, nullptr, nullptr, nullptr, nullptr, imu::timer_irq,
+    nullptr, imu::dma_irq, nullptr,
+#if PROFILE
+    bus::dma_irq,
+#else
+    nullptr,
+#endif
+    nullptr, nullptr, nullptr, imu::timer_irq,
+    bus::timer_irq, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+    nullptr, nullptr, nullptr, nullptr, bus::uart_irq,
 };
 
 void reset() {
@@ -74,11 +90,33 @@ void reset() {
     while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_PLLRCLK) {}
 
     if (!imu::init()) fault();
+    servo::init();
+#if !BENCH
+    bus::periodic(SERVO_HZ);
+#endif
 #if TEST_LOAD
     SysTick_Config(64000000 / 997);
     NVIC_SetPriority(SysTick_IRQn, 0);
 #endif
     for (;;) {
+#if BENCH
+        servo::process();
+        bench_process();
+#else
+        // 独立主机仅周期读取，不在启动时发任何目标或写 EEPROM。
+        if (servo::pending()) {
+            servo::process();
+#if TELEMETRY
+            diagnostics::update();
+#endif
+        }
+        if (bus::take_tick()) {
+            if (!servo::busy()) servo::feedback(SERVO_ID);
+#if TELEMETRY
+            else diagnostics::missed++;
+#endif
+        }
+#endif
         imu::process();
 #if TEST_LOAD
         if (work_due) {
@@ -88,7 +126,7 @@ void reset() {
 #endif
         // 所有前台任务共用一次 WFI，PRIMASK 下的 pending 也能唤醒内核。
         __disable_irq();
-        if (!imu::pending()
+        if (!imu::pending() && !servo::pending() && !bus::tick_pending()
 #if TEST_LOAD
             && !work_due
 #endif

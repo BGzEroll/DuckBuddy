@@ -9,7 +9,7 @@ static Stats windows[2];
 Stats *stats = windows;
 
 namespace {
-alignas(4) char ring[4096];
+alignas(4) char ring[BENCH ? 2048 : 4096];
 // SEGGER RTT control block, up channel 0, NO_BLOCK_SKIP
 struct Channel {
     const char *name;
@@ -78,17 +78,17 @@ uint32_t *append(unsigned type, uint64_t ticks, uint32_t cycles, unsigned length
 }
 } // namespace
 
-void trace(const SixAxis &s, Raw3 accel, Raw3 gyro) {
+void trace(uint32_t cycles, const SixAxis &s, Raw3 accel, Raw3 gyro) {
 #if RTT_DIV > 1
     static unsigned divider;
     if (++divider != RTT_DIV) return;
     divider = 0;
 #endif
     Raw3 data[] = {accel, gyro};
-    memcpy(append(1, s.ticks, s.published, 4), data, sizeof data);
+    memcpy(append(1, s.ticks, cycles, 4), data, sizeof data);
 }
 
-void trace(const Fusion &s, const uint16_t xyz[3], Raw3 gravity, Raw3 bias) {
+void trace(uint32_t cycles, const Fusion &s, const uint16_t xyz[3], Raw3 gravity, Raw3 bias) {
 #if RTT_DIV > 1
     static unsigned divider;
     if (++divider != RTT_DIV) return;
@@ -102,7 +102,7 @@ void trace(const Fusion &s, const uint16_t xyz[3], Raw3 gravity, Raw3 bias) {
         Raw3 gravity, bias;
         uint16_t pad;
     } data = {{xyz[0], xyz[1], xyz[2]}, gravity, bias, 0};
-    memcpy(append(2 + (bits >> 31), s.ticks, s.published, 6), &data, sizeof data);
+    memcpy(append(2 + (bits >> 31), s.ticks, cycles, 6), &data, sizeof data);
 }
 
 void clock_pair(uint32_t ticks, uint32_t cycles) {
@@ -130,3 +130,36 @@ void report() {
     send(0xb4, sample, sizeof *sample);
 }
 } // namespace imu
+
+#if !BENCH
+#include "diagnostics.h"
+#include "servo.h"
+#include "timebase.h"
+
+namespace diagnostics {
+unsigned missed;
+void update() {
+    static struct {
+        servo::Feedback feedback;
+        uint32_t ok, failed, skipped;
+    } record;
+    static_assert(sizeof(record) == 44);
+    static uint32_t last;
+    const bool valid = servo::reply().result == servo::Result::ok;
+    if (valid)
+        ++record.ok;
+    else
+        ++record.failed;
+    uint32_t now = clock64::now();
+    if (now - last < 50000) return;
+    last = now;
+    if (valid)
+        record.feedback = servo::sample();
+    else
+        record.feedback.id = 255;
+    record.skipped = missed;
+    // 仅在前台输出，避免占用 IMU 处理和总线中断的时间。
+    imu::send(0xb7, &record, sizeof record);
+}
+} // namespace diagnostics
+#endif
