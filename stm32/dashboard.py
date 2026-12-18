@@ -3,11 +3,10 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
-import socket
 import threading
 import time
 
-from monitor import records, physical
+from monitor import live_records, physical
 
 page = Path(__file__).with_name("index.html").read_bytes()
 latest = {}
@@ -34,17 +33,15 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def receive():
-    while True:
-        try:
-            with socket.create_connection(("127.0.0.1", 9090), timeout=4) as sock:
-                for kind, fine, data in records(sock):
-                    if kind == 3:
-                        latest["status"] = [time.monotonic(), fine, *data]
-                    else:
-                        latest[str(kind)] = [time.monotonic(), data[0], *physical(kind, data[1:])]
-        except OSError:
-            pass
-        time.sleep(1)
+    for frame in live_records():
+        if frame is None:
+            latest.clear()
+            continue
+        kind, fine, data = frame
+        if kind == 3:
+            latest["status"] = [time.monotonic(), fine, *data]
+        else:
+            latest[str(kind)] = [time.monotonic(), data[0], *physical(kind, data[1:])]
 
 
 if __name__ == "__main__":

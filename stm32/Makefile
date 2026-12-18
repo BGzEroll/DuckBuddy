@@ -31,4 +31,4 @@ clean:
 	rm -rf build
 
 rtt:
-	$(OCD) -c 'init; rtt setup 0x20000000 8192 "SEGGER RTT"; rtt polling_interval 5; rtt start; rtt server start 9090 0'
+	python3 -B rtt.py $(OCD) -c 'tcl_port pipe; init; rtt setup 0x20000000 8192 "SEGGER RTT"; rtt start; rtt polling_interval 5; rtt server start 9090 0'

@@ -4,8 +4,26 @@ import argparse
 import math
 import socket
 import struct
+import time
 
 formats = {1: struct.Struct("<Q6h"), 2: struct.Struct("<Q4f6h"), 3: struct.Struct("<19I")}
+
+
+def live_records():
+    """断线时用 None 分隔会话，重连后重新找帧头。"""
+    while True:
+        try:
+            sock = socket.create_connection(("127.0.0.1", 9090), timeout=1.5)
+        except OSError:
+            time.sleep(0.5)
+            continue
+        with sock:
+            try:
+                yield from records(sock)
+            except OSError:
+                pass
+        yield None
+        time.sleep(0.5)
 
 
 def records(sock):
@@ -45,9 +63,14 @@ def sample(kind, values, us):
             f"bias={vector(v[7:])} rad/s")
 
 
-def monitor(sock, show_all):
+def monitor(show_all):
     latest = {}
-    for kind, fine, values in records(sock):
+    for frame in live_records():
+        if frame is None:
+            latest.clear()
+            print("RTT 中断，正在重连…", flush=True)
+            continue
+        kind, fine, values = frame
         us = 1e6 / (46080 * (1 + 0.0013 * fine))
         if kind != 3:
             if show_all:
@@ -74,7 +97,6 @@ if __name__ == "__main__":
     parser.add_argument("--all", action="store_true", help="打印 RTT 的每条样本")
     args = parser.parse_args()
     try:
-        with socket.create_connection(("127.0.0.1", 9090)) as sock:
-            monitor(sock, args.all)
+        monitor(args.all)
     except KeyboardInterrupt:
         pass

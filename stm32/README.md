@@ -14,6 +14,8 @@ make rtt
 
 在第二个终端执行 `python3 monitor.py`，每秒显示各自最新的两类观测及统计。加 `--all` 输出收到的每条观测。按 Ctrl+C 结束，重新烧录前先停止 OpenOCD。局域网监视页用 `python3 -B dashboard.py`，浏览器访问开发机的 HTTP 18087 端口。页面只读，显示最近收到的两种观测及统计。OpenOCD 的 RTT 服务只监听本机 9090 端口。
 
+`make rtt` 持续检查本机 RTT 数据流。连续 2 秒没有字节时先在原 SWD 会话重启 RTT 读取，再等 2 秒仍无数据或 OpenOCD 退出时自动重新连接探针。网页和命令行会自动重连，等待排针恢复接触即可。重新烧录前要停止整个 `make rtt` 任务，单独结束 OpenOCD 会触发重连。重连期间可能丢失调试样本，供电中断或探针重新连接后 IMU 时间戳可能从头开始。
+
 默认 `make flash` 使用 4 kHz、4 字、RTT 每 16 帧发 1 帧。用 `make flash RATE=2000 WORDS=8` 或 `make flash RATE=4000 WORDS=8` 复测初始方案。构建输出中 Flash 为 text + data，静态 SRAM 为 data + bss。
 
 ## 数据路径

@@ -56,7 +56,7 @@ function vector(id,v){
   el(id).innerHTML = v.map((x,i)=>'<span>'+keys[i]+'<b>'+x.toFixed(5)+'</b></span>').join('')
 }
 function live(ok){
-  put('live',ok?'● 采集中':'● 数据中断')
+  put('live',ok?'● 采集中':'● 数据中断，正在重连')
   el('live').style.color=ok?'#6ce2c2':'#ffc566'
 }
 async function update(){
