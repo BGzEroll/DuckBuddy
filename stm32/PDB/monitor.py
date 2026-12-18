@@ -12,13 +12,13 @@ Stats = namedtuple("Stats", """
     checks level backlog overflow extra period idle stack
     transfer transfer_max timer timer_max dma dma_max parse parse_max response response_max
     irq_count scheduled busy_end
-    step divider words split_axes split_fusion misses busy_skips full_skips overlap queued load_irqs
-""", defaults=(48, 1, 4) + (0,)*8)  # 9158f5d 的 31 字统计包
+    step divider words split_axes split_fusion misses busy_skips full_skips overlap queued load_irqs wakeups
+""", defaults=(48, 1, 4) + (0,)*9)  # 9158f5d 的 31 字统计包
 AXES, FUSION, STATUS, CLOCK, SERVO = 1, 2, 3, 4, 5
 Servo = namedtuple("Servo", """
     received_us position velocity current voltage load temperature movement status id
-    position_raw speed_raw current_raw ok failed skipped
-""")
+    position_raw speed_raw current_raw ok failed skipped group_us index count
+""", defaults=(0, 0, 1))
 
 
 def tick_us(fine):
@@ -45,8 +45,8 @@ def records(read, log=None):
         while len(buf) >= 4:
             magic, kind, fine, words = struct.unpack_from("<BBbB", buf)
             if magic != 0xda or not (kind == 0xb1 and 7 <= words <= 59 or
-                                    kind == 0xb4 and words in (31, len(Stats._fields)) or kind == 0xb5 and words == 2 or
-                                    kind == 0xb7 and words == 11):
+                                    kind == 0xb4 and words in (31, 42, len(Stats._fields)) or kind == 0xb5 and words == 2 or
+                                    kind == 0xb7 and words in (11, 13)):
                 del buf[0]
                 continue
             end = 4 + words*4
@@ -55,7 +55,7 @@ def records(read, log=None):
             if kind == 0xb4:
                 yield STATUS, fine, Stats(*struct.unpack_from(f"<{words}I", buf, 4))
             elif kind == 0xb7:
-                yield SERVO, fine, Servo(*struct.unpack_from("<I4fh4B3h3I", buf, 4))
+                yield SERVO, fine, Servo(*struct.unpack_from("<I4fh4B3h4I2H" if words == 13 else "<I4fh4B3h3I", buf, 4))
             elif kind == 0xb5:
                 yield CLOCK, fine, struct.unpack_from("<II", buf, 4)
             else:
@@ -133,7 +133,7 @@ def monitor(source, show_all):
         if kind != STATUS:
             if show_all:
                 print(sample(kind, s, us))
-            latest[kind] = s
+            latest[(kind, s.index if kind == SERVO else 0)] = s
             continue
         print(f"六轴 {s.axes} Hz  SFLP {s.fusion} Hz  TS {s.timestamps} Hz  FINE {fine}  tick {us:.4f} µs")
         print(f"DMA {s.bursts}/s × {s.words} 字  CPU {100*(1-s.idle/s.period):.2f}%  时隙 {s.step} tick  "
@@ -144,7 +144,7 @@ def monitor(source, show_all):
         print(f"间隔异常 {s.gaps}  残缺 {s.incomplete}  错误 {s.errors}  重排 {s.misses}  跳过 {s.busy_skips+s.full_skips}  RTT {s.bytes} B/s 丢弃 {s.dropped} 条")
         if not show_all:
             for key in sorted(latest):
-                print(sample(key, latest[key], us))
+                print(sample(key[0], latest[key], us))
         latest.clear()
         print(flush=True)
 

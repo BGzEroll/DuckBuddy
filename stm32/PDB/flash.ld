@@ -7,6 +7,7 @@ _stack = ORIGIN(RAM) + LENGTH(RAM);
 SECTIONS {
     .text : {
         KEEP(*(.vectors))
+        KEEP(*(.control_api))
         *(.text*) *(.rodata*)
         . = ALIGN(4);
     } > FLASH

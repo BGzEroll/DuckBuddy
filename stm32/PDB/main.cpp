@@ -1,6 +1,6 @@
 #include "stm32g031xx.h"
 #include "imu.h"
-#include "servo.h"
+#include "control.h"
 #include "bus.h"
 #if TELEMETRY && !BENCH
 #include "diagnostics.h"
@@ -51,7 +51,7 @@ static const Handler vectors[48] = {
     fault,
 #endif
     nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-    nullptr, imu::dma_irq, nullptr,
+    nullptr, imu::dma_irq, bus::rx_irq,
 #if PROFILE
     bus::dma_irq,
 #else
@@ -92,28 +92,31 @@ void reset() {
     if (!imu::init()) fault();
     servo::init();
 #if !BENCH
-    bus::periodic(SERVO_HZ);
+    static_assert(SERVO_COUNT <= servo::max_count);
+    uint8_t ids[servo::max_count];
+    for (unsigned i = 0; i < SERVO_COUNT; i++) ids[i] = SERVO_ID + i;
+    if (!control::init(ids, SERVO_COUNT, SERVO_HZ, WRITE_HZ)) fault();
 #endif
 #if TEST_LOAD
     SysTick_Config(64000000 / 997);
     NVIC_SetPriority(SysTick_IRQn, 0);
 #endif
     for (;;) {
-#if BENCH
+#if BENCH == 2
+        bench_process();
+#elif BENCH
         servo::process();
         bench_process();
 #else
-        // 独立主机仅周期读取，不在启动时发任何目标或写 EEPROM。
-        if (servo::pending()) {
-            servo::process();
+        if (control::pending()) {
+            auto event = control::process();
+            // 收到完整组时可在这里更新目标。默认只读，只有显式 enable 才发送目标。
+            control::dispatch();
 #if TELEMETRY
-            diagnostics::update();
-#endif
-        }
-        if (bus::take_tick()) {
-            if (!servo::busy()) servo::feedback(SERVO_ID);
-#if TELEMETRY
-            else diagnostics::missed++;
+            if (event == control::Event::feedback || event == control::Event::error)
+                diagnostics::update(event == control::Event::feedback);
+#else
+            (void)event;
 #endif
         }
 #endif
@@ -126,7 +129,12 @@ void reset() {
 #endif
         // 所有前台任务共用一次 WFI，PRIMASK 下的 pending 也能唤醒内核。
         __disable_irq();
-        if (!imu::pending() && !servo::pending() && !bus::tick_pending()
+        if (!imu::pending()
+#if BENCH
+            && !servo::pending() && !bus::tick_pending()
+#else
+            && !control::pending()
+#endif
 #if TEST_LOAD
             && !work_due
 #endif
@@ -138,6 +146,7 @@ void reset() {
             __WFI();
 #if TELEMETRY
             imu::stats->idle += TIM2->CNT - sleep;
+            ++imu::stats->wakeups;
 #endif
         }
         __enable_irq();

@@ -54,7 +54,7 @@ void send(uint8_t kind, const void *payload, unsigned bytes, unsigned samples = 
 struct Block {
     uint64_t ticks;
     uint32_t cycles;
-    uint32_t words[56];
+    uint32_t words[42];
 } block;
 unsigned used, count;
 
@@ -64,7 +64,7 @@ void flush() {
 }
 
 uint32_t *append(unsigned type, uint64_t ticks, uint32_t cycles, unsigned length) {
-    if (used + length > 56 || ticks - block.ticks >= 1024 || cycles - block.cycles >= (1u << 20))
+    if (used + length > 42 || ticks - block.ticks >= 1024 || cycles - block.cycles >= (1u << 20))
         flush();
     if (!used) {
         block.ticks = ticks;
@@ -133,33 +133,35 @@ void report() {
 
 #if !BENCH
 #include "diagnostics.h"
-#include "servo.h"
+#include "control.h"
 #include "timebase.h"
 
 namespace diagnostics {
-unsigned missed;
-void update() {
+void update(bool valid) {
     static struct {
         servo::Feedback feedback;
-        uint32_t ok, failed, skipped;
+        uint32_t ok, failed, skipped, group_us;
+        uint16_t index, count;
     } record;
-    static_assert(sizeof(record) == 44);
+    static_assert(sizeof(record) == 52);
     static uint32_t last;
-    const bool valid = servo::reply().result == servo::Result::ok;
-    if (valid)
-        ++record.ok;
-    else
-        ++record.failed;
     uint32_t now = clock64::now();
     if (now - last < 50000) return;
     last = now;
-    if (valid)
-        record.feedback = servo::sample();
-    else
-        record.feedback.id = 255;
-    record.skipped = missed;
-    // 仅在前台输出，避免占用 IMU 处理和总线中断的时间。
-    imu::send(0xb7, &record, sizeof record);
+    auto &counts = control::counters();
+    record.ok = counts.reads;
+    record.failed = counts.errors;
+    record.skipped = counts.missed_reads;
+    record.count = valid ? servo::group()->count : 1;
+    record.group_us = valid ? servo::group()->received_us : 0;
+    for (unsigned i = 0; i < record.count; i++) {
+        record.index = i;
+        if (valid)
+            record.feedback = servo::sample(i);
+        else
+            record.feedback.id = 255;
+        imu::send(0xb7, &record, sizeof record);
+    }
 }
 } // namespace diagnostics
 #endif

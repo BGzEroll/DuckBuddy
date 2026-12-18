@@ -26,6 +26,7 @@ struct Stats {
     uint32_t irq_count, scheduled, busy_end;
     uint32_t step, divider, words, split_axes, split_fusion;
     uint32_t misses, busy_skips, full_skips, overlap, queued, load_irqs;
+    uint32_t wakeups;
 };
 extern Stats *stats;
 void trace(uint32_t cycles, const SixAxis &sample, Raw3 accel, Raw3 gyro);

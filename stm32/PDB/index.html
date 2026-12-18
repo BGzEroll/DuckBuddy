@@ -21,6 +21,9 @@ strong{color:#6ce2c2;font-size:21px}
 .values b{color:#edf8ff;font:500 clamp(14px,2vw,18px)/1.4 monospace}
 .values span{display:grid;gap:2px}
 section:last-child,#servo,.pose{grid-column:1/-1}
+#motors{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:16px;margin:14px 0}
+#motors article{border-top:1px solid #385468;padding-top:12px}
+#motors article div{width:100%;color:#bcd1dd}
 .pose{padding:0;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) 254px}
 .scene{position:relative;background:radial-gradient(ellipse at center,#203b48,#12202b 80%)}
 .scene article{position:absolute;inset:14px 18px auto;pointer-events:none}
@@ -105,8 +108,7 @@ footer{margin:16px 0;font-size:13px}
 <section id="servo" hidden>
 <article><h2>HD-1910 · 舵机反馈</h2><strong id="sid"></strong></article>
 <small id="sclock"></small>
-<div class="row" id="position"></div>
-<div id="motor"></div>
+<div id="motors"></div>
 <div id="flags"></div>
 </section>
 <section>
@@ -168,15 +170,20 @@ function update(d){
     put('ages',ages.every(x=>x!==null)?'估计发布时差 · 六轴 '+Math.round(ages[0])+' µs · SFLP '+Math.round(ages[1])+' µs':'')
     put('fifo','FIFO 最近 / 峰值 '+level+' / '+backlog+' 字 · 溢出 '+overflow+' · 补读 '+extra)
     put('errors','本秒间隔异常 '+gaps+' · 残缺 '+incomplete+' · 采集错误 '+errors+' · 跳过 '+(d.status.busy_skips+d.status.full_skips)+' · RTT 丢弃 '+dropped)
-    const s=d.servo
-    el('servo').hidden=!s
-    if(s){
+    const group=d.servos
+    el('servo').hidden=!group
+    if(group){
+      const s=group[0]
       const valid=s.id!==255 && d.now-s.time<1
-      put('sid',valid?'ID '+s.id:'无有效反馈')
-      put('sclock',valid?'USART2 IDLE · '+s.received_us+' µs':'')
-      put('position',valid?'位置 '+s.position.toFixed(5)+' rad ('+s.position_raw+') · 速度 '+s.velocity.toFixed(4)+' rad/s · 负载 '+s.load:'')
-      put('motor',valid?'电流估计 '+s.current.toFixed(5)+' A · 电压 '+s.voltage.toFixed(1)+' V · 温度 '+s.temperature+' °C · 运动 '+s.movement+' · 状态 0x'+s.status.toString(16).padStart(2,'0'):'')
-      put('flags','累计读取 '+s.ok+' · 失败 '+s.failed+' · 跳过 '+s.skipped)
+      put('sid',valid?group.length+' 只':'无有效反馈')
+      put('sclock',valid?'整组接收 '+s.group_us+' µs · 首末间隔 '+((s.group_us-s.received_us)>>>0)+' µs':'')
+      el('motors').innerHTML=valid ? group.map(m=>`<article>
+        <strong>ID ${m.id}</strong><small>RX DMA · ${m.received_us} µs</small>
+        <div>位置 ${m.position.toFixed(5)} rad (${m.position_raw}) · 速度 ${m.velocity.toFixed(4)} rad/s</div>
+        <div>电流估计 ${m.current.toFixed(5)} A · 负载 ${m.load}</div>
+        <div>${m.voltage.toFixed(1)} V · ${m.temperature} °C · 运动 ${m.movement} · 状态 0x${m.status.toString(16).padStart(2,'0')}</div>
+      </article>`).join('') : ''
+      put('flags','完整组 '+s.ok+' · 失败 '+s.failed+' · 跳过 '+s.skipped)
     }
     put('clock','FINE '+fine+' · '+us.toFixed(4)+' µs/tick')
 }

@@ -134,8 +134,8 @@ static inline void transfer(Request type, const uint8_t *command, unsigned len) 
     DMA1_Channel2->CMAR = uint32_t(command);
     DMA1_Channel1->CNDTR = DMA1_Channel2->CNDTR = len;
     GPIOA->BRR = cs;
-    DMA1_Channel1->CCR = DMA_CCR_MINC | DMA_CCR_TCIE | DMA_CCR_TEIE | DMA_CCR_EN;
-    DMA1_Channel2->CCR = DMA_CCR_MINC | DMA_CCR_DIR | DMA_CCR_EN;
+    DMA1_Channel1->CCR = DMA_CCR_PL | DMA_CCR_MINC | DMA_CCR_TCIE | DMA_CCR_TEIE | DMA_CCR_EN;
+    DMA1_Channel2->CCR = DMA_CCR_PL_1 | DMA_CCR_MINC | DMA_CCR_DIR | DMA_CCR_EN;
 }
 
 void timer_irq() {

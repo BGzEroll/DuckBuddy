@@ -80,7 +80,7 @@ void record() {
     if (job == 7 && s.speed_raw != 0 && s.current_raw != 0 && s.load != 0) {
         unsigned pos = s.speed_raw < 0 ? 65 : 50;
         if (!test.data[pos])
-            for (int i = 0; i < 15; ++i) test.data[pos + i] = bus::byte(13 + i);
+            for (int i = 0; i < 15; ++i) test.data[pos + i] = bus::rx[13 + i];
     }
     if (job != 8 && test.stride && test.frames % test.stride == 0 && test.frames / test.stride < 120)
         test.trace[test.frames / test.stride] = {s.received_us, s.position_raw, s.speed_raw, s.load,
@@ -243,6 +243,12 @@ void submit() {
     case 8:
     case 3:
         feedback(id);
+        break;
+    case 10:
+        if (!set_id(id, test.address)) {
+            finish();
+            return;
+        }
         break;
     case 9:
         probe(test.address);

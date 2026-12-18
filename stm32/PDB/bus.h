@@ -4,7 +4,7 @@
 namespace bus {
 constexpr unsigned MaxServos = 15;
 constexpr unsigned MaxTx = 8 + MaxServos * 7;
-extern uint8_t tx[MaxTx];
+extern uint8_t tx[87];
 struct Completion {
     uint32_t cycles;
     uint16_t count;
@@ -13,11 +13,19 @@ struct Completion {
 };
 void init(unsigned baud);
 void set_baud(unsigned baud);
-void start(unsigned size, unsigned response_bytes, unsigned devices);
+void start(const uint8_t *packet, unsigned size, unsigned reply_size, unsigned devices);
+extern uint8_t rx[8 + MaxServos * (1 + 21)];
+extern uint32_t stamps[MaxServos];
+unsigned received();
+void rx_irq();
+void write_periodic(unsigned hz);
+bool take_write();
 void wait_us(unsigned delay);
+// 前台唤醒提示。只在消费事件前清除，具体事件由包序号和定时标志保存。
+inline volatile bool notified;
 bool pending();
 Completion finish();
-uint8_t byte(unsigned offset);
+
 void periodic(unsigned hz);
 bool tick_pending();
 bool take_tick();
@@ -31,6 +39,10 @@ struct Metrics {
     uint32_t timer_count, timer_cycles, timer_peak;
 };
 extern Metrics metrics;
+struct RxMetrics {
+    uint32_t calls, cycles, peak;
+};
+extern RxMetrics rx_metrics;
 #if BENCH
 extern uint32_t de_high, de_low;
 #endif

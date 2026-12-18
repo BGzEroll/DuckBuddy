@@ -7,11 +7,16 @@ constexpr unsigned feedback_size = 15;
 constexpr uint8_t broadcast = 0xfe;
 
 struct Feedback {
-    uint32_t received_us;                       // 整个响应组末尾的 USART IDLE 事件
+    uint32_t received_us;                       // 本包最后字节的 RX DMA TC 中断入口
     float position, velocity, current, voltage; // rad, rad/s, A, V
     int16_t load;                               // 原始有向 PWM 计数
     uint8_t temperature, movement, status, id;
     int16_t position_raw, speed_raw, current_raw;
+};
+struct Group {
+    Feedback items[max_count];
+    uint32_t sequence, received_us;
+    uint8_t count;
 };
 struct Goal {
     uint16_t position, current, speed; // Mode 0，编码器绝对位置、限流、限速计数
@@ -52,6 +57,11 @@ bool feedback(uint8_t id);
 bool sync_read(const uint8_t *ids, unsigned count);
 // 仅在反馈事务成功后由前台读取，按请求顺序，下次反馈完成前有效。
 const Feedback &sample(unsigned index = 0);
+const Group *group();                     // 最近一次全部校验通过的组
+const Feedback *incoming(unsigned index); // 正在接收的本组，未完成此包时返回空
+bool prepare_write(const uint8_t *ids, const Goal *targets, unsigned count);
+bool send_prepared();
+bool sync_torque(const uint8_t *ids, unsigned count, bool on);
 bool set_goal(uint8_t id, Goal target);
 bool sync_write(const uint8_t *ids, const Goal *targets, unsigned count);
 bool torque(uint8_t id, bool on);
@@ -65,5 +75,9 @@ struct Profile {
     uint32_t transactions, parse_cycles, parse_peak, echoes, end, published;
 };
 extern Profile profile;
+struct StreamMetrics {
+    uint32_t slices, overlapped, first_done;
+};
+extern StreamMetrics streaming;
 #endif
 } // namespace servo

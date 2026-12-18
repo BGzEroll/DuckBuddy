@@ -1,6 +1,5 @@
 #pragma once
 
 namespace diagnostics {
-extern unsigned missed;
-void update();
+void update(bool valid);
 } // namespace diagnostics

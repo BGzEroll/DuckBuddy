@@ -7,6 +7,7 @@
 namespace servo {
 #if PROFILE
 Profile profile;
+StreamMetrics streaming;
 #endif
 namespace {
 constexpr float angle = 6.28318530718f / 4096;
@@ -17,11 +18,16 @@ constexpr uint8_t ping_op = 1, read_op = 2, write_op = 3, sync_read_op = 0x82, s
 constexpr uint8_t id_reg = 5, baud_reg = 6, mode_reg = 33, lock_reg = 55;
 
 Reply response;
-Feedback samples[max_count];
-const Feedback *volatile published;
-uint8_t ids[max_count];
-unsigned sent, payload, expected;
+Group groups[2];
+const Group *volatile published;
+Group *stage;
+const uint8_t *request;
+unsigned sent, payload, expected, decoded;
 bool decode_feedback;
+Result partial;
+uint8_t reader[8 + max_count], writer[bus::MaxTx];
+unsigned read_count, write_count;
+uint8_t write_base;
 bool config_ack;
 enum class Config { none, power, unlock, program, settle, lock, verify_value, verify_lock };
 Config config;
@@ -35,21 +41,27 @@ uint8_t checksum(const uint8_t *p, unsigned n) {
     while (n--) sum += *p++;
     return ~sum;
 }
-void submit(uint8_t id, uint8_t op, unsigned params, unsigned bytes, unsigned replies = 1) {
-    sent = params + 6;
+void start(const uint8_t *frame, unsigned size, unsigned bytes, unsigned replies, bool feedback) {
+    request = frame;
+    sent = size;
     payload = bytes;
     expected = replies;
     response.result = Result::busy;
     response.length = response.error = 0;
-    response.id = id;
-    decode_feedback = false;
+    response.id = frame[2];
+    decode_feedback = feedback;
+    decoded = 0;
+    partial = Result::ok;
+    if (feedback) stage = &groups[published == groups];
+    bus::start(frame, size, bytes + 6, replies);
+}
+void submit(uint8_t id, uint8_t op, unsigned params, unsigned bytes, unsigned replies = 1) {
     tx[0] = tx[1] = 255;
     tx[2] = id;
     tx[3] = params + 2;
     tx[4] = op;
-    tx[sent - 1] = checksum(tx + 2, sent - 3);
-    if (op != sync_read_op) ids[0] = id;
-    bus::start(sent, replies * (6 + bytes), replies);
+    tx[params + 5] = checksum(tx + 2, params + 3);
+    start(tx, params + 6, bytes, replies, false);
 }
 void read_reg(uint8_t id, uint8_t addr, uint8_t len) {
     tx[5] = addr;
@@ -66,66 +78,83 @@ void encode(uint8_t *dest, Goal target) {
     memcpy(dest, &target, 6); // STM32 小端
 }
 
-uint16_t le(unsigned i) { return bus::byte(i) | (uint16_t(bus::byte(i + 1)) << 8); }
-int signed_word(uint16_t raw, unsigned sign = 0x8000) {
+uint16_t le(const uint8_t *p) { return p[0] | (uint16_t(p[1]) << 8); }
+int16_t signed_word(uint16_t raw, unsigned sign = 0x8000) {
     int mag = raw & (sign - 1);
     return raw & sign ? -mag : mag;
 }
-Feedback decode(uint8_t id, unsigned offset, uint32_t stamp) {
-    const int16_t pos = signed_word(le(offset));
-    const int16_t vel = signed_word(le(offset + 2));
-    const int16_t current = signed_word(le(offset + 13));
-    const int16_t load = signed_word(le(offset + 4), 0x400);
-    return {stamp,
-            scale_count(pos, angle),
-            scale_count(vel, speed),
-            scale_count(current, amp),
-            scale_count(bus::byte(offset + 6), 0.1f),
-            load,
-            bus::byte(offset + 7),
-            bus::byte(offset + 10),
-            bus::byte(offset + 9),
-            id,
-            pos,
-            vel,
-            current};
+void decode(Feedback &s, const uint8_t *p, uint32_t cycles) {
+    s.received_us = clock64::microseconds(cycles);
+    s.id = p[2];
+    p += 5;
+    s.position_raw = signed_word(le(p));
+    s.speed_raw = signed_word(le(p + 2));
+    s.current_raw = signed_word(le(p + 13));
+    s.load = signed_word(le(p + 4), 0x400);
+    s.position = scaled_constant(s.position_raw, angle);
+    s.velocity = scaled_constant(s.speed_raw, speed);
+    s.current = scaled_constant(s.current_raw, amp);
+    s.voltage = scaled_constant(p[6], 0.1f);
+    s.temperature = p[7];
+    s.movement = p[10];
+    s.status = p[9];
 }
 
-Result parse(bus::Completion event) {
-    response.received_us = clock64::microseconds(event.cycles);
-    if (event.line_error) return Result::line;
-    if (event.count < sent) return Result::echo;
-    for (unsigned i = 0; i < sent; i++)
-        if (bus::byte(i) != tx[i]) return Result::echo;
+bool echo_ok() {
+    if (memcmp(request, bus::rx, sent)) return false;
 #if PROFILE
     ++profile.echoes;
 #endif
+    return true;
+}
+
+Result packet(const uint8_t *p, unsigned bytes, uint8_t wanted) {
+    if (p[0] != 255 || p[1] != 255 || p[3] != bytes + 2) return Result::frame;
+    if (p[2] != wanted && !(request[4] == ping_op && wanted == broadcast) &&
+        !(config == Config::program && field == id_reg && p[2] == value))
+        return Result::frame;
+    if (checksum(p + 2, bytes + 3) != p[bytes + 5]) return Result::checksum;
+    response.id = p[2];
+    response.error = p[4];
+    return p[4] ? Result::device : Result::ok;
+}
+
+void consume() {
+    if (!decoded && !echo_ok()) partial = Result::echo;
+    const unsigned i = decoded;
+    const uint8_t *p = bus::rx + sent + i * (feedback_size + 6);
+    uint8_t id = request[4] == sync_read_op ? request[7 + i] : request[2];
+    if (partial == Result::ok) partial = packet(p, feedback_size, id);
+    if (partial == Result::ok) decode(stage->items[i], p, bus::stamps[i]);
+    decoded++;
+#if PROFILE
+    if (i == 0) {
+        streaming.first_done = TIM2->CNT;
+        if (bus::received() < expected) streaming.overlapped++;
+    }
+#endif
+}
+
+Result finish(bus::Completion event) {
+    response.received_us = clock64::microseconds(event.cycles);
+    if (event.line_error) return Result::line;
     if (event.timeout) return Result::timeout;
     if (event.count != sent + expected * (payload + 6)) return Result::frame;
-    unsigned p = sent;
-    for (unsigned j = 0; j < expected; j++, p += payload + 6) {
-        if (bus::byte(p) != 255 || bus::byte(p + 1) != 255 || bus::byte(p + 3) != payload + 2)
-            return Result::frame;
-        uint8_t id = bus::byte(p + 2);
-        if (id != ids[j] && !(tx[4] == ping_op && ids[j] == broadcast) &&
-            !(config == Config::program && field == id_reg && id == value))
-            return Result::frame;
-        uint8_t sum = 0;
-        for (unsigned k = 2; k < payload + 6; k++) sum += bus::byte(p + k);
-        if (sum != 255) return Result::checksum;
-        response.id = id;
-        response.error = bus::byte(p + 4);
-        if (response.error) return Result::device;
-    }
-    // 全部包校验通过才更新，避免多舵机组只有前半部分是新值。
     if (decode_feedback) {
-        for (unsigned j = 0; j < expected; j++)
-            samples[j] = decode(ids[j], sent + 5 + j * (feedback_size + 6), response.received_us);
+        if (partial != Result::ok) return partial;
+        stage->received_us = response.received_us;
+        stage->sequence = published ? published->sequence + 1 : 1;
+        stage->count = expected;
         __DMB();
-        published = samples;
-    } else if (expected) {
-        response.length = payload;
-        for (unsigned j = 0; j < payload; j++) response.data[j] = bus::byte(sent + 5 + j);
+        published = stage;
+    } else {
+        if (!echo_ok()) return Result::echo;
+        if (expected) {
+            auto status = packet(bus::rx + sent, payload, request[2]);
+            if (status != Result::ok) return status;
+            response.length = payload;
+            memcpy(response.data, bus::rx + sent + 5, payload);
+        }
     }
     return Result::ok;
 }
@@ -205,29 +234,57 @@ bool probe(uint32_t baud) {
     bus::set_baud(baud);
     return ping(broadcast);
 }
-bool pending() { return bus::pending(); }
+#if BENCH == 2
+unsigned policy;
+#endif
+bool pending() {
+#if BENCH == 2
+    if (policy) return bus::pending();
+#endif
+    return bus::pending() || (decode_feedback && decoded < bus::received());
+}
 bool busy() { return !available(); }
 const Reply &reply() { return response; }
-const Feedback &sample(unsigned index) { return published[index]; }
+const Group *group() { return published; }
+const Feedback &sample(unsigned index) { return published->items[index]; }
+const Feedback *incoming(unsigned index) {
+    return decode_feedback && partial == Result::ok && index < decoded ? stage->items + index : nullptr;
+}
 void process() {
     if (!pending()) return;
-    auto event = bus::finish();
 #if PROFILE
-    uint32_t start = TIM2->CNT;
+    uint32_t begin = TIM2->CNT;
 #endif
-    Result result = config == Config::settle ? Result::ok : parse(event);
+    if (decode_feedback && decoded < bus::received()) {
+        __DMB();
+        consume();
+#if BENCH == 2
+        if (policy == 2)
+            while (decoded < bus::received()) consume();
+#endif
+    }
+    // 即使多个包同时就绪，每次也只处理一个，然后让主循环消费 IMU。
+    const bool done = bus::pending() && (!decode_feedback || decoded == bus::received());
+    if (done) {
+        auto event = bus::finish();
+        Result result = config == Config::settle ? Result::ok : finish(event);
+        decode_feedback = false;
 #if PROFILE
-    auto end = TIM2->CNT;
-    profile.published = end;
-    profile.end = event.cycles;
-    profile.transactions++;
-    profile.parse_cycles += end - start;
-    if (end - start > profile.parse_peak) profile.parse_peak = end - start;
+        profile.end = event.cycles;
+        ++profile.transactions;
 #endif
-    if (config != Config::none)
-        advance(result);
-    else
-        response.result = result;
+        if (config != Config::none)
+            advance(result);
+        else
+            response.result = result;
+    }
+#if PROFILE
+    uint32_t end = TIM2->CNT;
+    if (done) profile.published = end;
+    ++streaming.slices;
+    profile.parse_cycles += end - begin;
+    if (end - begin > profile.parse_peak) profile.parse_peak = end - begin;
+#endif
 }
 bool ping(uint8_t id) {
     if (!available()) return false;
@@ -240,7 +297,7 @@ bool read(uint8_t id, uint8_t address, uint8_t length) {
     return true;
 }
 bool write(uint8_t id, uint8_t addr, const uint8_t *data, uint8_t n, bool ack) {
-    if (!available() || !n || n > bus::MaxTx - 7) return false;
+    if (!available() || !n || n > sizeof tx - 7) return false;
     tx[5] = addr;
     memcpy(tx + 6, data, n);
     submit(id, write_op, n + 1, 0, ack && id != broadcast);
@@ -248,25 +305,32 @@ bool write(uint8_t id, uint8_t addr, const uint8_t *data, uint8_t n, bool ack) {
 }
 bool feedback(uint8_t id) {
     if (!available() || id >= broadcast) return false;
-    // 同一设备周期读取复用整帧与校验和。其它事务都会在 submit 中清除标志。
-    if (decode_feedback && tx[4] == read_op && ids[0] == id) {
-        response.result = Result::busy;
-        response.error = 0;
-        bus::start(8, 6 + feedback_size, 1);
-        return true;
+    if (tx[4] != read_op || tx[2] != id || tx[5] != 56 || tx[6] != feedback_size) {
+        tx[0] = tx[1] = 255;
+        tx[2] = id;
+        tx[3] = 4;
+        tx[4] = read_op;
+        tx[5] = 56;
+        tx[6] = feedback_size;
+        tx[7] = checksum(tx + 2, 5);
     }
-    read_reg(id, 56, feedback_size);
-    decode_feedback = true;
+    start(tx, 8, feedback_size, 1, true);
     return true;
 }
 bool sync_read(const uint8_t *list, unsigned count) {
     if (!available() || !count || count > max_count) return false;
-    tx[5] = 56;
-    tx[6] = feedback_size;
-    memcpy(tx + 7, list, count);
-    memcpy(ids, list, count);
-    submit(broadcast, sync_read_op, 2 + count, feedback_size, count);
-    decode_feedback = true;
+    if (read_count != count || memcmp(reader + 7, list, count)) {
+        read_count = count;
+        reader[0] = reader[1] = 255;
+        reader[2] = broadcast;
+        reader[3] = count + 4;
+        reader[4] = sync_read_op;
+        reader[5] = 56;
+        reader[6] = feedback_size;
+        memcpy(reader + 7, list, count);
+        reader[7 + count] = checksum(reader + 2, 5 + count);
+    }
+    start(reader, 8 + count, feedback_size, count, true);
     return true;
 }
 Goal goal(float radians, float current_a, float speed_rad_s) {
@@ -283,15 +347,50 @@ bool set_goal(uint8_t id, Goal target) {
     submit(id, write_op, 7, 0);
     return true;
 }
-bool sync_write(const uint8_t *list, const Goal *targets, unsigned count) {
-    if (!available() || !count || count > max_count) return false;
-    tx[5] = 42;
-    tx[6] = 6;
-    for (unsigned i = 0; i < count; i++) {
-        tx[7 + i * 7] = list[i];
-        encode(tx + 8 + i * 7, targets[i]);
+bool prepare_write(const uint8_t *list, const Goal *targets, unsigned count) {
+    if (!count || count > max_count || (busy() && request == writer)) return false;
+    bool changed = count != write_count;
+    for (unsigned i = 0; !changed && i < count; i++) changed = writer[7 + 7 * i] != list[i];
+    if (changed) {
+        write_count = count;
+        writer[0] = writer[1] = 255;
+        writer[2] = broadcast;
+        writer[3] = 4 + 7 * count;
+        writer[4] = sync_write_op;
+        writer[5] = 42;
+        writer[6] = 6;
+        write_base = checksum(writer + 2, 5);
+        for (unsigned i = 0; i < count; i++) {
+            writer[7 + 7 * i] = list[i];
+            write_base -= list[i];
+        }
     }
-    submit(broadcast, sync_write_op, 2 + count * 7, 0, 0);
+    uint8_t sum = write_base;
+    for (unsigned i = 0; i < count; i++) {
+        uint8_t *p = writer + 8 + 7 * i;
+        encode(p, targets[i]);
+        for (unsigned j = 0; j < 6; j++) sum -= p[j];
+    }
+    writer[7 + 7 * count] = sum;
+    return true;
+}
+bool send_prepared() {
+    if (!available() || !write_count) return false;
+    start(writer, 8 + 7 * write_count, 0, 0, false);
+    return true;
+}
+bool sync_write(const uint8_t *list, const Goal *targets, unsigned count) {
+    return available() && prepare_write(list, targets, count) && send_prepared();
+}
+bool sync_torque(const uint8_t *list, unsigned count, bool on) {
+    if (!available() || !count || count > max_count) return false;
+    tx[5] = 40;
+    tx[6] = 1;
+    for (unsigned i = 0; i < count; i++) {
+        tx[7 + 2 * i] = list[i];
+        tx[8 + 2 * i] = on;
+    }
+    submit(broadcast, sync_write_op, 2 + 2 * count, 0, 0);
     return true;
 }
 bool torque(uint8_t id, bool on) {

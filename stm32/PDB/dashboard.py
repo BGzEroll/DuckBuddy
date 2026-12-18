@@ -55,10 +55,12 @@ class Handler(BaseHTTPRequestHandler):
 
 def receive():
     sync = None
+    group = []
     ages = {AXES: [], FUSION: []}
     for frame in live_records():
         if frame is None:
             latest.clear()
+            group = []
             sync = None
             ages = {AXES: [], FUSION: []}
             continue
@@ -68,7 +70,12 @@ def receive():
                                     ages=[sum(v)/len(v) if v else None for v in ages.values()])
             ages = {AXES: [], FUSION: []}
         elif kind == SERVO:
-            latest["servo"] = dict(data._asdict(), time=time.monotonic())
+            if data.index == 0:
+                group = []
+            if data.index == len(group) and (not group or group[0]["ok"] == data.ok):
+                group.append(dict(data._asdict(), time=time.monotonic()))
+                if len(group) == data.count:
+                    latest.update(servo=group[0], servos=group)
         elif kind == CLOCK:
             sync = data
         else:
