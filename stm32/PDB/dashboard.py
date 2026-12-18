@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""通过本机 OpenOCD RTT 提供只读的局域网监视页。"""
+"""通过本机 RTT 提供只读的局域网监视页。"""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -9,17 +9,38 @@ import time
 from monitor import live_records, physical, AXES, FUSION, CLOCK, STATUS, tick_us
 
 page = Path(__file__).with_name("index.html").read_bytes()
+viewer = Path(__file__).with_name("attitude.js").read_bytes()
 latest = {}
 
 
 class Handler(BaseHTTPRequestHandler):
+    disable_nagle_algorithm = True
+
     def log_message(self, *args):
         pass
 
+    def stream(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            while True:
+                # 每个客户端只推送当下快照，不给 RTT 接收线程增加逐帧排队。
+                data = json.dumps(dict(latest, now=time.monotonic()), separators=(",", ":"))
+                self.wfile.write(f"data: {data}\n\n".encode())
+                time.sleep(1/60)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def do_GET(self):
+        if self.path == "/stream":
+            return self.stream()
         if self.path == "/data":
             body = json.dumps(dict(latest, now=time.monotonic())).encode()
             mime = "application/json"
+        elif self.path == "/attitude.js":
+            body, mime = viewer, "text/javascript"
         elif self.path == "/":
             body, mime = page, "text/html"
         else:
