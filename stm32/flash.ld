@@ -12,6 +12,7 @@ SECTIONS {
     } > FLASH
     .data : {
         _data = .;
+        KEEP(*(.rtt))
         *(.data*)
         . = ALIGN(4);
         _edata = .;

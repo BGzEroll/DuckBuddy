@@ -2,8 +2,11 @@
 #include "stream.h"
 #include <string.h>
 
+static Stats windows[2];
+Stats *stats = windows;
+
 namespace {
-char ring[2048];
+alignas(4) char ring[4096];
 // SEGGER RTT control block, up channel 0, NO_BLOCK_SKIP
 struct Channel {
     const char *name;
@@ -16,56 +19,107 @@ struct Control {
     char id[16];
     uint32_t up, down;
     Channel channel;
-} rtt = {"SEGGER RTT", 1, 0, {"IMU", ring, sizeof ring, 0, 0, 0}};
+};
+__attribute__((section(".rtt"), used)) Control rtt = {
+    "SEGGER RTT", 1, 0, {"IMU", ring, sizeof ring, 0, 0, 0}};
 
-template<class T>
-void send(uint8_t kind, const T &value) {
-    static_assert(sizeof(T) % 4 == 0);
-    constexpr unsigned mask = sizeof(ring)-1;
-    constexpr unsigned size = 4 + sizeof(T);
+// 包以 32 位字对齐，环满时整包跳过。给每秒统计留一个包的空间。
+constexpr unsigned mask = sizeof(ring) - 1;
+void send(uint8_t kind, const void *payload, unsigned bytes, unsigned samples = 0) {
     unsigned pos = rtt.channel.write;
-    if (((rtt.channel.read - pos - 1) & mask) < size) {
-        stats.dropped++;
+    unsigned reserve = kind == 0xb4 ? 0 : 4 + sizeof(Stats);
+    if (((rtt.channel.read - pos - 1) & mask) < 4 + bytes + reserve) {
+        stats->dropped += samples;
         return;
     }
-    ring[pos] = 0xda;
-    ring[pos+1] = 0x6b;
-    ring[pos+2] = kind;
-    ring[pos+3] = fine;
-    pos = (pos+4) & mask;
+    uint32_t header = 0xda | (kind << 8) | (uint32_t(uint8_t(fine)) << 16) | ((bytes / 4) << 24);
+    memcpy(ring + pos, &header, 4);
+    pos = (pos + 4) & mask;
     unsigned first = sizeof(ring) - pos;
-    if (first > sizeof(T)) first = sizeof(T);
-    memcpy(ring + pos, &value, first);
-    memcpy(ring, reinterpret_cast<const char *>(&value) + first, sizeof(T)-first);
+    if (bytes <= first) {
+        memcpy(ring + pos, payload, bytes);
+    } else {
+        memcpy(ring + pos, payload, first);
+        memcpy(ring, static_cast<const char *>(payload) + first, bytes - first);
+    }
     __DMB();
-    rtt.channel.write = (pos + sizeof(T)) & mask;
-}
+    rtt.channel.write = (pos + bytes) & mask;
+    stats->bytes += bytes + 4;
 }
 
-SixAxis latest_axes;
-Fusion latest_fusion;
+// 只合并调试传输，各观测仍独立发布。两个时间戳在包内做无损差分。
+struct Block {
+    uint64_t ticks;
+    uint32_t cycles;
+    uint32_t words[56];
+} block;
+unsigned used, count;
 
-// 线上的三轴向量保留原始计数，四元数保留 MCU 恢复后的完整 float 精度。
-void publish(const SixAxis &sample, Raw3 accel, Raw3 gyro) {
-    latest_axes = sample;
-    static unsigned divider;
-    if (++divider == RTT_DIV) {
-        divider = 0;
-        struct Packet { uint32_t lo, hi; Raw3 a, g; };
-        send(1, Packet{uint32_t(sample.ticks), uint32_t(sample.ticks >> 32), accel, gyro});
+void flush() {
+    if (used) send(0xb1, &block, 12 + used * 4, count);
+    used = count = 0;
+}
+
+uint32_t *append(unsigned type, uint64_t ticks, uint32_t cycles, unsigned length) {
+    if (used + length > 56 || ticks - block.ticks >= 1024 || cycles - block.cycles >= (1u << 20))
+        flush();
+    if (!used) {
+        block.ticks = ticks;
+        block.cycles = cycles;
     }
+    uint32_t *pos = block.words + used;
+    *pos = (type << 30) | (uint32_t(ticks - block.ticks) << 20) | (cycles - block.cycles);
+    used += length;
+    count++;
+    return pos + 1;
+}
+} // namespace
+
+void trace(const SixAxis &s, Raw3 accel, Raw3 gyro) {
+#if RTT_DIV > 1
+    static unsigned divider;
+    if (++divider != RTT_DIV) return;
+    divider = 0;
+#endif
+    Raw3 data[] = {accel, gyro};
+    memcpy(append(1, s.ticks, s.published, 4), data, sizeof data);
 }
 
-void publish(const Fusion &sample, Raw3 gravity, Raw3 bias) {
-    latest_fusion = sample;
+void trace(const Fusion &s, const uint16_t xyz[3], Raw3 gravity, Raw3 bias) {
+#if RTT_DIV > 1
     static unsigned divider;
-    if (++divider == RTT_DIV) {
-        divider = 0;
-        struct Packet { uint32_t lo, hi; Quaternion q; Raw3 gravity, bias; };
-        send(2, Packet{uint32_t(sample.ticks), uint32_t(sample.ticks >> 32), sample.q, gravity, bias});
-    }
+    if (++divider != RTT_DIV) return;
+    divider = 0;
+#endif
+    // -0 也保留符号，便于上位机复现 MCU 选取的四元数符号。
+    uint32_t bits;
+    memcpy(&bits, &s.q.w, 4);
+    struct {
+        uint16_t xyz[3];
+        Raw3 gravity, bias;
+        uint16_t pad;
+    } data = {{xyz[0], xyz[1], xyz[2]}, gravity, bias, 0};
+    memcpy(append(2 + (bits >> 31), s.ticks, s.published, 6), &data, sizeof data);
 }
+
+void clock_pair(uint32_t ticks, uint32_t cycles) {
+    uint32_t data[] = {ticks, cycles};
+    send(0xb5, data, sizeof data);
+}
+
+extern "C" uint32_t _stack, _ebss;
 
 void report() {
-    send(3, stats);
+    flush();
+    // 清零和发送都在临界区外。切换指针时仅屏蔽数条指令。
+    Stats *sample = stats;
+    Stats *next = &windows[sample == windows];
+    *next = {};
+    __disable_irq();
+    stats = next;
+    __enable_irq();
+    volatile uint32_t *p = &_ebss;
+    while (p < &_stack && *p == 0xa55a3cc3) ++p;
+    sample->stack = uint32_t(&_stack) - uint32_t(p);
+    send(0xb4, sample, sizeof *sample);
 }

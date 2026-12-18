@@ -5,6 +5,7 @@ extern uint32_t _load, _data, _edata, _bss, _ebss, _stack;
 void reset();
 }
 void start_imu();
+void run_imu();
 void timer_irq();
 void dma_irq();
 
@@ -26,6 +27,8 @@ void reset() {
     auto src = &_load;
     for (auto p = &_data; p < &_edata;) *p++ = *src++;
     for (auto p = &_bss; p < &_ebss;) *p++ = 0;
+
+    for (volatile uint32_t *p = &_ebss; p < (uint32_t *)__get_MSP(); ++p) *p = 0xa55a3cc3;
 
     // 等待 IMU 上电 50 ms，期间保持 HSI16 和 SWD。
     SysTick->LOAD = 800000 - 1;
@@ -50,5 +53,6 @@ void reset() {
     TIM2->ARR = 0xffffffff;
     TIM2->CR1 = TIM_CR1_CEN;
     start_imu();
+    run_imu();
     for (;;) __WFI();
 }

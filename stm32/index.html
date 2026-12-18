@@ -44,10 +44,10 @@ footer{margin:16px 0;font-size:13px}
 </section>
 <section>
 <article><h2>采集状态</h2><strong id="rate">—</strong></article>
-<div class="row" id="perf"></div><div id="ages"></div><div id="errors"></div>
+<div class="row" id="perf"></div><div id="ages"></div><div id="fifo"></div><div id="errors"></div>
 </section>
 </main>
-<footer>网页显示最近收到的调试样本，频率来自板上全速计数。<span id="clock"></span></footer>
+<footer>网页显示最近收到的样本，频率来自板上全速计数。<span id="clock"></span></footer>
 <script>
 const el = id => document.getElementById(id)
 const put = (id, val) => el(id).textContent = val
@@ -64,19 +64,23 @@ async function update(){
     const response = await fetch('/data',{signal:AbortSignal.timeout(1600)})
     const d=await response.json()
     if (!d.status || !d[1] || !d[2]) return live(false)
-    const [time,fine,n,empty,ts,axes,fusion,gaps,bad,errors,drop,active,dma,peak,work,na,sa,pa,nf,sf,pf]=d.status
+    const {time,fine,bursts,axes,fusion,gaps,incomplete,errors,dropped,bytes,level,backlog,
+           overflow,extra,period,idle,stack,transfer,timer,dma,irq_count,ages}=d.status
     const us=1e6/(46080*(1+.0013*fine))
     live(d.now-time<2.5 && d.now-Math.min(d[1][0],d[2][0])<1.5)
-    const stamp=t=>'tick '+t+' · '+(t*us/1e6).toFixed(6)+' s'
-    const a=d[1].slice(2,5)
-    vector('a',a);vector('w',d[1].slice(5));vector('q',d[2].slice(2,6))
-    vector('g',d[2].slice(6,9));vector('bias',d[2].slice(9))
-    put('at',stamp(d[1][1]));put('ft',stamp(d[2][1]))
+    const stamp=([,t,p])=>'tick '+t+' · '+(t*us/1e6).toFixed(6)+' s · TIM2 '+p
+    const a=d[1].slice(3,6)
+    vector('a',a);vector('w',d[1].slice(6));vector('q',d[2].slice(3,7))
+    vector('g',d[2].slice(7,10));vector('bias',d[2].slice(10))
+    put('at',stamp(d[1]));put('ft',stamp(d[2]))
     put('norm',Math.hypot(...a).toFixed(3)+' m/s²')
-    put('axes',axes+' Hz');put('fusion',fusion+' Hz');put('rate','DMA '+n+' 次/s')
-    put('perf','中断体占用 '+(active/640000).toFixed(2)+'% · DMA 均值 '+(dma/n/64).toFixed(2)+' µs · 时间戳 '+ts+' Hz')
-    put('ages','发布后平均时差 · 六轴 '+Math.round(sa*us/na)+' µs · SFLP '+Math.round(sf*us/nf)+' µs')
-    put('errors','本秒间隔异常 '+gaps+' · 残缺 '+bad+' · 采集错误 '+errors+' · RTT 丢包 '+drop)
+    put('axes',axes+' Hz');put('fusion',fusion+' Hz');put('rate','DMA '+bursts+' 次/s')
+    const cpu=(100*(1-idle/period)).toFixed(2)
+    put('perf','CPU '+cpu+'% · 栈峰值 '+stack+' B · RTT '+(bytes/1000).toFixed(2)+' KB/s'+
+        (irq_count?' · 中断体 '+(100*(timer+dma)/period).toFixed(2)+'% · DMA '+(transfer/bursts/64).toFixed(2)+' µs':''))
+    put('ages',ages.every(x=>x!==null)?'估计发布时差 · 六轴 '+Math.round(ages[0])+' µs · SFLP '+Math.round(ages[1])+' µs':'')
+    put('fifo','FIFO 最近 / 峰值 '+level+' / '+backlog+' 字 · 溢出 '+overflow+' · 补读 '+extra)
+    put('errors','本秒间隔异常 '+gaps+' · 残缺 '+incomplete+' · 采集错误 '+errors+' · RTT 丢弃 '+dropped)
     put('clock','FINE '+fine+' · '+us.toFixed(4)+' µs/tick')
   }catch{live(false)}
 }
