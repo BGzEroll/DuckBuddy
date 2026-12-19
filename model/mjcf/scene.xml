@@ -1,4 +1,5 @@
 <mujoco model="DuckBuddy">
+  <!-- source_fcstd_sha256=cc0941dd7b0965edd3152ea2d1ebd7d2abadb6d21dca0e3b616677ad7fd3bd56 -->
   <include file="robot.xml" />
   <visual>
     <global azimuth="142" elevation="-16" offwidth="1200" offheight="1000" />

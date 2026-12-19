@@ -1,4 +1,5 @@
 <mujoco model="DuckBuddy HD-1910">
+  <!-- source_fcstd_sha256=cc0941dd7b0965edd3152ea2d1ebd7d2abadb6d21dca0e3b616677ad7fd3bd56 -->
   <compiler angle="radian" meshdir="assets" inertiafromgeom="false" autolimits="true" />
   <option gravity="0 0 -9.81" timestep="0.001" integrator="implicitfast" cone="elliptic" solver="Newton" impratio="3" />
   <statistic center="0 0 0.135" extent="0.38" />

@@ -18,7 +18,8 @@ def transform(T):
     return dict(pos=numbers(T[:3, 3] / 1000), quat=numbers(q[[3, 0, 1, 2]]))
 
 
-def xml_file(path, root):
+def xml_file(path, root, digest):
+    root.insert(0, ET.Comment(f" source_fcstd_sha256={digest} "))
     ET.indent(root)
     path.write_text(ET.tostring(root, encoding="unicode") + "\n", encoding="utf8")
 
@@ -224,7 +225,7 @@ def write_model(folder: Path, model, visual):
     for sensor in ("accelerometer", "gyro"):
         add(sensors, sensor, name="imu_" + sensor, site="imu")
     add(sensors, "framequat", name="attitude", objtype="site", objname="imu")
-    xml_file(folder / "robot.xml", robot)
+    xml_file(folder / "robot.xml", robot, model["source_fcstd_sha256"])
 
     scene = ET.Element("mujoco", model="DuckBuddy")
     add(scene, "include", file="robot.xml")
@@ -270,4 +271,10 @@ def write_model(folder: Path, model, visual):
         friction=".6 .002 .0001",
         solref="0.008 1",
     )
-    xml_file(folder / "scene.xml", scene)
+    xml_file(folder / "scene.xml", scene, model["source_fcstd_sha256"])
+
+    # 两份 XML 写完后，只清理本目录中已不再引用的导出网格。
+    used = {mesh.attrib["file"] for mesh in asset.xml.findall("mesh")}
+    for path in asset.folder.iterdir():
+        if path.suffix.lower() in {".stl", ".obj"} and path.name not in used and path.is_file():
+            path.unlink()

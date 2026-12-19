@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 from collections import defaultdict
+from hashlib import file_digest
 from pathlib import Path
 
 import numpy as np
@@ -255,7 +256,12 @@ def main():
     cad = CAD(MODEL / "cad" / "DuckBuddy.FCStd")
     model, rows, visual, values = summarize(cad)
     cad.sync(values, args.update_cad)
-    write_model(MODEL / "mjcf", model, visual)
+    # --update-cad 可能重写档案，所有产物都引用同步后的文件。
+    with cad.path.open("rb") as f:
+        digest = file_digest(f, "sha256").hexdigest()
+    model["source_fcstd_sha256"] = digest
+    for row in rows:
+        row["source_fcstd_sha256"] = digest
     (HERE / "links.json").write_text(
         json.dumps(model, default=dumpable, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
         encoding="utf8",
@@ -266,6 +272,8 @@ def main():
         )
         writer.writeheader()
         writer.writerows(rows)
+    write_model(MODEL / "mjcf", model, visual)
+    print(f"FreeCAD SHA-256 {digest}")
     print(f"{len(rows)} 项，{len(model['links'])} 个刚体，质量 {model['whole']['mass_kg']:.9f} kg")
 
 

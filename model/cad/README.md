@@ -2,7 +2,7 @@
 
 [FreeCAD 整机](DuckBuddy.FCStd) · [前视预览](previews/DuckBuddy.png) · [后视预览](previews/DuckBuddy-rear.png) · [内部装配](previews/DuckBuddy-open.png)
 
-打开 `DuckBuddy.FCStd` 即可查看站立整机，约高 273.2 mm。全部物理件默认显示，无外部文件依赖。选中头部上壳和躯干左右外壳，按空格可查看内部。[动力学模型](../README.md)从同一装配直接导出。
+打开 `DuckBuddy.FCStd` 即可查看站立整机，约高 273.2 mm。全部物理件默认显示，无外部文件依赖。选中头部上壳和躯干左右外壳，按空格可查看内部。[装配前动力学模型](../README.md)从同一文件导出，[源文件哈希与核对方式](../README.md#源文件与导出对应关系)用于追溯每次导出。
 
 ## 查看数据
 

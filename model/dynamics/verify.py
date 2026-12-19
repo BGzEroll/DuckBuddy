@@ -2,6 +2,7 @@
 
 import csv
 import json
+from hashlib import file_digest
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
@@ -26,7 +27,10 @@ def close(a, b):
 
 
 def verify():
-    with ZipFile(MODEL / "cad/DuckBuddy.FCStd") as z:
+    source = MODEL / "cad/DuckBuddy.FCStd"
+    with source.open("rb") as f:
+        digest = file_digest(f, "sha256").hexdigest()
+    with ZipFile(source) as z:
         xml = ET.fromstring(z.read("Document.xml"))
     props = {
         o.get("name"): {
@@ -37,6 +41,18 @@ def verify():
     model = json.loads((HERE / "links.json").read_text(encoding="utf8"))
     with (HERE / "parts.csv").open(encoding="utf8") as f:
         rows = list(csv.DictReader(f))
+    assert model["source_fcstd_sha256"] == digest, "links.json 与 FreeCAD 源文件不匹配"
+    assert {row["source_fcstd_sha256"] for row in rows} == {digest}, "parts.csv 与 FreeCAD 源文件不匹配"
+    mjcf = MODEL / "mjcf"
+    for name in ("robot.xml", "scene.xml"):
+        note = f"<!-- source_fcstd_sha256={digest} -->"
+        assert note in (mjcf / name).read_text(encoding="utf8"), f"{name} 与 FreeCAD 源文件不匹配"
+    used = {e.attrib["file"] for e in ET.parse(mjcf / "robot.xml").findall("asset/mesh")}
+    files = {
+        p.name for p in (mjcf / "assets").iterdir() if p.is_file() and p.suffix.lower() in {".stl", ".obj"}
+    }
+    assert used == files, f"网格缺失或过期: {used ^ files}"
+    print(f"FreeCAD SHA-256 {digest}，已核对四份导出和 {len(used)} 个网格引用")
 
     def cad(n, k):
         return float(props[n][k])

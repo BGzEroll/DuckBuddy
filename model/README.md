@@ -1,14 +1,14 @@
-# DuckBuddy 动力学模型
+# DuckBuddy 装配前动力学模型
 
 [FreeCAD 整机](cad/DuckBuddy.FCStd) · [CAD 属性说明](cad/README.md) · [实测记录](../docs/measurements/mechanical/README.md) · [零件表](dynamics/parts.csv) · [刚体与关节](dynamics/links.json) · [MuJoCo 场景](mjcf/scene.xml)
 
-HD-1910 版有 1 个浮动躯干、左右各 5 个腿关节、4 个颈头关节和 1 个下喙关节。参考姿态的整机**估算质量为 0.851139 kg**。相对躯干原点，整机质心约为 (0.000503, −0.000010, 0.018994) m。实机尚未装配称重，机械限位和编码器零位待确认。
+本目录是 DuckBuddy 正式的装配前建模基线。HD-1910 整机共 16 个刚体，包含浮动躯干及 15 个运动关节对应的刚体。左右腿各 5 个关节，颈头 4 个，下喙 1 个。参考姿态下，整机**估算质量为 0.851139 kg**，相对躯干原点的质心约为 (0.000503, −0.000010, 0.018994) m。后续只依据实物装配、测量和辨识结果修正。
 
-![MuJoCo 中下喙打开 0.52 rad 的参考姿态](cad/previews/MuJoCo-beak.png)
+![MuJoCo 中从闭嘴零位打开下喙 0.52 rad](mjcf/previews/MuJoCo-beak.png)
 
 ## 立即查看
 
-在仓库根目录运行。只查看或仿真时，复制整个 [mjcf/](mjcf/) 即可，场景不读取 CAD、原始资料、固件或控制器。
+在仓库根目录运行。独立仿真只需 [mjcf/](mjcf/) 中的两份 XML 和 `assets/`。运行时不读取 CAD、原始资料、固件或控制器。
 
 ```sh
 python3 -m pip install mujoco==4.2.0
@@ -16,6 +16,23 @@ python3 -m mujoco.viewer --mjcf=model/mjcf/scene.xml
 ```
 
 [robot.xml](mjcf/robot.xml) 可独立加载，包含机器人、执行器和传感器。[scene.xml](mjcf/scene.xml) 引入机器人，添加地面、灯光和视角。查看器里把控制项 `beak` 从 0 拉到 0.3 rad 可检查张嘴。关节和执行器同名，用名称查找，顺序和符号没有映射到实机 ID。
+
+## 源文件与导出对应关系
+
+装配前基线的 [DuckBuddy.FCStd](cad/DuckBuddy.FCStd) 文件 SHA-256 为
+
+```text
+cc0941dd7b0965edd3152ea2d1ebd7d2abadb6d21dca0e3b616677ad7fd3bd56
+```
+
+导出器在 CAD 校验或更新完成后对整个文件计算 SHA-256，将同一个值写入 `parts.csv` 的每行、`links.json` 顶层和两份 MJCF 的首条 XML 注释，字段均为 `source_fcstd_sha256`。单独取出任一产物都能追溯到源文件。FreeCAD 重新保存时即使只改视图也可能改变文件哈希。
+
+| 内容 | 来源与维护位置 |
+|---|---|
+| 零件几何、装配位姿、刚体归属、关节轴及范围 | [FreeCAD 装配树与属性](cad/README.md)，打印件来自 2026-12-18 的打印工程，舵机采用飞特 STEP 派生几何 |
+| 质量、尺寸与余量 | [散件实测记录](../docs/measurements/mechanical/README.md)保留原始读数，CAD 中的 `Measurements` 和 `Allowances` 是计算输入 |
+| 惯量及质量分配假设 | [inertia.py](dynamics/inertia.py) 按[质量与惯量依据](#质量与惯量依据)计算，实测整重与内部配重估值分别记录 |
+| 碰撞、接触、执行器和传感器 | [mjcf.py](dynamics/mjcf.py) 中的初始设置，待实机辨识 |
 
 ## 重新导出
 
@@ -28,10 +45,11 @@ python3 -m venv .venv
 .venv/bin/python model/dynamics/verify.py
 ```
 
-- [export.py](dynamics/export.py) 默认校验 CAD 属性快照，重建 CSV、JSON、MJCF 及网格。修改 FreeCAD 中的质量输入、位置或几何后，保存并关闭文档，使用 `export.py --update-cad` 同步派生属性与质心标记，再运行验证。不要手改导出文件。
-- [cad.py](dynamics/cad.py) 针对本文件的 MeshKernel v1、小端 32 位索引和 ShapeAppearance v3。更新时只改派生属性及质心辅助球的位置缓存。更换 FreeCAD 序列化版本或新增零件后需复核格式、命名和刚体归属。
-- [inertia.py](dynamics/inertia.py) 处理几何积分及内部质量分布，[mjcf.py](dynamics/mjcf.py) 生成场景及接触代理。称重输入和关节定义以 FreeCAD 为准。改变材料假设或内部质量分配后也应刷新 CAD。
-- [verify.py](dynamics/verify.py) 从零件表重新合成各刚体，与 CAD 快照、JSON 和 MuJoCo 编译结果交叉核对。质量调整较大时，零目标站立测试可能提示需要重新评估参考姿态。
+[export.py](dynamics/export.py) 默认只读 CAD，检查属性快照后生成 CSV、JSON、MJCF 和网格。**`mjcf/assets/` 专供导出器使用**。两份 XML 写完后，导出器删除该目录顶层未被本次模型引用的 STL 和 OBJ 文件，保留其他文件和子目录。不要在这里存放手工模型。
+
+[verify.py](dynamics/verify.py) 先对照源文件哈希，核对 XML 引用和网格文件清单，再从零件表重新合成各刚体，与 CAD 快照、JSON 和 MuJoCo 编译结果交叉核对。
+
+后续实测要求修改输入时，先更新原始记录和 CAD 对应属性，保存并关闭文档，再运行 `.venv/bin/python model/dynamics/export.py --update-cad` 和上面的验证命令。该选项会写回派生属性和质心辅助球位置。不要手改导出文件。[cad.py](dynamics/cad.py) 针对本文件的 MeshKernel v1、小端 32 位索引和 ShapeAppearance v3。若 FreeCAD 序列化格式或装配结构改变，需要先复核读取方式、命名和刚体归属。
 
 ## 坐标与数据
 
@@ -49,7 +67,7 @@ python3 -m venv .venv
 
 ## 运动关系和范围
 
-下表为工程建立时的仿真工作区，角度用度便于阅读。导出值以 CAD 的 `Min_rad` 和 `Max_rad` 为准。腿部顺序为 yaw → roll → pitch → knee → ankle。颈头顺序为 neck → nod → pan → tilt → beak。每条链的第一级连接躯干。
+下表给出装配前暂用的仿真范围，角度用度便于阅读。导出值以 CAD 的 `Min_rad` 和 `Max_rad` 为准。腿部顺序为 yaw → roll → pitch → knee → ankle。颈头顺序为 neck → nod → pan → tilt → beak。每条链的第一级连接躯干。
 
 | 关节 | 正轴或动作 | 暂用范围 | 本体固定侧 | 主盘固定侧 |
 |---|---|---|---|---|
@@ -92,10 +110,17 @@ python3 -m venv .venv
 
 位置执行器仅用于检查关节，默认刚度 3 N·m/rad、阻尼 0.055 N·m·s/rad、限力矩 ±0.8 N·m。下喙质量较小，分别取 0.4、0.006 和 ±0.1。关节粘性阻尼 0.012 N·m·s/rad，等效附加惯量 0.00006 kg·m²，均为未辨识初值。50 路传感器包括各关节位置、速度和执行器力矩，躯干加速度、角速度、姿态及双脚法向力。IMU 暂放在 PDB 板中心，方向平行躯干。
 
-## 验证与装机复核
+## 封版验证
 
 FreeCAD 26.3 重开验证了 121 个物理或装配对象的属性和 48 个辅助对象。与拆分前的装配逐件比对，原网格共 2578371 个三角面，拆分后总数及安装位姿保持一致。
 
 MuJoCo 4.2.0 加载两份 XML，检查 16 个刚体的质量、质心、惯量正定性与主惯量三角不等式，逐轴检查正方向和舵盘归属。与 CAD 比对，参考姿态关节轴心最大偏差低于 1 × 10⁻¹² m，135 个外观几何的包围盒偏差低于 4 × 10⁻⁹ m。初始脚底离地约 1.49 mm，无初始碰撞。3 秒零目标仿真无求解器警告，末秒左右脚平均各约 4.175 N，最大接触深度约 0.66 mm。这些结果验证了数据转换和基础仿真，不能作为实机运动精度或平衡性能指标。
 
-实际装配后优先确认舵盘使用数量、编码器零点、符号、机械止挡和走线。再量踝轴离地高度、脚跟偏移和脚底压缩量，复核板卡、喇叭、电池、风扇和 IMU 安装位置。最后检查整机质量、重心与惯量分布，再决定是否开展摩擦和执行器辨识。
+封版整理前后，FreeCAD 源文件和 119 个网格逐文件相同。扣除来源标记，CSV、JSON 和两份 XML 的模型数据一致。在同一 MuJoCo 环境中，分别对零目标和多关节运动各运行 3000 步。逐步比较位置、速度、加速度、传感器、执行器力、接触数和整机质心，最大差值为 0。
+
+## 装配后复核
+
+1. 核对单盘与双盘数量、连杆安装方向、关节正负号、编码器零位、实际止挡和线束干涉，特别检查闭嘴与张嘴端点。
+2. 装好 TPU 脚底后按[腿脚测量图](../docs/measurements/mechanical/figures/腿脚测量.png)复测踝轴离地高度和脚跟偏移，记录负载下的脚底压缩。
+3. 记录电池、板卡、喇叭、风扇和 IMU 的实际位置与方向，核对线束长度、紧固件及未称件。整机复称并实测重心，按部位修正质量和惯量，避免把总差值全部加在躯干上。
+4. 摩擦、关节阻尼、回差、时延和力矩响应等参数等实机辨识后再调整。
