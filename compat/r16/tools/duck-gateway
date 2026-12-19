@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+cd /usr/local/lib/duck-gateway
+case "${1:-}" in
+  ping) shift; exec python3 ping_all.py "$@";;
+  scan|test_imu|test_bus|relax_all|read_regs|wiz_probe|wiz_configure|wiz_verify|set_id|torque|wiggle|center)
+    exec python3 -c 'import sys,json,agent
+agent.Ctx.config,agent.Ctx.cfg_path=agent.load_config("~/robot/active.toml")
+r=agent.OPS[sys.argv[1]](json.loads(sys.argv[2]) if len(sys.argv)>2 else {})
+print(json.dumps(r,ensure_ascii=False,indent=2))
+sys.exit(0 if r.get("ok",True) else 1)' "$@";;
+  *) echo '实验版，未经实机验证。duck-gateway {scan|ping|test_imu|test_bus|read_regs|relax_all|wiz_probe|wiz_configure|wiz_verify|set_id|torque|wiggle|center} [JSON 参数]'; exit 2;;
+esac

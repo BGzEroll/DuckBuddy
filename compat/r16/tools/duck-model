@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+if [ "$#" -gt 0 ] && [ "$1" != hd1910 ]; then
+    echo "此实验版仅支持 HD-1910 2S" >&2
+    exit 1
+fi
+echo "Gateway 实验版 HD-1910（2S），未经实机验证"
+grep -E '^(current_ma_per_count|current_limit_ma|position_kp|position_kp_head|position_kd|cells|max_volts|joint_signs|walk|stand|sitstand|ground_pick|roulade)[[:blank:]]*=' "$HOME/robot/duck.toml"

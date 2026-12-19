@@ -1,0 +1,1613 @@
+--- a/duck-control/src/feetech.rs
++++ b/duck-control/src/feetech.rs
+@@ -1,3 +1,4 @@
++// Modified for DuckBuddy Gateway experimental (r16).
+ //! The Feetech bus: HL-2915 servos (HLS series) on the Orange Pi's UART7.
+ //!
+ //! Same shape as [`crate::bus`] — one combined `sync_read` per tick covering the IMU board
+@@ -21,6 +22,9 @@
+ //! - **The ID → joint mapping is configuration**, not a constant: the servos were numbered
+ //!   1..15 down the harness on this robot, not 10–34 by limb as the original was.
+
++#[path = "gateway.rs"]
++pub mod gateway;
++
+ use std::f64::consts::PI;
+ use std::time::{Duration, Instant};
+
+--- a/duck-control/src/imu.rs
++++ b/duck-control/src/imu.rs
+@@ -1,3 +1,4 @@
++// Modified for DuckBuddy Gateway experimental (r16).
+ //! The `imu_to_dxl` v2 board (LSM6DSV16X), decoded.
+ //!
+ //! One IMU, one code path. The board rides the Dynamixel bus and its 12-byte block is
+@@ -149,6 +150,36 @@
+             }
+         }
+
++        self.filtered(gyro)
++    }
++
++    // SFLP sensor -> reference, Hamilton [w,x,y,z]. Gravity in the PDB is
++    // specific force, not the policy observation. Keep r16's inverse projection.
++    pub(crate) fn gateway(
++        &mut self,
++        q: [f32; 4],
++        gyro: [f32; 3],
++        accel: [f32; 3],
++        gravity: [f32; 3],
++    ) -> Option<ImuData> {
++        let q = q.map(f64::from);
++        let norm = q.iter().map(|x| x * x).sum::<f64>().sqrt();
++        if !(0.98..=1.02).contains(&norm)
++            || !gyro
++                .iter()
++                .chain(&accel)
++                .chain(&gravity)
++                .all(|v| v.is_finite())
++        {
++            return None;
++        }
++        let [w, x, y, z] = self.mount;
++        self.last_quat = mul(q.map(|v| v / norm), [w, -x, -y, -z]);
++        self.quat_samples = self.quat_samples.saturating_add(1);
++        Some(self.filtered(rotate(self.mount, gyro.map(f64::from))))
++    }
++
++    fn filtered(&mut self, gyro: [f64; 3]) -> ImuData {
+         // Normalise *before* the median, matching the runtime. Note the consequence: a
+         // component-wise median across three unit vectors is not itself unit-norm, so
+         // during a transient the policy sees a slightly short vector. Steady state is
+@@ -368,6 +399,31 @@
+     /// The axis map must reproduce the original board's mount exactly, or switching the
+     /// default to the new key would silently rotate every existing robot.
+     #[test]
++    fn gateway_upright_and_tilt() {
++        let mount = mount_from_axes("y,x,-z").unwrap();
++        let mut d = SflpDecoder::new(mount).with_median(false);
++        let q = mount.map(|v| -1.001 * v as f32);
++        assert!(d.gateway([0.; 4], [0.; 3], [0.; 3], [0.; 3]).is_none());
++        for i in 1..=25 {
++            let s = d
++                .gateway(q, [1., 2., 3.], [0.; 3], [0., 0., -9.81])
++                .unwrap();
++            assert_eq!(d.ready(), i >= 25);
++            for (a, b) in s.gyro.into_iter().zip([2., 1., -3.]) {
++                assert!((a - b).abs() < 1e-6)
++            }
++            assert!((s.quat[0].abs() - 1.).abs() < 1e-6);
++            assert!((s.gravity[2] + 1.).abs() < 1e-6);
++        }
++        let h = std::f64::consts::FRAC_1_SQRT_2;
++        let q = mul([h, 0., h, 0.], mount);
++        let s = d
++            .gateway(q.map(|v| v as f32), [0.; 3], [0.; 3], [0.; 3])
++            .unwrap();
++        assert!((s.gravity[0] - 1.).abs() < 1e-6);
++    }
++
++    #[test]
+     fn the_default_axis_map_is_the_default_mount() {
+         let q = mount_from_axes("z,y,-x").unwrap();
+         for (a, b) in q.iter().zip(SflpDecoder::DEFAULT_MOUNT) {
+--- a/duck-control/src/servo_bus.rs
++++ b/duck-control/src/servo_bus.rs
+@@ -1,3 +1,4 @@
++// Modified for DuckBuddy Gateway experimental (r16).
+ //! The robot's servo bus, whichever servos it carries.
+ //!
+ //! The original alpha runs Dynamixel XL330s ([`crate::bus`]); this build runs Feetech HL-2915s
+@@ -25,6 +26,7 @@
+ pub enum ServoBus {
+     Dynamixel(DynamixelIo),
+     Feetech(FeetechIo),
++    Gateway(crate::feetech::gateway::GatewayIo),
+ }
+
+ macro_rules! each {
+@@ -32,12 +34,24 @@
+         match $self {
+             ServoBus::Dynamixel($io) => $body,
+             ServoBus::Feetech($io) => $body,
++            ServoBus::Gateway($io) => $body,
+         }
+     };
+ }
+
+ impl ServoBus {
+     pub fn open(port: &str, config: &BusConfig) -> Result<Self> {
++        if port == "/dev/pdb-uart7" {
++            let BusConfig::Feetech(c) = config else {
++                return Err(crate::IoError::Bus("Gateway requires feetech_hls".into()));
++            };
++            return Ok(Self::Gateway(crate::feetech::gateway::GatewayIo::open(
++                c.clone(),
++            )?));
++        }
++        if port == "/dev/ttyS7" {
++            return Err(crate::IoError::Bus("use /dev/pdb-uart7".into()));
++        }
+         Ok(match config {
+             BusConfig::Dynamixel => ServoBus::Dynamixel(DynamixelIo::open(port)?),
+             BusConfig::Feetech(c) => ServoBus::Feetech(FeetechIo::open(port, c.clone())?),
+--- a/robotd-params/src/lib.rs
++++ b/robotd-params/src/lib.rs
+@@ -1,3 +1,4 @@
++// Modified for DuckBuddy Gateway experimental (r16).
+ //! `robotd`'s startup parameters: the schema, the defaults, and the validation.
+ //!
+ //! A file rather than a wall of CLI flags — the prototype grew 142 of them and most were
+@@ -993,7 +994,9 @@
+     /// Feetech only: the servos' live position Kd (register 51), set at bring-up.
+     pub position_kd: u8,
+     /// Opt into the HD-1910 goal and feedback format from kissqy V313.
++    #[serde(rename = "hd1910_servo_profile")]
+     pub hd1910_kissqy_profile: bool,
++    #[serde(rename = "hd1910_local_goal")]
+     pub hd1910_kissqy_use_local_goal: bool,
+     /// Feetech only: the current each servo may draw, mA. Written to the servos at every
+     /// startup, since they forget it at every power cycle. The default is the servos' own
+--- a/robotd-params/src/registry.rs
++++ b/robotd-params/src/registry.rs
+@@ -1,3 +1,4 @@
++// Modified for DuckBuddy Gateway experimental (r16).
+ //! The machine-readable index of every key in `robotd.toml` — what an editor needs to know.
+ //!
+ //! [`Params`] and its `Default` impls are the truth about *values*; what they cannot carry at
+@@ -151,12 +152,12 @@
+         "Feetech: per-joint Kp overrides, e.g. { head_pitch = 8 }",
+     ),
+     entry(
+-        "bus.hd1910_kissqy_profile",
++        "bus.hd1910_servo_profile",
+         Kind::Bool,
+         "Use the HD-1910 V313 feedback and goal profile",
+     ),
+     entry(
+-        "bus.hd1910_kissqy_use_local_goal",
++        "bus.hd1910_local_goal",
+         Kind::Bool,
+         "HD-1910 V313: use configured goal current and runtime speed",
+     ),
+--- a/robotd/src/main.rs
++++ b/robotd/src/main.rs
+@@ -1,3 +1,4 @@
++// Modified for DuckBuddy Gateway experimental (r16).
+ //! `robotd` — the robot control daemon.
+ //!
+ //! The 50 Hz control loop, the `robot.*` socket, and the health the updater gates on
+@@ -867,7 +868,7 @@
+     if let Some(port) = args.port.clone() {
+         params.bus.port = port;
+     }
+-    if args.no_policy {
++    if args.no_policy || (params.bus.port == "/dev/pdb-uart7" && params.policy.walk.is_none()) {
+         params.policy.enabled = false;
+     }
+
+@@ -956,6 +957,12 @@
+         tracing::error!(error = %e, "motor register check failed");
+         return ExitCode::FAILURE;
+     }
++    if matches!(io, ServoBus::Gateway(_))
++        && let Err(e) = io.read()
++    {
++        tracing::error!(error = %e, "Gateway sensor check failed");
++        return ExitCode::FAILURE;
++    }
+     if let Err(e) = io.set_torque(true) {
+         tracing::error!(error = %e, "cannot enable torque");
+         return ExitCode::FAILURE;
+@@ -970,10 +977,12 @@
+     // ramp and the window before the daemon starts — which is exactly the window where the
+     // robot is standing up unsupported.
+     if let Err(e) = io.set_gain(params.policy.gain) {
++        let _ = io.set_torque(false);
+         tracing::error!(error = %e, gain = params.policy.gain, "cannot set the position gain");
+         return ExitCode::FAILURE;
+     }
+     if let Err(e) = io.interpolate_to(&DEFAULT_POSITION, duration, Duration::from_millis(20)) {
++        let _ = io.set_torque(false);
+         tracing::error!(error = %e, "interpolation to the home pose failed");
+         return ExitCode::FAILURE;
+     }
+@@ -1726,7 +1735,11 @@
+         // safety only observes fresh samples, so a repeat cannot feed the fall debounce, and
+         // `known_positions` only advances on fresh ones, so a coasted tick cannot pretend to
+         // know where the joints have moved to.
+-        let sensors = coast.sample(fresh);
++        let sensors = if params.bus.port == "/dev/pdb-uart7" {
++            fresh
++        } else {
++            coast.sample(fresh)
++        };
+
+         if let Some(fresh) = fresh.as_ref() {
+             safety.observe(fresh, period);
+--- a/tools/bringup/agent.py
++++ b/tools/bringup/agent.py
+@@ -1,23 +1,14 @@
+ # -*- coding: utf-8 -*-
+ """bringup 的机器人端代理：一行一个 JSON 请求进、一行一个 JSON 应答出（stdin/stdout）。
+
+-app.py 每次连接时经 ssh 把本文件从 stdin 送过去执行（机器人上不用装任何东西），
+-或者在电脑上直接跑它、接飞特 USB 调试板（出厂 1M 的新舵机只能这样改 ID/波特率：
+-OPi 的 UART7 设 1M 实际是 750k）。
+-
+-    {"id": 1, "op": "scan", "args": {"lo": 0, "hi": 30}}
+-    -> {"id": 1, "ok": true, "result": {...}}
+-
+-只依赖标准库 + pyserial。总线操作前查 robotd：它在跑就拒绝（它占着 /dev/ttyS7）。
+-每个总线操作自己开关串口，不常驻占用。会动舵机的操作（center / wiggle / torque）由网页
+-先确认"托好了"再发；这里只做硬性兜底（限流、偏离/过流切扭矩、多圈读数拒绝）。
++Gateway 实验版，未经实机验证。香橙派仅经 libduckgateway 访问 1 Mbps 总线。
++电脑 USB 仅限已和机器人隔离的舵机。目标写入可能直接上力。
+
+ 手动调试：  python3 agent.py --config ~/robot/active.toml   然后在 stdin 敲请求。
+ """
+ import argparse
+ import array
+ import base64
+-import io
+ import json
+ import math
+ import os
+@@ -45,7 +36,7 @@
+ REGS = [
+     (0, 1, "固件主版本", "ro", False), (1, 1, "固件次版本", "ro", False), (3, 2, "型号", "ro", False),
+     (5, 1, "ID", "ee", False), (6, 1, "波特率编号 0=1M 1=500k 2=250k", "ee", False),
+-    (7, 1, "返回延时", "ee", False), (8, 1, "应答级别", "ee", False),
++    (7, 1, "副 ID", "ee", False), (8, 1, "应答级别", "ee", False),
+     (9, 2, "最小角度限制", "ee", False), (11, 2, "最大角度限制", "ee", False),
+     (13, 1, "最高温度 °C", "ee", False), (14, 1, "最高电压 ×0.1V", "ee", False),
+     (15, 1, "最低电压 ×0.1V", "ee", False), (16, 2, "最大扭矩 ×0.1%", "ee", False),
+@@ -59,6 +50,7 @@
+     (40, 1, "扭矩开关 0关 1开 2阻尼", "ram", False), (41, 1, "加速度", "ram", False),
+     (42, 2, "目标位置", "ram", True), (44, 2, "目标电流（=0 无力）", "ram", True),
+     (46, 2, "运行速度 ×0.732RPM（=0 停）", "ram", True), (48, 2, "转矩限制", "ram", False),
++    (50, 1, "运行 Kp", "ram", False), (51, 1, "运行 Kd", "ram", False),
+     (55, 1, "锁标志 0解锁 1上锁", "ram", False),
+     (56, 2, "当前位置", "ro", True), (58, 2, "当前速度", "ro", True), (60, 2, "当前负载", "ro", False),
+     (62, 1, "当前电压 ×0.1V", "ro", False), (63, 1, "当前温度 °C", "ro", False),
+@@ -121,7 +113,7 @@
+                 return r[1]
+         return None
+
+-    def write(self, sid, addr, data, tries=2):
++    def write(self, sid, addr, data, tries=1):
+         """写入并等应答；广播不等。返回错误字节（0 = 正常）或 None（没应答）。"""
+         for _ in range(tries):
+             self._send(sid, 0x03, [addr] + list(data))
+@@ -190,9 +182,13 @@
+
+ # ---- 运行环境 ----------------------------------------------------------------------------------
+
++if sys.platform == "linux":
++    sys.path.insert(0, "/usr/local/lib/duck-gateway")
++
++
+ class Ctx:
+-    port = "/dev/ttyS7"
+-    baud = 500000
++    port = "/dev/pdb-uart7"
++    baud = 1000000
+     usb = False
+     config = None
+     cfg_path = None
+@@ -240,17 +236,32 @@
+
+
+ def ma_per_count(args):
++    if not Ctx.usb:
++        value = float(bus_cfg()["current_ma_per_count"])
++        if not 0 < value <= 100:
++            raise BusError("电流转换系数无效")
++        return value
+     v = args.get("ma_per_count")
+     return float(v) if v else float(bus_cfg().get("current_ma_per_count", 6.5))
+
+
+-def open_bus(baud=None):
++def open_bus(baud=None, ids=()):
+     if not Ctx.usb:
+         pids = robotd_pids()
+         if pids:
+             raise BusError(f"robotd 在跑（PID {pids}），它占着舵机总线；先在总览页停掉它")
+     try:
+-        return Bus(Ctx.port, int(baud or Ctx.baud))
++        speed = int(baud or Ctx.baud)
++        if not Ctx.usb:
++            from gateway_bus import Gateway
++
++            class Board(Gateway, Bus):
++                pass
++
++            return Board(Ctx.port, speed, ids)
++        if os.path.realpath(Ctx.port) in ("/dev/pdb-uart7", "/dev/ttyS7"):
++            raise BusError("USB 仅可连接独立调试板")
++        return Bus(Ctx.port, speed)
+     except Exception as e:  # noqa: BLE001
+         raise BusError(f"打不开 {Ctx.port}：{e}")
+
+@@ -258,15 +269,20 @@
+ class bus_session:
+     """一次总线操作，用完就关：机器人上 robotd 随时可能要这个口，电脑上 FD 上位机也可能要。"""
+
+-    def __init__(self, baud=None):
+-        self.baud = baud
++    def __init__(self, baud=None, ids=()):
++        self.baud, self.ids = baud, ids
+
+     def __enter__(self):
+-        self.bus = open_bus(self.baud)
++        self.bus = open_bus(self.baud, self.ids)
+         return self.bus
+
+-    def __exit__(self, *exc):
+-        self.bus.close()
++    def __exit__(self, kind, value, tb):
++        try:
++            if kind and not Ctx.usb:
++                for sid in list(self.bus.driven):
++                    self.bus.w8(sid, TORQUE, 0)
++        finally:
++            self.bus.close()
+
+
+ # ---- 总览 --------------------------------------------------------------------------------------
+@@ -346,6 +362,8 @@
+     config = config or {}
+     battery = config.get("battery", {})
+     bus = config.get("bus", {})
++    if bus.get("hd1910_servo_profile") and battery.get("cells") == [2]:
++        return "hd1910"
+     for model, (cells, volts, current) in DUCK_MODELS.items():
+         if (battery.get("cells"), battery.get("max_volts"), bus.get("current_ma_per_count")) == (
+             [cells], volts, current
+@@ -371,8 +389,8 @@
+ def op_set_duck_model(args):
+     """Use the image's installed tool, keeping the selected config and control service aligned."""
+     model = args.get("model")
+-    if model not in DUCK_MODELS:
+-        raise RuntimeError("请选择 HD-1910（2S）或 HL-2915（3S）")
++    if model != "hd1910":
++        raise BusError("Gateway 测试版只支持 HD-1910 2S")
+     command = image_config_command("duck-model")
+     if not command:
+         raise RuntimeError("机型切换适用于装有 duck-model 的镜像默认配置")
+@@ -504,11 +522,16 @@
+     """急停卸力：robotd 在跑就让它 relax，否则广播写扭矩 0。"""
+     if not Ctx.usb and robotd_pids():
+         r = robotd_rpc("robot.relax")
+-        return dict(msg="已发 robot.relax 给 robotd", reply=r)
++        if not r.get("result", {}).get("accepted"):
++            raise BusError(f"卸力请求未被接受：{r}")
++        return dict(msg="robotd 已接收请求，尚未核实卸力", reply=r)
+     with bus_session(args.get("baud")) as bus:
+-        bus.w8(BROADCAST, TORQUE, 0)
+-        bus.w8(BROADCAST, TORQUE, 0)
+-    return dict(msg="已广播 扭矩开关=0（全部卸力）")
++        bus.must(bus.w8(BROADCAST, TORQUE, 0), "广播卸力")
++        if not Ctx.usb:
++            failed = [i for i in joint_list()[0] if bus.r8(i, TORQUE) != 0]
++            if failed:
++                raise BusError(f"已广播，未确认卸力的 ID {failed}")
++    return dict(msg="已广播卸力，未逐台确认" if Ctx.usb else "已广播卸力并核对配置中的 ID")
+
+
+ # ---- 舵机 --------------------------------------------------------------------------------------
+@@ -539,7 +562,7 @@
+     g = regs.get
+     pos = g(56)
+     return dict(fw=f"{g(0)}.{g(1)}" if g(0) is not None else None, model=g(3), baud_idx=g(6),
+-                mode=g(33), unload=g(19), limits=[g(9), g(11)], p=g(21), d=g(22), lock=g(55),
++                mode=g(33), unload=g(19), limits=[g(9), g(11)], p=g(50), d=g(51), lock=g(55),
+                 torque=g(40), pos=pos, multi_turn=pos is not None and not 0 <= pos <= 4095,
+                 volt=None if g(62) is None else g(62) / 10, temp=g(63), status=g(65),
+                 goal_curr_ma=None if g(44) is None else round(g(44) * mpc), speed=g(46),
+@@ -553,16 +576,13 @@
+     found = []
+     for b in bauds:
+         with bus_session(b) as bus:
+-            bus.s.timeout = 0.006
+-            ids = [sid for sid in range(lo, hi + 1) if sid != BROADCAST and
+-                   (bus.ping(sid) is not None or bus.ping(sid) is not None)]
+-            bus.s.timeout = 0.02
+-            for sid in ids:
++            for sid in range(lo, hi + 1):
+                 if sid == IMU_ID:
+-                    d = bus.read(sid, 0, 8)
+-                    found.append(dict(id=sid, baud=int(b), imu=True,
+-                                      model=None if d is None else d[3] | (d[4] << 8),
+-                                      fw=None if d is None else f"{d[0]}.{d[1]}"))
++                    if not Ctx.usb:
++                        m = bus.motion()
++                        found.append(dict(id=sid, baud=int(b), imu=True, fw="Gateway", seq=list(m.seq)))
++                    continue
++                if bus.ping(sid) is None:
+                     continue
+                 found.append(dict(id=sid, baud=int(b), **summary(read_all(bus, sid), mpc)))
+     return dict(found=found, bauds=[int(b) for b in bauds], range=[lo, hi])
+@@ -592,24 +612,35 @@
+     if addr not in REG_BY_ADDR:
+         raise BusError(f"地址 {addr} 不在寄存器表里")
+     _, n, name, kind, signed = REG_BY_ADDR[addr]
++    if addr == 7:
++        raise BusError("不要将副 ID 当作返回延时写入")
+     if kind == "ro":
+         raise BusError(f"{addr} {name} 是只读的")
+     v = enc(value) if signed else int(value)
++    if not 0 <= v < 1 << (n*8):
++        raise BusError("数值超出寄存器范围")
++    if not Ctx.usb and addr in (8, MODE):
++        return bus.configure(sid, addr, v)
++    if kind == "ee" and bus.r8(sid, TORQUE) != 0:
++        raise BusError("写 EEPROM 前先卸力")
+     if kind == "ee":
+         bus.must(bus.w8(sid, LOCK, 0), "解锁 EEPROM")
+         time.sleep(0.02)
+-    err = bus.w8(sid, addr, v) if n == 1 else bus.w16(sid, addr, v)
+-    bus.must(err, f"写 {addr}")
+-    if kind == "ee":
+-        time.sleep(0.03)
+-        target = int(value) if addr == ID_ADDR else sid
+-        if addr != BAUD_ADDR:
+-            bus.w8(target, LOCK, 1)
++    try:
++        err = bus.w8(sid, addr, v) if n == 1 else bus.w16(sid, addr, v)
++        bus.must(err, f"写 {addr}")
++    finally:
++        if kind == "ee":
++            time.sleep(0.03)
++            bus.w8(sid, LOCK, 1)
+     return err
+
+
+ def write_id(bus, old, new):
+     """改 ID。应答是从新 ID 回来的（或者不回），所以不等应答：写完 PING 新 ID 核对，再在新 ID 上上锁。"""
++    if not Ctx.usb:
++        bus.configure(old, 5, new)
++        return bus.r8(new, 5) == new and bus.r8(new, LOCK) == 1
+     bus.must(bus.w8(old, LOCK, 0), "解锁 EEPROM")
+     time.sleep(0.03)
+     bus.write(old, ID_ADDR, [new], tries=1)
+@@ -622,6 +653,8 @@
+
+ def op_write_reg(args):
+     sid, addr, value = int(args["id"]), int(args["addr"]), int(args["value"])
++    if addr in (TORQUE, GOAL_POS, LOCK, 7):
++        raise BusError("请使用扭矩和运动按钮，锁由配置流程管理")
+     if addr in (ID_ADDR, BAUD_ADDR):
+         raise BusError("改 ID / 波特率请用对应的按钮（要核对冲突、换波特率重连）")
+     with bus_session(args.get("baud")) as bus:
+@@ -633,8 +666,8 @@
+
+ def op_set_id(args):
+     old, new = int(args["id"]), int(args["new_id"])
+-    if not 0 <= new <= 252 or new == IMU_ID:
+-        raise BusError("新 ID 要在 0..252 之间，且不能是 IMU 的 200")
++    if not 1 <= new <= 252 or new == IMU_ID:
++        raise BusError("新 ID 要在 1..252 之间，且不能是 IMU 的 200")
+     with bus_session(args.get("baud")) as bus:
+         if bus.ping(old) is None:
+             raise BusError(f"ID {old} 没应答")
+@@ -649,37 +682,35 @@
+
+ def op_set_baud(args):
+     sid, to = int(args["id"]), int(args["to"])
+-    if to not in BAUDS:
+-        raise BusError(f"不支持的波特率 {to}")
++    if to != 1000000 or not Ctx.usb:
++        raise BusError("Gateway 固定 1 Mbps，旧舵机请用独立 USB 调试板改回 1 Mbps")
+     with bus_session(args.get("baud")) as bus:
+-        if bus.ping(sid) is None:
+-            raise BusError(f"ID {sid} 在 {bus.baud} 下没应答")
+-        if bus.baud == to:
+-            return dict(msg="已经是这个波特率")
+-        write_reg(bus, sid, BAUD_ADDR, BAUDS.index(to))
+-        time.sleep(0.1)
+-    note = ""
+-    if not Ctx.usb and to == 1000000:
+-        note = "（OPi 的 UART7 设 1M 实际 750k，机器人总线上将找不到它）"
++        if bus.r8(sid, TORQUE) != 0:
++            raise BusError("请确认卸力")
++        if bus.baud != to:
++            bus.must(bus.w8(sid, LOCK, 0), "解锁")
++            time.sleep(0.03)
++            bus.w8(sid, BAUD_ADDR, 0)
++            time.sleep(0.1)
+     with bus_session(to) as bus:
+-        ok = bus.ping(sid) is not None
+-        if ok:
+-            bus.w8(sid, LOCK, 1)
+-            reg = bus.r8(sid, BAUD_ADDR)
+-    if not ok:
+-        return dict(msg=f"已写入；{to} 下没应答{note}——给舵机断电重上电后在 {to} 下再扫（锁会在下次改别的时补上）",
+-                    ok=False)
+-    return dict(msg=f"ID {sid} 改为 {to} bps，寄存器6={reg}，已上锁", ok=True)
++        bus.w8(sid, LOCK, 1)
++        if bus.r8(sid, BAUD_ADDR) != 0 or bus.r8(sid, LOCK) != 1:
++            raise BusError("未确认 1 Mbps 或锁状态")
++    return dict(msg="已核对 1 Mbps 和上锁", ok=True)
+
+
+ def prepare_motion(bus, sid, mpc, current_ma, speed):
+     """上扭矩前的检查与准备：返回当前位置。读数越界（多圈）就拒绝；先把目标设成当前位置。"""
+     mode = bus.r8(sid, MODE)
+-    if mode not in (0, 4):
+-        raise BusError(f"ID {sid} 运行模式是 {mode}，只在位置模式 0 / 4 下动它")
++    if mode != 0:
++        raise BusError(f"ID {sid} 运行模式是 {mode}，只在位置模式 0 下动它")
+     p = bus.pos(sid)
+     if p is None:
+         raise BusError(f"ID {sid} 读不到位置")
++    if bus.r16(sid, 3) != HD1910_MODEL:
++        raise BusError("只支持 HD-1910")
++    if not 0 <= p <= 4095 or not 0 < speed <= 32767 or current_ma <= 0:
++        raise BusError("单圈位置、限流或限速无效")
+     goal_curr = max(1, min(2047, round(current_ma / mpc)))
+     # 目标 + 44 + 46 一起写（42..47）：HD-1910 不重写 46 会零电流卡住；写 42 会自动上扭矩
+     blk = b"".join(struct.pack("<H", enc(v)) for v in (p, goal_curr, speed))
+@@ -703,7 +734,7 @@
+         time.sleep(0.04)
+         d = bus.read(sid, 56, 15)
+         if d is None:
+-            continue
++            return "运动反馈丢失"
+         p = smag(d[0] | d[1] << 8)
+         ma = abs(smag(d[13] | d[14] << 8)) * mpc
+         trace.append([round(time.time() - t_ref, 2), p, round(ma)])
+@@ -751,7 +782,6 @@
+                 start = p if p is not None else t
+         finally:
+             bus.w8(sid, TORQUE, 0)
+-            bus.w8(sid, TORQUE, 0)
+     ok = result is None and all(r["err_deg"] is not None and abs(r["err_deg"]) <= 2.5 for r in reached)
+     return dict(ok=ok, aborted=result, reached=reached, skipped_sides=skipped, trace=trace,
+                 peak_ma=max([t[2] for t in trace] or [0]),
+@@ -798,7 +828,7 @@
+         for i in range(len(ids)) if capture else targets:
+             sid = ids[i]
+             position = bus.pos(sid)
+-            if position is None or not 0 <= position <= 4095 or bus.r8(sid, MODE) not in (0, 4):
++            if position is None or not 0 <= position <= 4095 or bus.r8(sid, MODE) != 0 or bus.r16(sid, 3) != HD1910_MODEL:
+                 raise BusError(f"ID {sid} 无法读取单圈位置或不在位置模式")
+             if not capture and abs(position - targets[i]) * DEG_PER_COUNT > 30:
+                 raise BusError(f"ID {sid} 离目标超过 30°，请先卸力摆近零位")
+@@ -858,7 +888,6 @@
+         p = bus.pos(sid)
+         if why or p is None or abs(p - target) > 8:
+             bus.w8(sid, TORQUE, 0)
+-            bus.w8(sid, TORQUE, 0)
+             return dict(ok=False, pos=p, target=target,
+                         msg=f"没到中位（{why or f'停在 {p}'}），已松扭矩")
+     return dict(ok=True, pos=p, target=target, msg=f"到中位 {p}（目标 {target}），扭矩保持中——装好舵盘后点「松扭矩」")
+@@ -1096,8 +1125,8 @@
+     olds, news = [m[0] for m in moves], [m[1] for m in moves]
+     if len(set(olds)) != len(olds) or len(set(news)) != len(news):
+         raise BusError("旧 ID 或新 ID 有重复")
+-    if any(not 0 <= n <= 39 for n in news):
+-        raise BusError("新 ID 要在 0..39 之间（临时号用 160 + 新 ID）")
++    if any(not 1 <= n <= 39 for n in news):
++        raise BusError("新 ID 要在 1..39 之间（临时号用 160 + 新 ID）")
+     log = []
+     with bus_session(args.get("baud")) as bus:
+         missing = [o for o in olds if bus.ping(o) is None and bus.ping(o) is None]
+@@ -1124,7 +1153,7 @@
+     """改机器人配置里 [bus] joint_ids 这一行：先备份，写完读回核对，不对就还原。"""
+     import re
+     ids = [int(i) for i in args.get("ids") or []]
+-    if len(ids) != 15 or len(set(ids)) != 15:
++    if len(ids) != 15 or len(set(ids)) != 15 or any(not 1 <= i <= 252 or i == IMU_ID for i in ids):
+         raise BusError("joint_ids 要 15 个、互不相同")
+     path = Ctx.cfg_path
+     if Ctx.usb or not path or not os.path.exists(path):
+@@ -1162,7 +1191,7 @@
+ # ---- 新舵机批量配置向导（USB 调试板，同 tools/servo/setup_ids.py 的链式做法） --------------------
+ #
+ # 出厂全是 ID 1 / 1M。链式：任何时刻只有刚接上的那一只顶着 ID 1，所以 ID 倒着分（15→1），
+-# 已配好的留在链上。每只配完立即改成最终波特率（500k），之后它就不在 1M 上了。
++# 已配好的留在链上。新旧舵机都保持 1 Mbps。
+ # 网页一步一步调：wiz_probe（谁上线了）→ wiz_configure（改号+EEPROM+波特率）→（第一只）
+ # 断电重上 wiz_verify → center / torque 装舵盘。
+
+@@ -1188,7 +1217,7 @@
+ def op_wiz_probe(args):
+     """target 已在（原地重配）/ 有一只出厂 ID 1（fresh）/ 撞车 / 没有。顺带查已配好的还在不在。"""
+     target = int(args["target"])
+-    final = int(args.get("final_baud", 500000))
++    final = int(args.get("final_baud", 1000000))
+     factory = [int(b) for b in args.get("factory_bauds") or [1000000, final]]
+     assigned = [int(i) for i in args.get("assigned") or []]
+     with bus_session(final) as bus:
+@@ -1207,7 +1236,7 @@
+                 mode = bus.r8(FRESH_ID, MODE)
+                 return dict(state="fresh", baud=b, model=model, mode=mode,
+                             msg=f"找到一只 ID {FRESH_ID} 的舵机（{b} bps，型号 {model}，模式 {mode}）")
+-            if raw_activity(bus, FRESH_ID):
++            if Ctx.usb and raw_activity(bus, FRESH_ID):
+                 collide = b
+     if collide:
+         return dict(state="collision", baud=collide,
+@@ -1218,52 +1247,35 @@
+ def op_wiz_configure(args):
+     """cur_id@baud → new_id：改号、单圈限位 0/4095、模式 0、卸载条件，上锁；再改成最终波特率并核对。"""
+     cur, new = int(args["cur_id"]), int(args["new_id"])
+-    baud, final = int(args["baud"]), int(args.get("final_baud", 500000))
++    baud, final = int(args["baud"]), int(args.get("final_baud", 1000000))
+     unload = args.get("unload")
++    if final != 1000000 or baud != final or new == IMU_ID or not 1 <= new <= 252:
++        raise BusError("向导只支持 1 Mbps，ID 1..252，保留 200")
+     steps = []
+     with bus_session(baud) as bus:
+         if not clean_ping(bus, cur, tries=3):
+             raise BusError(f"ID {cur} 在 {baud} bps 上不应答")
++        if bus.r8(cur, TORQUE) != 0 or bus.r16(cur, 3) != HD1910_MODEL:
++            raise BusError("请核对 HD-1910 型号及卸力状态")
+         if cur != new:
+             if clean_ping(bus, new, tries=2):
+                 raise BusError(f"ID {new} 已被占用")
+-            bus.must(bus.w8(cur, LOCK, 0), "解锁")
+-            time.sleep(0.05)
+-            bus.w8(cur, ID_ADDR, new)
+-            time.sleep(0.08)
++            if not write_id(bus, cur, new):
++                raise BusError("写 ID 未确认")
+             if not clean_ping(bus, new, tries=4):
+                 raise BusError(f"改完 ping 不到 ID {new}")
+             if cur == FRESH_ID and clean_ping(bus, FRESH_ID, tries=4):
+                 raise BusError(f"ID {FRESH_ID} 上还有舵机在应答：当时接了不止一只，这次改动可能落到了别的舵机上")
+             steps.append(f"ID {cur} → {new}")
+-        bus.must(bus.w8(new, LOCK, 0), "解锁")
+-        time.sleep(0.05)
+-        bus.w16(new, MIN_ANGLE, 0)
+-        time.sleep(0.03)
+-        bus.w16(new, MAX_ANGLE, 4095)
+-        time.sleep(0.03)
+-        bus.w8(new, MODE, 0)
+-        time.sleep(0.03)
+-        steps.append("限位 0/4095、模式 0")
+-        if unload is not None and unload != "":
+-            bus.w8(new, UNLOAD, int(unload))
+-            time.sleep(0.03)
+-            steps.append(f"卸载条件 {int(unload)}（0x{int(unload):02x}）")
+-        if baud != final:
+-            bus.w8(new, BAUD_ADDR, BAUDS.index(final))
+-            time.sleep(0.1)
+-            steps.append(f"波特率 {baud} → {final}")
+-        else:
+-            bus.w8(new, LOCK, 1)
+-            time.sleep(0.05)
+-    with bus_session(final) as bus:
+-        if not clean_ping(bus, new, tries=4):
+-            raise BusError(f"改波特率后 ID {new} 在 {final} bps 上不应答——断电重上后点\"检测\"，它会作为已改号的舵机被认出来")
+-        bus.w8(new, LOCK, 1)
+-        time.sleep(0.05)
++        for addr, value in ((MIN_ANGLE, 0), (MAX_ANGLE, 4095), (MODE, 0), (UNLOAD, unload)):
++            if value not in (None, ""):
++                write_reg(bus, new, addr, int(value))
++                steps.append(f"寄存器 {addr} = {value}")
+         regs = read_all(bus, new)
+     s = summary(regs, ma_per_count(args))
+     bad = []
++    if s["baud_idx"] != 0 or s["lock"] != 1:
++        bad.append("速率或锁未确认")
+     if s["mode"] != 0:
+         bad.append(f"模式读回 {s['mode']}")
+     if s["limits"] != [0, 4095]:
+@@ -1279,13 +1291,15 @@
+
+ def op_wiz_verify(args):
+     """断电重上电后：ID / 波特率 / 模式 / 限位 / 卸载条件都还在 = EEPROM 真的存住了。"""
+-    sid, final = int(args["id"]), int(args.get("final_baud", 500000))
++    sid, final = int(args["id"]), int(args.get("final_baud", 1000000))
+     unload = args.get("unload")
+     with bus_session(final) as bus:
+         if not clean_ping(bus, sid, tries=4):
+             raise BusError(f"掉电后 ID {sid} 在 {final} bps 上不应答：EEPROM 没存住，先别做剩下的")
+         s = summary(read_all(bus, sid), ma_per_count(args))
+     bad = []
++    if s["baud_idx"] != 0 or s["lock"] != 1:
++        bad.append("速率或锁未确认")
+     if s["mode"] != 0 or s["limits"] != [0, 4095]:
+         bad.append(f"模式 {s['mode']}、限位 {s['limits']}")
+     if unload not in (None, "") and s["unload"] != int(unload):
+@@ -1303,7 +1317,7 @@
+
+
+ def op_test_bus(args):
+-    """每个 ID 都要应答 + robotd 式 SYNC_READ（56 起 15 字节，IMU 排最后）N 轮的错误率。"""
++    """每个 ID 都要应答，统计 N 轮 EXCHANGE 错误率。"""
+     ids = [int(i) for i in args.get("ids") or []]
+     imu = bool(args.get("imu", True))
+     if not ids:
+@@ -1313,10 +1327,11 @@
+         raise BusError("配置里没有 joint_ids，先在舵机页扫描")
+     rounds = int(args.get("rounds", 500))
+     mpc = ma_per_count(args)
+-    order = ids + ([IMU_ID] if imu else [])
+-    with bus_session(args.get("baud")) as bus:
+-        bus.s.timeout = 0.02
+-        missing = [sid for sid in order if all(bus.ping(sid) is None for _ in range(3))]
++    order = ids
++    if Ctx.usb or not 1 <= rounds or not 1 <= len(ids) <= 15:
++        raise BusError("需要机器人总线、1..15 台舵机和正轮数")
++    with bus_session(args.get("baud"), ids) as bus:
++        missing = [sid for sid in order if bus.ping(sid) is None]
+         servos = []
+         for sid in ids:
+             d = bus.read(sid, 56, 15)
+@@ -1326,25 +1341,29 @@
+             pos = smag(d[0] | d[1] << 8)
+             servos.append(dict(id=sid, ok=True, pos=pos, multi_turn=not 0 <= pos <= 4095, volt=d[6] / 10,
+                                temp=d[7], status=d[9], curr_ma=round(abs(smag(d[13] | d[14] << 8)) * mpc)))
+-        bus.s.timeout = 0.03
+-        fails = {sid: 0 for sid in order}
++        fails = {}
+         bad_rounds = 0
++        last = None
+         t0 = time.time()
+         for _ in range(rounds):
+-            got = bus.sync_read(order, 56, 15)
+-            miss = [sid for sid in order if sid not in got]
+-            for sid in miss:
+-                fails[sid] += 1
+-            bad_rounds += bool(miss)
++            rc, _, m = bus.exchange()
++            if rc or (imu and last and any(a == b for a, b in zip(last, m.seq))):
++                bad_rounds += 1
++                key = f"PDB {rc}" if rc else "IMU stale"
++                fails[key] = fails.get(key, 0) + 1
++            if not rc:
++                last = list(m.seq)
+         dt = time.time() - t0
+-    total = rounds * len(order)
++    total = rounds
+     err_rate = sum(fails.values()) / total if total else 0
+     volts = [s["volt"] for s in servos if s.get("ok")]
+     problems = []
+     if missing:
+         problems.append(f"不应答：{missing}")
+     if err_rate > float(args.get("max_err", 0.005)):
+-        problems.append(f"SYNC_READ 错误率 {err_rate:.2%}")
++        problems.append(f"EXCHANGE 错误率 {err_rate:.2%}")
++    if any(not s["ok"] for s in servos):
++        problems.append("单台反馈缺失")
+     hot = [s["id"] for s in servos if s.get("ok") and s["status"]]
+     if hot:
+         problems.append(f"状态位非 0：{hot}")
+@@ -1357,25 +1376,6 @@
+                 volt_min=min(volts) if volts else None, volt_max=max(volts) if volts else None)
+
+
+-def half(bits):
+-    s = -1.0 if bits & 0x8000 else 1.0
+-    e, f = (bits >> 10) & 0x1F, bits & 0x3FF
+-    if e == 0:
+-        return s * f * 2.0 ** -24
+-    if e == 0x1F:
+-        return float("nan") if f else s * float("inf")
+-    return s * (1 + f / 1024) * 2.0 ** (e - 15)
+-
+-
+-def gravity_sensor(x, y, z):
+-    """SFLP 四元数（x,y,z，w=√(1−…)）下，世界 −z 在传感器系里的方向（同 duck-control imu.rs）。"""
+-    w = math.sqrt(max(0.0, 1 - x * x - y * y - z * z))
+-    v = (0.0, 0.0, -1.0)
+-    t = ((y * v[2] - z * v[1]) * 2, (z * v[0] - x * v[2]) * 2, (x * v[1] - y * v[0]) * 2)
+-    c = (y * t[2] - z * t[1], z * t[0] - x * t[2], x * t[1] - y * t[0])
+-    return [v[i] - w * t[i] + c[i] for i in range(3)]
+-
+-
+ def to_trunk(g, axes):
+     """[bus] imu_axes（如 "y,x,-z"：躯干 x = 传感器 y …）把传感器系向量换到躯干系。"""
+     out = []
+@@ -1387,78 +1387,10 @@
+
+
+ def op_test_imu(args):
+-    seconds = float(args.get("seconds", 2.0))
+-    axes = args.get("axes") or bus_cfg().get("imu_axes") or "z,y,-x"
+-    with bus_session(args.get("baud")) as bus:
+-        bus.s.timeout = 0.02
+-        head = bus.read(IMU_ID, 0, 8)
+-        if head is None:
+-            raise BusError("ID 200（IMU 板）没应答")
+-        diag0 = bus.read(IMU_ID, 90, 8)
+-        samples = []
+-        t0 = time.time()
+-        reads = fails = 0
+-        while time.time() - t0 < seconds:
+-            reads += 1
+-            d = bus.read(IMU_ID, 56, 15, tries=1)
+-            if d is None:
+-                fails += 1
+-                continue
+-            samples.append((time.time() - t0, d))
+-            time.sleep(0.008)
+-        diag1 = bus.read(IMU_ID, 90, 8)
+-    if len(samples) < 5:
+-        raise BusError(f"IMU 读数太少（{len(samples)}/{reads}）")
+-    model = head[3] | head[4] << 8
+-    # 采样计数（字节 12，每个融合输出 +1，8 位回绕）
+-    cnt = 0
+-    for (_, a), (_, b) in zip(samples, samples[1:]):
+-        cnt += (b[12] - a[12]) % 256
+-    rate = cnt / (samples[-1][0] - samples[0][0])
+-    gyro = [[struct.unpack_from("<h", d, 2 * k)[0] * 0.0175 for k in range(3)] for _, d in samples]
+-    gmean = [sum(g[k] for g in gyro) / len(gyro) for k in range(3)]
+-    gstd = [math.sqrt(sum((g[k] - gmean[k]) ** 2 for g in gyro) / len(gyro)) for k in range(3)]
+-    last = samples[-1][1]
+-    q = [half(struct.unpack_from("<H", last, 6 + 2 * k)[0]) for k in range(3)]
+-    qn = math.sqrt(sum(v * v for v in q))
+-    flags = last[13]
+-    gs = gravity_sensor(*q) if qn <= 1.02 else [0, 0, 0]
+-    gt = to_trunk(gs, axes)
+-    pitch = math.degrees(math.atan2(gt[0], math.hypot(gt[1], gt[2])))
+-    roll = math.degrees(math.atan2(-gt[1], -gt[2]))
+-    dg = lambda d, k: None if d is None else d[2 * k] | d[2 * k + 1] << 8  # noqa: E731
+-    diag = None
+-    if diag0 and diag1:
+-        diag = dict(rx_err=(dg(diag1, 0) - dg(diag0, 0)) % 65536, expired=(dg(diag1, 1) - dg(diag0, 1)) % 65536,
+-                    replies=(dg(diag1, 2) - dg(diag0, 2)) % 65536, rx_err_total=dg(diag1, 0),
+-                    expired_total=dg(diag1, 1))
+-    problems = []
+-    if model != IMU_MODEL:
+-        problems.append(f"型号 0x{model:04X} 不是 0x{IMU_MODEL:04X}")
+-    if flags & 3 != 3:
+-        problems.append(f"标志 {flags:#04x}：传感器未配置或姿态无效")
+-    if not 90 <= rate <= 150:
+-        problems.append(f"融合输出 {rate:.0f} Hz（应约 120）")
+-    if not 0.98 <= qn <= 1.02 and qn > 0:
+-        problems.append(f"|q| = {qn:.3f}")
+-    if qn == 0:
+-        problems.append("四元数全 0（SFLP 还没输出）")
+-    if max(gstd) > float(args.get("max_gyro_std", 1.0)):
+-        problems.append(f"静止时陀螺噪声 {max(gstd):.2f} dps（要放稳再测）")
+-    if max(abs(v) for v in gmean) > 5:
+-        problems.append(f"陀螺零偏 {max(abs(v) for v in gmean):.1f} dps")
+-    if diag and diag["rx_err"]:
+-        problems.append(f"IMU 板串口接收错 {diag['rx_err']} 次")
+-    if fails > reads * 0.01:
+-        problems.append(f"读失败 {fails}/{reads}")
+-    return dict(ok=not problems, problems=problems, fw=f"{head[0]}.{head[1]}", model=f"0x{model:04X}",
+-                rate_hz=round(rate, 1), flags=flags, quat=[round(v, 4) for v in q], quat_norm=round(qn, 4),
+-                gyro_mean_dps=[round(v, 2) for v in gmean], gyro_std_dps=[round(v, 3) for v in gstd],
+-                gravity_sensor=[round(v, 3) for v in gs], axes=axes, pitch_deg=round(pitch, 1),
+-                roll_deg=round(roll, 1), reads=reads, read_fails=fails, diag=diag)
+-
++    from gateway_bus import test_imu
++    with bus_session() as bus:
++        return test_imu(bus, args, bus_cfg(), to_trunk)
+
+-# ---- 音频 --------------------------------------------------------------------------------------
+
+ RATE = 48000
+
+@@ -1762,14 +1694,14 @@
+     ap = argparse.ArgumentParser()
+     ap.add_argument("--config", default="~/robot/active.toml")
+     ap.add_argument("--port", default=None)
+-    ap.add_argument("--baud", type=int, default=500000)
++    ap.add_argument("--baud", type=int, default=1000000)
+     ap.add_argument("--usb", action="store_true", help="电脑上接 USB 调试板，不查 robotd、没有外设测试")
+     a = ap.parse_args()
+     Ctx.usb = a.usb
+     Ctx.baud = a.baud
+     if not a.usb:
+         Ctx.config, Ctx.cfg_path = load_config(a.config)
+-    Ctx.port = a.port or bus_cfg().get("port") or "/dev/ttyS7"
++    Ctx.port = a.port or bus_cfg().get("port") or "/dev/pdb-uart7"
+     out = sys.stdout
+     out.write(json.dumps({"hello": True, "ops": sorted(OPS)}) + "\n")
+     out.flush()
+--- a/tools/bringup/index.html
++++ b/tools/bringup/index.html
+@@ -92,6 +92,7 @@
+ </style>
+ </head>
+ <body>
++<div class="note warn">R16 Gateway 实验版 · 未经实机验证 · 仅 HD-1910 2S。先托稳并准备断电。目标写入可能自行上力。</div>
+ <header>
+   <h1>DuckBuddy 装机工具</h1>
+   <span id="conn">…</span>
+@@ -118,14 +119,14 @@
+     <h3>robotd 什么时候要停、什么时候要开</h3>
+     <table>
+       <tr><th>要做的事</th><th>robotd</th><th>原因</th></tr>
+-      <tr><td>舵机页（扫描、改 ID、摆动）<br>整机测试里的“舵机总线”“IMU”两项<br>IMU 固件页的“经总线核对”</td><td><b>停</b></td><td>robotd 一直占着 /dev/ttyS7，两边同时发包会互相打断</td></tr>
++      <tr><td>舵机页（扫描、改 ID、摆动）<br>整机测试里的“舵机总线”“IMU”两项<br>IMU 固件页的“经总线核对”</td><td><b>停</b></td><td>robotd 一直占着 /dev/pdb-uart7，两边同时发包会互相打断</td></tr>
+       <tr><td>零位标定</td><td>工作台自动切换</td><td>关节读数由 robotd 提供，滑杆微调时工作台接管舵机</td></tr>
+       <tr><td>麦克风、喇叭、ToF、摄像头</td><td>都行</td><td>它们不走舵机总线；摄像头要先停 visiond</td></tr>
+     </table>
+     <p><b>停 robotd 不会卸力。</b>机器人站着时先让它坐下或躺下，或者先按<kbd>全部卸力</kbd>，再停 robotd。</p>
+     <h3>一台新组装的机器人，推荐顺序</h3>
+     <ol>
+-      <li><b>舵机配置</b>（装进机身之前，在“舵机”页用 USB 调试板）：逐只改 ID、改成 500k、回中后装舵盘。</li>
++      <li><b>舵机配置</b>（先烧 PDB 固件，装进机身之前）：逐只改 ID、保持 1M、回中后装舵盘。</li>
+       <li><b>板子上电体检</b>：焊接工作室交付时按测试说明量过一遍（二极管档、短路）；舵机插座先清洗，再量 V–GND、DATA–GND。</li>
+       <li><b>IMU 固件</b>：新 PDB 先用 ST-Link 烧 IMU（“IMU 固件”页）。</li>
+       <li><b>整机测试</b>：装好以后在“整机测试”页把六项跑一遍，全部通过再继续。</li>
+@@ -134,7 +135,7 @@
+       <li>最后再测一次“舵机总线”，导出报告存档。</li>
+     </ol>
+     <h3>USB 调试板</h3>
+-    <p>出厂舵机是 1M 波特率。OPi 的 UART7 设成 1M 时实际只有 750k，所以<b>新舵机只能通过飞特 USB 调试板（CH343）配置</b>。插到电脑上后，在右边选它的串口（列表里标着“CH34x”），点<kbd>使用这个串口</kbd>。FD 上位机开着时会占住这个串口，要先关掉 FD。</p>
++    <p>停 robotd 后通过 Gateway 配置 1 Mbps 新舵机。USB 只用于独立接线。</p>
+   </details>
+   <div class="grid2">
+     <div class="card">
+@@ -167,7 +168,7 @@
+       <div class="row">
+         <label>舵机型号 <select id="ov-model">
+           <option value="">选择机型</option>
+-          <option value="hl2915">HL-2915（3S）</option>
++
+           <option value="hd1910">HD-1910（2S）</option>
+         </select></label>
+         <button id="ov-apply-model" class="primary" disabled>应用到机器人</button>
+@@ -187,8 +188,7 @@
+     </div>
+     <div class="card">
+       <h2>飞特 USB 调试板（电脑上）</h2>
+-      <div class="note">出厂舵机是 1M。OPi 的 UART7 设 1M 实际是 750k，所以新舵机改 ID、改波特率要接这块板子（CH343）。
+-        FD 上位机开着会独占串口。</div>
++      <div class="note">仅在脱离 PDB 的独立调试板上使用 USB。</div>
+       <div class="row"><select id="usb-port"></select><button id="usb-open">使用这个串口</button>
+         <button id="usb-ports">刷新列表</button></div>
+       <div id="usb-state" class="muted"></div>
+@@ -203,8 +203,8 @@
+     <summary>教程：新舵机配置、装机后体检、关节映射、常见故障</summary>
+     <h3>A. 新舵机配置：用上面的“批量配置向导”（出厂 ID 1、1M，装进机身之前）</h3>
+     <ol>
+-      <li>总览页选好 USB 调试板的串口（列表里标“CH34x”的那个；FD 上位机要先关）。给调试板接舵机电源：<b>HD-1910 用 2S，千万别接 3S</b>；HL-2915 用 3S。</li>
+-      <li>向导里选舵机型号，它决定卸载条件和电流单位：HD-1910 写 5（0x05）、0.65 mA/格；HL-2915 写 13（0x0d）、6.5 mA/格。</li>
++      <li>停 robotd，选机器人总线，每次只新接一只 HD-1910，使用 2S。</li>
++      <li>HD-1910 卸载条件 5，电流系数以配置为准，未经独立测量。</li>
+       <li>选接法：
+         <ul>
+           <li><b>串成链</b>（推荐）：ID 顺序填 <code>15-1</code>。新舵机都是 ID 1，倒着分配号码，就能保证链上任何时刻只有刚接上的那一只是 ID 1，已配好的不用拔（同 <code>tools/servo/setup_ids.py</code>）。</li>
+@@ -212,13 +212,13 @@
+         </ul></li>
+       <li>点<kbd>开始</kbd>，然后每一只都按提示做：
+         <ol>
+-          <li>接上舵机，点<kbd>接好了，检测</kbd>。向导会在 1M 和 500k 上找 ID 1。</li>
+-          <li>找到后自动配置：改 ID；限位写 0/4095；模式写 0（HD-1910 出厂是 4）；写卸载条件；改成 500k，上锁；最后读回核对。</li>
++          <li>接上舵机，点<kbd>接好了，检测</kbd>。向导会在 1M 上找 ID 1。</li>
++          <li>找到后自动配置：改 ID；限位写 0/4095；模式写 0（HD-1910 出厂是 4）；写卸载条件；保持 1M，上锁；最后读回核对。</li>
+           <li><b>第一只</b>会让你断电重上电，确认配置真的存进了 EEPROM。</li>
+           <li><kbd>回中并保持</kbd>：舵机转到 2048 并保持扭矩。这时把舵盘按中立位装上，再点<kbd>舵盘装好了，松扭矩</kbd>。</li>
+         </ol></li>
+       <li>中途断了也不要紧，重新点<kbd>开始</kbd>即可：已经改过号的舵机会被认出来（“ID n 上已有舵机”），原地重配，不会撞号。</li>
+-      <li>全部做完后点<kbd>核对整链</kbd>，在 500k 上扫一遍。</li>
++      <li>全部做完后点<kbd>核对整链</kbd>，在 1M 上扫一遍。</li>
+       <li>检测时可能遇到的提示：
+         <ul>
+           <li>“多只同时应答”：链上新接了不止一只，或者有两只都是 ID 1，多出来的那只要拔掉；</li>
+@@ -229,7 +229,7 @@
+     <p>手动做也可以：在下面扫描，点一行，用“改 ID / 改波特率 / 回中”按钮，在寄存器表里改 33、9/11、19。输入框里都填十进制。<b>回中只用于还没装进关节的舵机</b>，装进关节后再回中，会把关节拧到中位。</p>
+     <h3>B. 装进机身后的体检（机器人总线）</h3>
+     <ol>
+-      <li>总览页停掉 robotd。总线选“机器人”，波特率 500k，ID 0–20，勾上“含 200”，点<kbd>扫描</kbd>。应该看到 15 只舵机和 IMU 板（200）。</li>
++      <li>总览页停掉 robotd。总线选“机器人”，波特率 1M，ID 0–20，勾上“含 200”，点<kbd>扫描</kbd>。应该看到 15 只舵机和 IMU 板（200）。</li>
+       <li>重点看三处红字：
+         <ul>
+           <li><b>位置红</b>：读数超出 0..4095，是多圈计数（关节被掰过了头）。重启 OPi 清不掉，<b>要给舵机断电</b>。在这之前工具拒绝给它上扭矩。如果断电后关节摆到零位时的读数仍然靠近 0 或 4095，就用下面 D 的“当前位置设为中位”把跳变点挪走。</li>
+@@ -240,7 +240,7 @@
+     </ol>
+     <h3>C. 关节映射：装的时候没按 ID 顺序装</h3>
+     <ol>
+-      <li><b>机器人平躺或托在手里、腿悬空</b>。接机器人总线（先停 robotd）或者 USB 调试板（接到机器人的舵机总线上；主控开着的话 robotd 同样要停），下面“总线 / 波特率”选好（装好的一般是 500k），舵机型号选对（决定电流单位和限流）。</li>
++      <li><b>机器人平躺或托在手里、腿悬空</b>。接机器人总线（先停 robotd）或者完全脱离 PDB 的 USB 调试板，下面“总线 / 波特率”选好（装好的固定为 1M），舵机型号选对（决定电流单位和限流）。</li>
+       <li>点<kbd>扫描并开始</kbd>：扫 ID 0–39，然后从最小的 ID 开始摆 ±8°。看哪个关节动了，在关节表里点它，下一只自动开始摆。没看清点<kbd>再摆一次</kbd>；点错了就点上面那只的 ID 标签，重摆后点正确的关节（原来占着那个关节的 ID 会退回待认）。点到一半刷新页面也不丢。</li>
+       <li>15 个点完后点<kbd>左右对照核对</kbd>：两腿同名关节先左后右各摆一次，颈、头、嘴逐个摆，正在摆的关节按钮会框出来。<b>左右最容易看反</b>（小白标定时单看一只看错过四次），这一步别省。</li>
+       <li>然后二选一：
+@@ -268,19 +268,19 @@
+     <ul>
+       <li><b>上了扭矩但纹丝不动、电流 0</b>：44（目标电流）或 46（速度）是 0。HD-1910 有时还会“零电流卡住”，重写 46 就能动。工具每次写目标都会把 42..47 一起写。</li>
+       <li><b>跑着跑着没力、扭矩开关还是 1</b>：过流卸载，把 19 的 bit3 关掉（HD-1910 写 5）。</li>
+-      <li><b>电流显示差 10 倍</b>：到「总览 → 整机机型」核对舵机型号。HD-1910 是 0.65 mA/格，HL-2915 是 6.5 mA/格。</li>
++      <li>HD-1910 电流系数沿用镜像默认值，未独立验证。请核对 duck.toml 的 current_ma_per_count 和实际电流。</li>
+       <li><b>改波特率后找不到舵机</b>：给舵机断电重上，再按新波特率扫描。</li>
+     </ul>
+   </details>
+   <div class="row"><span id="sv-model" class="muted"></span><button id="sv-model-link">去总览设置机型</button></div>
+   <div class="card" style="margin-bottom:16px">
+-    <h2>新舵机批量配置向导（USB 调试板）</h2>
+-    <div class="muted">一只一只接上：改 ID、配 EEPROM、改成 500k，再转到 2048 装舵盘（舵机自己的“零位”）。装进机身后的关节零位在“零位标定”页做。</div>
++    <h2>新舵机批量配置向导（使用下方总线选择，默认机器人 Gateway）</h2>
++    <div class="muted">一只一只接上：改 ID、配 EEPROM、保持 1M，再转到 2048 装舵盘（舵机自己的“零位”）。装进机身后的关节零位在“零位标定”页做。</div>
+     <div class="row">
+       <label>接法 <select id="wz-chain"><option value="chain">串成链（ID 倒着分）</option>
+         <option value="isolated">每只单独接</option></select></label>
+       <label>ID 顺序 <input id="wz-ids" value="15-1" style="width:110px" title="如 15-1、1-15、3,4,9"></label>
+-      <label>最终波特率 <select id="wz-baud"><option value="500000">500k</option><option value="1000000">1M（不推荐）</option></select></label>
++      <label>最终波特率 <select id="wz-baud"><option value="1000000">1M</option></select></label>
+       <label><input type="checkbox" id="wz-center" checked> 回中装舵盘</label>
+       <label><input type="checkbox" id="wz-verify" checked> 第一只断电验证</label>
+       <label>回中限流 <input id="wz-cur" type="number" value="400"> mA</label>
+@@ -307,10 +307,10 @@
+     <div id="mp-out"></div>
+   </div>
+   <div class="row">
+-    <label>总线 <select id="sv-target"><option value="robot">机器人 /dev/ttyS7</option>
++    <label>总线 <select id="sv-target"><option value="robot">机器人 /dev/pdb-uart7</option>
+       <option value="usb">USB 调试板</option></select></label>
+     <label>波特率 <select id="sv-baud">
+-      <option value="500000">500k</option><option value="1000000">1M</option><option value="250000">250k</option>
++      <option value="1000000">1M</option><option value="500000">500k（仅 USB 读旧舵机）</option><option value="250000">250k</option>
+       <option value="115200">115200</option><option value="all">全部（只 USB）</option></select></label>
+     <label>ID <input id="sv-lo" type="number" value="0" min="0" max="253"> –
+       <input id="sv-hi" type="number" value="20" min="0" max="253"></label>
+@@ -324,9 +324,7 @@
+       <div>
+         <div class="row"><button id="sv-reread">重读</button>
+           <label>改 ID → <input id="sv-newid" type="number" min="0" max="252"></label><button id="sv-setid">改 ID</button></div>
+-        <div class="row"><label>改波特率 → <select id="sv-newbaud">
+-          <option value="500000">500k</option><option value="1000000">1M</option><option value="250000">250k</option>
+-          <option value="115200">115200</option></select></label><button id="sv-setbaud">改波特率</button></div>
++        <div class="row"><label>改波特率 → <select id="sv-newbaud"><option value="1000000">1M（仅 USB 转回）</option></select></label><button id="sv-setbaud">改波特率</button></div>
+         <div class="row"><label>限流 <input id="sv-cur" type="number" value="400"> mA</label>
+           <label>摆幅 ± <input id="sv-amp" type="number" value="6" step="1"> °</label></div>
+         <div class="row">
+@@ -367,7 +365,7 @@
+     <ol>
+       <li>“参考”选<kbd>零位</kbd>，照着参考图把全身摆到接近零位，点<kbd>记录全身粗零位</kbd>。</li>
+       <li>逐个摆正后记录所选关节，或者用 −/+ 和滑杆微调。嘴闭合时记为零位。</li>
+-      <li>卸力后点<kbd>保存零位</kbd>。工作台会备份标定，让 HL-2915 和 HD-1910 的机械零位对应舵机 2048，然后重启 robotd。</li>
++      <li>卸力后点<kbd>保存零位</kbd>。工作台会备份标定，让 HD-1910 的机械零位对应舵机 2048，然后重启 robotd。</li>
+     </ol>
+     <h3>第三步：站在 home 上精调</h3>
+     <ol>
+@@ -400,44 +398,15 @@
+ </section>
+
+ <section class="tab" id="imu">
+-  <details class="guide" open>
+-    <summary>教程：给 PDB 上的 IMU 板烧固件</summary>
+-    <p>PDB 上的 STM32G031 + LSM6DSV16X 跑 <code>firmware/imu-feetech</code>，在舵机总线上伪装成飞特设备 ID 200（500k），robotd 每拍连同 15 只舵机一起读。
+-      新焊的 PDB 出厂是空片，要先烧一次；固件改了也在这里重烧。</p>
+-    <h3>接线</h3>
+-    <ul>
+-      <li>ST-Link 插电脑。<b>第一次用</b>要先用 Zadig 给它装 WinUSB 驱动，否则 probe-rs 找不到。</li>
+-      <li>接 PDB 的 J2：1 SWDIO、2 SWCLK、3 GND、4 3V3。PDB 已经由电池或电源供电时，3V3 可以不接。</li>
+-      <li>ST-Link 的 10 针座（Zave）：2 SWCLK、4 SWDIO、6 GND。</li>
+-    </ul>
+-    <h3>步骤</h3>
+-    <ol>
+-      <li><kbd>1. 构建</kbd>：<code>cargo build --release</code>。左边的“构建产物”会显示是否比源码旧，“未提交改动”不为空时说明烧的不是某个提交的版本。</li>
+-      <li><kbd>2. 找 ST-Link</kbd>：<code>probe-rs list</code>，输出里要有一行 ST-Link。显示 “No debug probes were found” 时，查 USB 线和 WinUSB 驱动。</li>
+-      <li><kbd>3. 烧录</kbd>：<code>probe-rs download --verify</code> 加 <code>reset</code>。输出最后应该是“完成”。</li>
+-      <li><kbd>4. 经总线核对</kbd>（先在总览页停 robotd）：通过的标准：
+-        <ul>
+-          <li>型号 0x16D6，固件版本和源码一致；</li>
+-          <li>融合输出约 120 Hz，标志 = 3；</li>
+-          <li>平放静止时陀螺噪声 &lt; 1 dps；</li>
+-          <li>俯仰、横滚和机器人的实际姿态吻合。</li>
+-        </ul></li>
+-    </ol>
+-    <h3>烧不进去</h3>
+-    <ul>
+-      <li>连不上芯片（SWD 读不到、J2 的 SWDIO 是 0 V）：先查 <b>U1 方向</b>，圆点应在左下，第一块 PDB 就是焊反了；再查 PDB 有没有供电、J2 的线序。</li>
+-      <li>烧完总线上没有 200：查 PDB 到 HAT 的总线线束；确认 robotd 配置里 <code>[bus] imu = true</code>。IMU 必须排在 SYNC_READ 的最后，robotd 已经是这样排的。</li>
+-      <li>俯仰、横滚的轴对不上：IMU 的安装方向由 <code>[bus] imu_axes</code> 决定（小黑、小白都是 <code>"y,x,-z"</code>）。核对方法是把机器人仰躺，看重力落在传感器的哪根轴上。</li>
+-    </ul>
+-  </details>
++  <p>只刷本包的 pdb.elf。断开舵机电源，停止 robotd，用 SWD 连接 STM32G031F8P6。先核对发行包 SHA-256。</p>
+   <div class="grid2">
+     <div class="card">
+-      <h2>固件 <code>firmware/imu-feetech</code></h2>
++      <h2>固件 <code>pdb.elf</code></h2>
+       <table class="kv" id="fw-info"></table>
+       <div class="note">ST-Link 插电脑，接 PDB 的 J2（1 SWDIO、2 SWCLK、3 GND、4 3V3；PDB 已上电时 3V3 可不接）。
+         Windows 上 ST-Link 要先用 Zadig 装 WinUSB 驱动。新焊的 PDB：U1 圆点在左下，焊反了 SWD 读不到。</div>
+       <div class="row">
+-        <button id="fw-build">1. 构建</button>
++
+         <button id="fw-probe">2. 找 ST-Link</button>
+         <button id="fw-flash" class="primary">3. 烧录</button>
+         <button id="fw-verify">4. 经总线核对</button>
+@@ -507,7 +476,7 @@
+ let INFO = {}, HELLO = null, SEL = null;
+ const SERVO_MODELS = {
+   hd1910: {name: "HD-1910（2S）", mpc: 0.65, unload: 5},
+-  hl2915: {name: "HL-2915（3S）", mpc: 6.5, unload: 13},
++
+ };
+ let MODEL_CHOICE = "";
+
+@@ -538,9 +507,10 @@
+   if (id === 200) return "IMU 板";
+   return i >= 0 ? JOINT_CN[i] : "";
+ }
+-function selectedModel() { return MODEL_CHOICE || HELLO?.duck_model || ""; }
++function selectedModel() { return "hd1910"; }
+ function mpcArg(target) {
+   const model = SERVO_MODELS[selectedModel()];
++  if (target === "robot") return {};
+   if (model) return {ma_per_count: model.mpc};
+   if (target === "usb") throw new Error("请先在「总览 → 整机机型」选择舵机型号");
+   return {};
+@@ -560,12 +530,12 @@
+   $("ov-model").value = selectedModel();
+   $("ov-model-current").textContent = HELLO
+     ? `机器人当前配置：${configured?.name || "自定义或未匹配"}` : "还未连接机器人";
+-  $("ov-apply-model").disabled = !HELLO?.duck_model_available || !selected;
++  $("ov-apply-model").hidden = true;
+   $("ov-model-help").textContent = HELLO?.duck_model_available
+-    ? "这里的选择会同步到舵机页。应用到机器人会写入电池规格、电流单位和步态配置。"
++    ? "仅支持 HD-1910，电流换算取自 duck.toml，系数未独立验证。"
+     : "USB 调试可直接使用这里的选择。写入整机机型需要连接使用镜像默认配置的机器人。";
+   $("sv-model").textContent = selected
+-    ? `当前舵机型号：${selected.name} · ${selected.mpc} mA/格` : "请在总览设置舵机型号";
++    ? `当前舵机型号：${selected.name} · ${HELLO?.bus?.current_ma_per_count ?? selected.mpc} mA/格（待实测）` : "请在总览设置舵机型号";
+ }
+ $("ov-model").onchange = e => {
+   MODEL_CHOICE = e.target.value;
+@@ -690,7 +660,7 @@
+ });
+
+ // ---- 舵机 ---------------------------------------------------------------------------------
+-function svBaud() { return $("sv-baud").value === "all" ? 500000 : +$("sv-baud").value; }
++function svBaud() { return $("sv-baud").value === "all" ? 1000000 : +$("sv-baud").value; }
+ function svArgs(extra) { return Object.assign({baud: SEL?.baud ?? svBaud()}, mpcArg($("sv-target").value), extra || {}); }
+ function svCall(op, args, timeout) { return call(op, svArgs(args), $("sv-target").value, timeout); }
+
+@@ -702,20 +672,20 @@
+ }
+ $("sv-target").onchange = () => {
+   clearServoScan();
+-  $("sv-baud").value = $("sv-target").value === "usb" ? "1000000" : "500000";
++  $("sv-baud").value = $("sv-target").value === "usb" ? "1000000" : "1000000";
+ };
+ $("sv-scan").onclick = e => busy(e.target, async () => {
+   clearServoScan();
+   const target = $("sv-target").value;
+   const usb = target === "usb";
+   const all = $("sv-baud").value === "all";
+-  if (all && !usb) return toast("机器人总线上只扫一个波特率（1M 在 OPi 上实际 750k）", true);
++  if (all && !usb) return toast("机器人总线上只扫一个波特率（固定 1M）", true);
+   const args = Object.assign({lo: +$("sv-lo").value, hi: +$("sv-hi").value}, mpcArg(target),
+     all ? {bauds: [1000000, 500000, 250000, 115200]} : {baud: svBaud()});
+   const r = await call("scan", args, target, 180);
+   let found = r.found;
+   if ($("sv-imu").checked && !usb && !all && args.hi < 200) {
+-    try { const r2 = await call("scan", Object.assign({}, args, {lo: 200, hi: 200}), "robot"); found = found.concat(r2.found); } catch (e) {}
++    try { const r2 = await call("scan", Object.assign({}, args, {lo: 200, hi: 200}), "robot"); found = found.concat(r2.found); } catch (e) { toast(e.message, true); }
+   }
+   if ($("sv-target").value !== target) return;
+   renderScan(found);
+@@ -725,7 +695,7 @@
+   $("sv-table").innerHTML = `<tr><th>ID</th><th>关节</th><th>波特率</th><th>型号</th><th>固件</th><th>模式</th><th>卸载</th>
+     <th>限位</th><th>P/D</th><th>位置</th><th>电压</th><th>温度</th><th>状态</th><th>扭矩</th><th>电流</th><th>44 / 46</th></tr>` +
+     found.map((s, k) => s.imu
+-      ? `<tr><td>${s.id}</td><td>IMU 板</td><td>${s.baud}</td><td>0x${(s.model ?? 0).toString(16)}</td><td>${s.fw}</td><td colspan="11" class="muted">到"整机测试 → IMU"看读数</td></tr>`
++      ? `<tr><td>${s.id}</td><td>IMU 板</td><td>${s.baud}</td><td>PDB</td><td>${s.fw}</td><td colspan="11" class="muted">到"整机测试 → IMU"看读数</td></tr>`
+       : `<tr class="click" data-k="${k}"><td><b>${s.id}</b></td><td>${jointOf(s.id)}</td><td>${s.baud}</td><td>${s.model}</td><td>${s.fw}</td>
+       <td>${s.mode}</td><td>0x${(s.unload ?? 0).toString(16).padStart(2, "0")}</td><td>${s.limits.join("/")}</td><td>${s.p}/${s.d}</td>
+       <td class="${s.multi_turn ? "red" : ""}" title="${s.multi_turn ? "多圈计数：断舵机电才清" : ""}">${s.pos}</td>
+@@ -813,7 +783,7 @@
+ // ---- 关节映射（装机后） ------------------------------------------------------------------
+ // MP.map[j] = 关节 j（JOINTS 顺序）上的舵机 ID；MP.cur = 正在辨认的 ID。存 localStorage，刷新不丢。
+ const XIAOBAI_IDS = [8, 11, 6, 7, 15, 4, 3, 5, 2, 1, 9, 10, 12, 13, 14];
+-let MP = {ids: [], map: Array(15).fill(null), cur: null, target: "usb", baud: 500000, multi: []};
++let MP = {ids: [], map: Array(15).fill(null), cur: null, target: "robot", baud: 1000000, multi: []};
+ let MP_OK = false, MP_STOP = false;
+ try { const v = JSON.parse(localStorage.getItem("mp-state")); if (v?.map?.length === 15) MP = Object.assign(MP, v, {cur: null}); } catch (e) {}
+ function mpSave() { try { localStorage.setItem("mp-state", JSON.stringify(MP)); } catch (e) {} }
+@@ -963,7 +933,7 @@
+ }
+ $("mp-start").onclick = e => busy(e.target, async () => {
+   const target = $("sv-target").value;
+-  if ($("sv-baud").value === "all") return toast("映射要选一个具体的波特率（装好的舵机一般是 500k）", true);
++  if ($("sv-baud").value === "all") return toast("映射要选一个具体的波特率（装好的舵机固定为 1M）", true);
+   const baud = svBaud();
+   const r = await call("scan", {lo: 0, hi: 39, baud, ...mpcArg(target)}, target, 60);
+   const servos = r.found.filter(s => !s.imu);
+@@ -1025,7 +995,7 @@
+ async function wzProbe() {
+   const target = WZ.ids[WZ.i];
+   const r = await call("wiz_probe", wzArgs({target, assigned: WZ.chain === "chain" ? WZ.assigned : [],
+-    factory_bauds: [1000000, WZ.baud]}), "usb", 60);
++    factory_bauds: [1000000, WZ.baud]}), WZ.target, 60);
+   if (r.state === "target") return wzConfigure(target, r.baud, r.msg);
+   if (r.state === "fresh") {
+     const want = SERVO_MODELS[WZ.model].name;
+@@ -1036,7 +1006,7 @@
+ async function wzConfigure(cur, baud, note) {
+   const target = WZ.ids[WZ.i];
+   let r;
+-  try { r = await call("wiz_configure", wzArgs({cur_id: cur, new_id: target, baud}), "usb", 60); }
++  try { r = await call("wiz_configure", wzArgs({cur_id: cur, new_id: target, baud}), WZ.target, 60); }
+   catch (e) { WZ.status[target] = "失败"; return wzConnect("配置失败：" + e.message, true); }
+   const s = r.summary;
+   const info = `${esc(note)}<br>已写：${esc(r.steps.join("；"))}<br>读回：ID ${r.id} · ${r.baud} bps · 模式 ${s.mode} · 限位 ${s.limits.join("/")} ·
+@@ -1054,7 +1024,7 @@
+ async function wzVerify() {
+   const target = WZ.ids[WZ.i];
+   try {
+-    const r = await call("wiz_verify", wzArgs({id: target}), "usb", 30);
++    const r = await call("wiz_verify", wzArgs({id: target}), WZ.target, 30);
+     if (!r.ok) throw new Error(r.msg);
+     WZ.verified = true; wzCenterStep(esc(r.msg));
+   } catch (e) {
+@@ -1069,11 +1039,11 @@
+   wzStep(`${info}<br><b>回中装舵盘</b>：舵机会转到同圈最近的 2048 并保持扭矩（限流 ${WZ.cur} mA）。舵机还没装舵盘、手离开输出轴。
+     <div class="row">${wzBtn("wz-c", "回中并保持", async () => {
+       if (!motionOK(`ID ${target} 转到中位 2048 并保持扭矩`)) return;
+-      const r = await call("center", {id: target, baud: WZ.baud, current_ma: WZ.cur, ma_per_count: wizardModel().mpc}, "usb", 30);
++      const r = await call("center", {id: target, baud: WZ.baud, current_ma: WZ.cur, ma_per_count: wizardModel().mpc}, WZ.target, 30);
+       if (!r.ok) return wzStep(`<div class="note warn">${esc(r.msg)}</div><div class="row">${wzBtn("wz-c2", "再试一次", async () => wzCenterStep(info), true)}${wzBtn("wz-cs", "跳过回中", async () => wzDone(info))}</div>`);
+       wzStep(`${esc(r.msg)}<br><b>把舵盘按中立位（输出轴的定位标记对齐）装上</b>，拧好螺丝后点下面按钮松扭矩。
+         <div class="row">${wzBtn("wz-off", "舵盘装好了，松扭矩", async () => {
+-          await call("torque", {id: target, on: 0, baud: WZ.baud}, "usb"); wzDone(info + "<br>回中到 " + r.pos + "，舵盘已装");
++          await call("torque", {id: target, on: 0, baud: WZ.baud}, WZ.target); wzDone(info + "<br>回中到 " + r.pos + "，舵盘已装");
+         }, true)}</div>`);
+     }, true)}${wzBtn("wz-cs", "跳过回中", async () => wzDone(info))}</div>`);
+ }
+@@ -1091,10 +1061,10 @@
+   const ids = parseIds($("wz-ids").value);
+   if (!ids.length || ids.some(i => !(i >= 0 && i <= 252) || i === 200)) return toast("ID 顺序不对（0–252，不能用 200）", true);
+   if (new Set(ids).size !== ids.length) return toast("ID 有重复", true);
+-  if (!INFO.com) return toast("先在总览页选 USB 调试板的串口", true);
++  if ($("sv-target").value === "usb" && !INFO.com) return toast("先选 USB 口", true);
+   const model = selectedModel();
+   if (!SERVO_MODELS[model]) return toast("先在「总览 → 整机机型」选择舵机型号", true);
+-  WZ = {ids, i: 0, status: {}, assigned: [], verified: false, newly: 0, model, chain: $("wz-chain").value,
++  WZ = {target: $("sv-target").value, ids, i: 0, status: {}, assigned: [], verified: false, newly: 0, model, chain: $("wz-chain").value,
+     baud: +$("wz-baud").value, center: $("wz-center").checked, verify: $("wz-verify").checked, cur: +$("wz-cur").value};
+   if (WZ.chain === "chain" && ids[ids.length - 1] !== 1)
+     toast("串成链时最后一只应该是 ID 1（新舵机都是 ID 1，倒着分才不会撞号）", true);
+@@ -1102,7 +1072,7 @@
+ };
+ $("wz-check").onclick = e => busy(e.target, async () => {
+   wizardModel();
+-  $("sv-target").value = "usb"; $("sv-baud").value = String(WZ.baud);
++  $("sv-target").value = WZ.target; $("sv-baud").value = String(WZ.baud);
+   $("sv-lo").value = 0; $("sv-hi").value = Math.max(...WZ.ids) + 2;
+   $("sv-scan").click();
+ });
+@@ -1124,10 +1094,7 @@
+ // ---- IMU 固件 -----------------------------------------------------------------------------
+ async function loadFw() {
+   const f = await (await fetch("/api/flash/info")).json();
+-  const rows = [["源码最近提交", esc(f.git)], ["未提交改动", f.dirty.length ? `<span class="red">${esc(f.dirty.join(" "))}</span>` : "无"],
+-    ["构建产物", f.elf ? `${esc(f.elf_time)}${f.stale ? ' <span class="red">比源码旧，先构建</span>' : ""}` : '<span class="red">还没构建</span>'],
+-    ["源码修改时间", f.src_time], ["芯片", f.chip], ["cargo", f.cargo || '<span class="red">没找到</span>'],
+-    ["probe-rs", f.probe_rs || '<span class="red">没找到（cargo install probe-rs-tools --locked）</span>']];
++  const rows = [["Gateway 实验版", f.elf ? esc(f.elf) : "找不到 pdb.elf"], ["芯片", f.chip], ["probe-rs", f.probe_rs || "未安装"]];
+   $("fw-info").innerHTML = rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join("");
+ }
+ async function runJob(what, btn) {
+@@ -1142,10 +1109,10 @@
+     await new Promise(res => setTimeout(res, 400));
+   }
+ }
+-$("fw-build").onclick = e => busy(e.target, () => runJob("build"));
++
+ $("fw-probe").onclick = e => busy(e.target, () => runJob("probe"));
+ $("fw-flash").onclick = e => busy(e.target, async () => {
+-  if (!confirm("ST-Link 已接 PDB J2、PDB 已上电？\n烧录期间 IMU 板停止应答，robotd 在跑的话会报 IMU 超时。")) return;
++  if (!confirm("已停止 robotd、断开舵机电源并连接 SWD？\n烧录期间 IMU 板停止应答，robotd 在跑的话会报 IMU 超时。")) return;
+   if (await runJob("flash")) toast("烧录完成；点\"4. 经总线核对\"");
+ });
+ $("fw-verify").onclick = e => busy(e.target, async () => {
+--- a/tools/bringup/app.py
++++ b/tools/bringup/app.py
+@@ -1,17 +1,5 @@
+ # -*- coding: utf-8 -*-
+-"""DuckBuddy 装机/维修工具：电脑上起一个网页，四件事——舵机设置、零位标定、IMU 固件烧录、整机测试。
+-
+-    python tools/bringup/app.py --host orangepi@duck-1a2b.local             # 浏览器开 http://localhost:8780
+-    python tools/bringup/app.py --host orangepi@192.168.1.50 --com COM11    # 用 IP，外加飞特 USB 调试板
+-
+-结构：网页 ⇄ 本程序（电脑）⇄ 两个"代理"（agent.py，一行一个 JSON）：
+-- 机器人代理：每次连接经 ssh 把 agent.py 从 stdin 送到机器人上跑（机器人上不用装东西），
+-  管 /dev/ttyS7 舵机总线（500k）和麦克风/喇叭/ToF/摄像头/IMU 的测试；
+-- USB 代理：在电脑上跑 agent.py --usb，接飞特 USB 调试板（CH343）。出厂舵机是 1M，
+-  OPi 的 UART7 设 1M 实际 750k，新舵机改 ID / 波特率只能走这里。
+-零位标定直接复用 tools/joint_align（它的 Calib / Renderer / 页面），在 端口+1 上起，网页里嵌进来。
+-IMU 固件在电脑上 cargo build + probe-rs 下载（ST-Link 接 PDB J2），烧完经机器人总线读 ID 200 核对。
+-"""
++"""DuckBuddy r16 实验版，未经实机验证。机器人用 Gateway，USB 仅供独立调试板。"""
+ import argparse
+ import importlib.util
+ import json
+@@ -28,8 +16,8 @@
+ HERE = os.path.dirname(os.path.abspath(__file__))
+ ROOT = os.path.dirname(os.path.dirname(HERE))
+ AGENT = os.path.join(HERE, "agent.py")
+-FIRMWARE = os.path.join(ROOT, "firmware", "imu-feetech")
+-ELF = os.path.join(FIRMWARE, "target", "thumbv6m-none-eabi", "release", "imu-feetech")
++FIRMWARE = ROOT
++ELF = os.path.join(ROOT, "pdb.elf")
+ CHIP = "STM32G031F8Px"
+ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+@@ -168,22 +156,7 @@
+
+
+ def firmware_info():
+-    def newest(d):
+-        t = 0
+-        for base, _, files in os.walk(d):
+-            for f in files:
+-                t = max(t, os.path.getmtime(os.path.join(base, f)))
+-        return t
+-    src = max(newest(os.path.join(FIRMWARE, "src")), os.path.getmtime(os.path.join(FIRMWARE, "Cargo.toml")))
+-    elf = os.path.getmtime(ELF) if os.path.exists(ELF) else None
+-    git = subprocess.run(["git", "log", "-1", "--format=%h %cs %s", "--", "."], cwd=FIRMWARE, capture_output=True,
+-                         text=True, encoding="utf-8", creationflags=NO_WINDOW).stdout.strip()
+-    dirty = subprocess.run(["git", "status", "--porcelain", "--", "."], cwd=FIRMWARE, capture_output=True, text=True,
+-                           encoding="utf-8", creationflags=NO_WINDOW).stdout.strip()
+-    fmt = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(t))  # noqa: E731
+-    return dict(dir=FIRMWARE, elf=ELF if elf else None, elf_time=fmt(elf) if elf else None, src_time=fmt(src),
+-                stale=elf is None or elf < src, git=git, dirty=[l for l in dirty.splitlines() if "target/" not in l],
+-                cargo=shutil.which("cargo"), probe_rs=shutil.which("probe-rs"), chip=CHIP)
++    return dict(elf=ELF if os.path.isfile(ELF) else None, probe_rs=shutil.which("probe-rs"), chip=CHIP)
+
+
+ class Calibration:
+@@ -296,13 +269,11 @@
+                 if u.path == "/api/flash/run":
+                     what = body.get("what")
+                     probe = ["--chip", CHIP, "--non-interactive"]
+-                    if what == "build":
+-                        job = Job("构建固件", [["cargo", "build", "--release"]], FIRMWARE)
+-                    elif what == "probe":
++                    if what == "probe":
+                         job = Job("找 ST-Link", [["probe-rs", "list"]], FIRMWARE)
+                     elif what == "flash":
+                         if not os.path.exists(ELF):
+-                            raise RuntimeError("还没构建（target/…/release/imu-feetech 不存在）")
++                            raise RuntimeError("发行包缺少 pdb.elf")
+                         job = Job("烧录", [["probe-rs", "download", *probe, "--disable-progressbars", "--verify", ELF],
+                                          ["probe-rs", "reset", *probe]], FIRMWARE)
+                     else:
+--- a/tools/servo/bam_record.py
++++ b/tools/servo/bam_record.py
+@@ -1,22 +1,4 @@
+-# -*- coding: utf-8 -*-
+-"""HL-2915 摆杆台录制 —— 产出 BAM（Better Actuator Models）可直接拟合的日志。
+-
+-训练仓库 microduck_rl 的执行器模型用 BAM 辨识；BAM 自带的飞特录制脚本是给 STS3215 的
+-（另一张内存表、1M、Linux 串口），这里按同样的轨迹和日志格式重写给 HLS 内存表 + 调试板。
+-
+-台架：舵机固定在桌边，输出轴水平；舵盘上装一根刚性摆杆，末端挂配重。
+-摆杆**自然下垂为 0 位**，要能向两侧自由摆过 ±110°（不碰桌子、不缠线）。
+-需要量：摆杆自身质量 --arm-mass、末端配重 --mass（kg），轴心到配重中心的距离 --length（m）。
+-
+-用法（调试板 COM11，只接这一只舵机，12V 供电；先关掉 FD 上位机）：
+-    python tools/servo/bam_record.py --check                       # 只读：看 0 位、电压、温度
+-    python tools/servo/bam_record.py --mass 0.1 --arm-mass 0.02 --length 0.1 --logdir training/data/bam-hl2915/m100
+-    python tools/servo/bam_record.py ... --kps 16 --trajectories sin_sin   # 只录一组
+-
+-每组（Kp × 轨迹）6 秒，存一个 JSON。录制中 Ctrl-C 会立即关扭矩。
+-寄存器与机器人一致：目标电流 44（默认 1300 mA）、运行速度 46 = 250、加速度 41 = 0、
+-实时 Kp 50 / Kd 51（Kd 默认 8，与 deploy/robots/opi-hl2915-rev-a.toml 相同）。
+-"""
++"""HD-1910 Gateway 实验版，未经实机验证，仅限独立摆杆台。"""
+ import argparse
+ import datetime
+ import json
+@@ -25,15 +7,15 @@
+ import sys
+ import time
+
+-import serial
+-
+-from fts_bus import (ACCEL, GOAL_CURR, GOAL_SPEED, MAX_ANGLE, MIN_ANGLE, MODE, PRES_POS,
+-                     TORQUE, smag)
++import agent
+
++ACCEL, GOAL_CURR, GOAL_SPEED, MAX_ANGLE, MIN_ANGLE = 41, 44, 46, 11, 9
++MODE, PRES_POS, TORQUE, smag = 33, 56, 40, agent.smag
++agent.Ctx.config, agent.Ctx.cfg_path = agent.load_config("~/robot/active.toml")
+ KP, KD = 50, 51
+ COUNTS_PER_RAD = 4096 / (2 * math.pi)
+ RAD_S_PER_SPEED = 0.732 * 2 * math.pi / 60       # 58 号：0.732 rpm/计数
+-MA_PER_COUNT = 6.5
++MA_PER_COUNT = agent.ma_per_count({})
+ RUNNING_SPEED = 250
+ MAX_TEMP = 65
+
+@@ -69,44 +51,28 @@
+
+
+ class Servo:
+-    """单只舵机的快速读写：读一次 56..70 共 15 字节；目标位置走 SYNC_WRITE（无应答）。"""
+-
+-    def __init__(self, port, baud, sid):
+-        self.s = serial.Serial(port, baud, timeout=0.02, write_timeout=0.2)
++    def __init__(self, sid):
+         self.id = sid
+-
+-    def _send(self, sid, inst, params):
+-        body = [sid, len(params) + 2, inst] + list(params)
+-        self.s.write(bytes([0xFF, 0xFF] + body + [(~sum(body)) & 0xFF]))
+-
+-    def _reply(self):
+-        hdr = self.s.read(4)
+-        if len(hdr) < 4 or hdr[:2] != b"\xff\xff" or hdr[2] != self.id:
+-            return None
+-        rest = self.s.read(hdr[3])
+-        if len(rest) < hdr[3] or (~(sum(hdr[2:]) + sum(rest[:-1]))) & 0xFF != rest[-1]:
+-            return None
+-        return rest[1:-1]
++        self.bus = agent.open_bus()
++        if self.bus.r16(sid, 3) != agent.HD1910_MODEL or self.bus.r8(sid, MODE) != 0:
++            raise RuntimeError("仅支持 HD-1910 单圈位置模式")
++        self.limit = None
+
+     def read(self, addr, n):
+-        self.s.reset_input_buffer()
+-        self._send(self.id, 0x02, (addr, n))
+-        return self._reply()
+-
+-    def write(self, addr, data):
+-        self.s.reset_input_buffer()
+-        self._send(self.id, 0x03, [addr] + list(data))
+-        return self._reply() is not None
++        return self.bus.read(self.id, addr, n)
+
+     def w8(self, addr, v):
+-        return self.write(addr, [v & 0xFF])
++        self.bus.w8(self.id, addr, v)
+
+     def w16(self, addr, v):
+-        return self.write(addr, [v & 0xFF, (v >> 8) & 0xFF])
++        if addr == GOAL_CURR:
++            if not 1 <= v <= 2047:
++                raise ValueError("限流超出范围")
++            self.limit = v
++        self.bus.w16(self.id, addr, v)
+
+     def goal(self, counts):
+-        counts = max(0, min(4095, int(round(counts))))
+-        self._send(0xFE, 0x83, [42, 2, self.id, counts & 0xFF, counts >> 8])
++        agent.goal(self.bus, self.id, round(counts), self.limit, RUNNING_SPEED)
+
+     def state(self):
+         d = self.read(PRES_POS, 15)
+@@ -117,10 +83,7 @@
+                     current=smag(d[13] | d[14] << 8) * MA_PER_COUNT)
+
+     def torque(self, on):
+-        for _ in range(3):
+-            if self.w8(TORQUE, 1 if on else 0):
+-                return
+-        raise IOError("扭矩开关写入失败")
++        self.w8(TORQUE, int(on))
+
+
+ def state_or_die(servo):
+@@ -150,7 +113,8 @@
+
+     # 1 s 预备：和 BAM 一样先停在轨迹起点
+     q0, en = traj(0.0)
+-    servo.goal(to_counts(q0))
++    if en:
++        servo.goal(to_counts(q0))
+     servo.torque(en)
+     torque_on = en
+     time.sleep(1.0)
+@@ -167,13 +131,13 @@
+                 servo.goal(to_counts(q))
+             servo.torque(en)
+             torque_on = en
+-        if en:
++        elif en:
+             servo.goal(to_counts(q))
+         t0 = time.time() - start
+         st = servo.state()
+         t1 = time.time() - start
+         if st is None:
+-            continue
++            raise RuntimeError('运动反馈丢失')
+         if st["temp"] >= MAX_TEMP:
+             raise RuntimeError(f"温度 {st['temp']}°C，停止")
+         entries.append(dict(
+@@ -213,8 +177,6 @@
+
+ def main():
+     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+-    ap.add_argument("--port", default="COM11")
+-    ap.add_argument("--baud", type=int, default=500000)
+     ap.add_argument("--id", type=int, default=1)
+     ap.add_argument("--check", action="store_true", help="只读，不上扭矩")
+     ap.add_argument("--mass", type=float, help="末端配重 kg")
+@@ -227,10 +189,10 @@
+     ap.add_argument("--trajectories", default="sin_time_square,sin_sin,up_and_down,lift_and_drop")
+     a = ap.parse_args()
+
+-    servo = Servo(a.port, a.baud, a.id)
++    servo = Servo(a.id)
+     st = servo.state()
+     if st is None:
+-        sys.exit(f"{a.port} @ {a.baud} 上 ID {a.id} 无应答（波特率/ID 不对？用 set_baud.py --scan 看看）")
++        sys.exit(f"1 Mbps ID {a.id} 无应答")
+
+     mode = servo.read(MODE, 1)
+     lim = servo.read(MIN_ANGLE, 4)
+@@ -263,12 +225,12 @@
+             sys.exit(f"未知轨迹 {n}；可选 {', '.join(TRAJECTORIES)}")
+
+     # 与机器人相同的 RAM 设置（掉电即失，每次都写）
+-    assert servo.w16(GOAL_CURR, int(round(a.current_ma / MA_PER_COUNT)))
+-    assert servo.w16(GOAL_SPEED, RUNNING_SPEED)
+-    assert servo.w8(ACCEL, 0)
+-    assert servo.w8(KD, a.kd)
++    servo.w16(GOAL_CURR, int(round(a.current_ma / MA_PER_COUNT)))
++    servo.w16(GOAL_SPEED, RUNNING_SPEED)
++    servo.w8(ACCEL, 0)
++    servo.w8(KD, a.kd)
+
+-    meta = dict(mass=a.mass, arm_mass=a.arm_mass, length=a.length, motor="hl2915",
++    meta = dict(mass=a.mass, arm_mass=a.arm_mass, length=a.length, motor="hd1910",
+                 kd=a.kd, current_limit_ma=a.current_ma, zero_counts=zero, servo_id=a.id)
+     try:
+         for kp in kps:
+--- a/tools/servo/latency_test.py
++++ b/tools/servo/latency_test.py
+@@ -1,16 +1,4 @@
+-# -*- coding: utf-8 -*-
+-"""HL-2915 指令延迟：写目标位置（SYNC_WRITE，与 robotd 相同）到舵机响应要多久。
+-
+-在摆杆台上做（摆杆下垂 = 0 位）：在 0 位保持，交替发 ±step 的阶跃，约 1 kHz 轮询
+-位置和电流，记下每次阶跃的
+-  - 电流起跳：|电流 - 阶跃前均值| > 60 mA（电机开始出力）
+-  - 开始动：位置离开起点 ≥ 3 计数（0.26°）
+-  - 到一半：走完 50%
+-时间从写指令那一刻算，已减去半个读周期（读回的是请求和应答之间的状态）。
+-
+-用法（调试板 COM11，摆杆台；先关掉 FD 上位机）：
+-    python tools/servo/latency_test.py --kps 16,32 --out training/data/bam-hl2915/latency.json
+-"""
++"""HD-1910 Gateway 实验版，未经实机验证，仅限独立摆杆台。"""
+ import argparse
+ import json
+ import statistics
+@@ -59,8 +47,6 @@
+
+ def main():
+     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+-    ap.add_argument("--port", default="COM11")
+-    ap.add_argument("--baud", type=int, default=500000)
+     ap.add_argument("--id", type=int, default=1)
+     ap.add_argument("--kps", default="16,32")
+     ap.add_argument("--kd", type=int, default=8)
+@@ -70,7 +56,7 @@
+     ap.add_argument("--out")
+     a = ap.parse_args()
+
+-    servo = Servo(a.port, a.baud, a.id)
++    servo = Servo(a.id)
+     state_or_die(servo)
+     zero, spread = find_zero(servo)
+     if spread > 10:
+@@ -78,10 +64,10 @@
+     zero = round(zero)
+     step = round(a.step_deg / 180 * 3.14159265 * COUNTS_PER_RAD)
+
+-    assert servo.w16(GOAL_CURR, int(round(a.current_ma / MA_PER_COUNT)))
+-    assert servo.w16(GOAL_SPEED, RUNNING_SPEED)
+-    assert servo.w8(ACCEL, 0)
+-    assert servo.w8(KD, a.kd)
++    servo.w16(GOAL_CURR, int(round(a.current_ma / MA_PER_COUNT)))
++    servo.w16(GOAL_SPEED, RUNNING_SPEED)
++    servo.w8(ACCEL, 0)
++    servo.w8(KD, a.kd)
+
+     results = {}
+     try:
+@@ -120,8 +106,8 @@
+
+     if a.out and results:
+         json.dump(dict(zero=zero, step_counts=step, kd=a.kd, current_limit_ma=a.current_ma,
+-                       baud=a.baud, results=results), open(a.out, "w"))
++                       baud=1000000, results=results), open(a.out, "w"))
+         print(f"-> {a.out}")
+
+
+ if __name__ == "__main__":
