@@ -102,20 +102,22 @@ int main(int argc, char **argv) {
     usleep(100000);
     Word info[12];
     read_ram(base, (Byte *)info, sizeof info);
-    check(!memcmp(info, "SEGGER RTT", 10) && info[8] == 4096 && info[7] >= base &&
+    check(!memcmp(info, "SEGGER RTT", 10) && info[8] && info[8] <= 4096 && info[7] >= base &&
           info[7] <= base + 8192 - info[8] && info[10] < info[8]);
     alignas(4) Byte buf[4096];
+    const unsigned capacity = info[8];
     Word rd = info[10], wr = info[9];
     while (true) {
-        check(wr < sizeof buf && !(wr & 3) && !(rd & 3));
-        // 积压时每约 1 KiB 提交一次读指针，让 MCU 尽早复用已读空间。
-        unsigned count = std::min(1040u, (wr - rd) & 4095u);
+        check(wr < capacity && !(wr & 3) && !(rd & 3));
+        // 积压时每 10 个批量包提交一次读指针，让 MCU 尽早复用已读空间。
+        unsigned count = std::min(520u, wr >= rd ? wr - rd : capacity + wr - rd);
         if (count) {
-            unsigned first = std::min(count, 4096 - rd);
+            unsigned first = std::min(count, capacity - rd);
             read_ram(info[7] + rd, buf, first);
             if (count > first) read_ram(info[7], buf + first, count - first);
             check(write(1, buf, count) == count);
-            rd = (rd + count) & 4095;
+            rd += count;
+            if (rd >= capacity) rd -= capacity;
         } else {
             usleep(1000);
         }

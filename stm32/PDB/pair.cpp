@@ -10,7 +10,7 @@ extern unsigned policy;
 }
 
 namespace {
-constexpr uint8_t ids[] = {1, 2};
+constexpr uint8_t ids[] = {100, 99};
 struct Measure {
     uint32_t sum, peak;
     void add(uint32_t dt) {
@@ -121,7 +121,7 @@ void measure(bool read) {
 bool expired() { return TIM2->CNT - run.start >= run.ms * 64000; }
 void fast_read() {
     if (job == 1)
-        servo::feedback(1);
+        servo::feedback(ids[0]);
     else
         servo::sync_read(ids, job == 2 ? 1 : 2);
 }
@@ -151,7 +151,7 @@ void start() {
         phase = Phase::active;
     } else {
         phase = Phase::check1;
-        servo::read(1, 0, 71);
+        servo::read(ids[0], 0, 71);
     }
 }
 
@@ -168,7 +168,7 @@ void setup_or_verify() {
             run.stop_flags |= phase == Phase::off1 ? 1u : 2u;
         if (phase == Phase::off1) {
             phase = Phase::off2;
-            servo::read(2, 40, 1);
+            servo::read(ids[1], 40, 1);
         } else
             finish();
         return;
@@ -181,7 +181,7 @@ void setup_or_verify() {
     }
     if (!i) {
         phase = Phase::check2;
-        servo::read(2, 0, 71);
+        servo::read(ids[1], 0, 71);
     } else {
         control::init(ids, 2, run.hz, run.write_hz);
         phase = Phase::arming;
@@ -190,7 +190,7 @@ void setup_or_verify() {
 }
 
 void trajectory() {
-    // 先单独动 1，再同向、反向、回原位，各段 500 ms。向行程余量大的一侧展开。
+    // 先单独动第一只，再同向、反向、回原位，各段 500 ms。向行程余量大的一侧展开。
     constexpr int16_t waypoints[][2] = {{0, 0}, {65, 0}, {120, 50}, {60, 105}, {0, 0}};
     unsigned t = (TIM2->CNT - run.start) / 64000;
     unsigned j = t < 2000 ? t / 500 : 3;
@@ -240,7 +240,7 @@ void bench_process() {
         servo::process();
         if (!servo::busy()) {
             phase = Phase::off1;
-            servo::read(1, 40, 1);
+            servo::read(ids[0], 40, 1);
         }
         return;
     }
@@ -271,7 +271,7 @@ void bench_process() {
     } else if (e == Event::disabled) {
         bus::periodic(0);
         phase = Phase::off1;
-        servo::read(1, 40, 1);
+        servo::read(ids[0], 40, 1);
         return;
     } else if (phase == Phase::active && (e == Event::feedback || e == Event::written)) {
         measure(e == Event::feedback);

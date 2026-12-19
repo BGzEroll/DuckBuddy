@@ -5,10 +5,6 @@ WORDS ?= 3
 HAODR ?= 1
 LOAD ?= 0
 BENCH ?= 0
-SERVO_HZ ?= 1000
-SERVO_ID ?= 1
-SERVOS ?= 2
-WRITE_HZ ?= 500
 RTT_DIV ?= 1
 
 ifeq ($(filter $(MODE),release debug profile),)
@@ -22,8 +18,9 @@ endif
 
 override PROFILE := $(if $(filter profile,$(MODE)),1,0)
 override TELEMETRY := $(if $(filter release,$(MODE)),0,1)
-ELF = build/imu-$(MODE)-$(RATE)x$(WORDS)-ha$(HAODR)-load$(LOAD)-d$(RTT_DIV)-b$(BENCH)-s$(SERVO_ID)-$(SERVO_HZ)-n$(SERVOS)-w$(WRITE_HZ).elf
-SRC = control.cpp main.cpp imu.cpp stream.cpp units.cpp bus.cpp servo.cpp $(if $(filter 1,$(BENCH)),bench.cpp) $(if $(filter 2,$(BENCH)),pair.cpp) $(if $(filter 1,$(TELEMETRY)),rtt.cpp)
+ELF = build/imu-$(MODE)-$(RATE)x$(WORDS)-ha$(HAODR)-load$(LOAD)-d$(RTT_DIV)-b$(BENCH).elf
+override GATEWAY := $(if $(filter 0,$(BENCH)),1,0)
+SRC = main.cpp imu.cpp stream.cpp units.cpp bus.cpp servo.cpp $(if $(filter 1,$(GATEWAY)),transport.cpp) $(if $(filter 2,$(BENCH)),control.cpp) $(if $(filter 3,$(BENCH)),fleet.cpp) $(if $(filter 1,$(BENCH)),bench.cpp) $(if $(filter 2,$(BENCH)),pair.cpp) $(if $(filter 1,$(TELEMETRY)),rtt.cpp)
 CPU = -mcpu=cortex-m0plus -mthumb
 FLAGS = -std=c++17 -O3 -flto -g -Wall -Wextra -fno-tree-loop-distribute-patterns -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections
 OCD = openocd -c "gdb_port disabled; tcl_port disabled; telnet_port disabled" -f interface/cmsis-dap.cfg -f target/stm32g0x.cfg -c "adapter speed 4000"
@@ -37,8 +34,8 @@ release debug profile: $(addprefix build/include/,$(CORE) $(DEVICE))
 
 $(ELF): $(SRC) $(wildcard *.h) Makefile flash.ld $(addprefix build/include/,$(CORE) $(DEVICE))
 	arm-none-eabi-g++ $(CPU) $(FLAGS) -Ibuild/include -DPROFILE=$(PROFILE) -DTELEMETRY=$(TELEMETRY) \
-	  -DHAODR=$(HAODR) -DTEST_LOAD=$(LOAD) -DBENCH=$(BENCH) -DFIFO_WORDS=$(WORDS) -DPOLL_HZ=$(RATE) -DRTT_DIV=$(RTT_DIV) \
-	  -DSERVO_COUNT=$(SERVOS) -DWRITE_HZ=$(WRITE_HZ) -DSERVO_HZ=$(SERVO_HZ) -DSERVO_ID=$(SERVO_ID) $(SRC) --specs=nano.specs -nostartfiles -Tflash.ld -Wl,--gc-sections -lm -o $@
+	  -DHAODR=$(HAODR) -DTEST_LOAD=$(LOAD) -DBENCH=$(BENCH) -DGATEWAY=$(GATEWAY) -DFIFO_WORDS=$(WORDS) -DPOLL_HZ=$(RATE) -DRTT_DIV=$(RTT_DIV) \
+	  $(SRC) --specs=nano.specs -nostartfiles -Tflash.ld -Wl,--gc-sections -lm -o $@
 	arm-none-eabi-size $@
 
 $(addprefix build/include/,$(CORE)): build/include/%:
@@ -70,11 +67,23 @@ rtt: build/dap
 # 独立台架镜像，单台 SWD mailbox，TX DMA TC 测量由 Profile 启用。
 .PHONY: bench
 bench:
-	$(MAKE) MODE=profile BENCH=1 RTT_DIV=32 RATE=6400 WORDS=3 HAODR=1 LOAD=0 SERVO_ID=1 SERVO_HZ=1000 SERVOS=2 WRITE_HZ=500 all
-	$(OCD) -c 'tcl_port 6667; set pdb_bench build/imu-profile-6400x3-ha1-load0-d32-b1-s1-1000-n2-w500.elf; program $$pdb_bench verify reset; sleep 250; rtt setup 0x20000000 8192 "SEGGER RTT"; rtt start; rtt polling_interval 5; rtt server start 9090 0'
+	$(MAKE) MODE=profile BENCH=1 RTT_DIV=32 RATE=6400 WORDS=3 HAODR=1 LOAD=0 all
+	$(OCD) -c 'tcl_port 6667; set pdb_bench build/imu-profile-6400x3-ha1-load0-d32-b1.elf; program $$pdb_bench verify reset; sleep 250; rtt setup 0x20000000 8192 "SEGGER RTT"; rtt start; rtt polling_interval 5; rtt server start 9090 0'
 
 # 双舵机台架，默认不使能，host/pair.py 单独触发。
 .PHONY: pair
 pair:
-	$(MAKE) MODE=profile BENCH=2 RTT_DIV=32 RATE=6400 WORDS=3 HAODR=1 LOAD=0 SERVO_ID=1 SERVO_HZ=1000 SERVOS=2 WRITE_HZ=500 all
-	$(OCD) -c 'tcl_port 6667; set pdb_pair build/imu-profile-6400x3-ha1-load0-d32-b2-s1-1000-n2-w500.elf; program $$pdb_pair verify reset; sleep 250; rtt setup 0x20000000 8192 "SEGGER RTT"; rtt start; rtt polling_interval 5; rtt server start 9090 0'
+	$(MAKE) MODE=profile BENCH=2 RTT_DIV=32 RATE=6400 WORDS=3 HAODR=1 LOAD=0 all
+	$(OCD) -c 'tcl_port 6667; set pdb_pair build/imu-profile-6400x3-ha1-load0-d32-b2.elf; program $$pdb_pair verify reset; sleep 250; rtt setup 0x20000000 8192 "SEGGER RTT"; rtt start; rtt polling_interval 5; rtt server start 9090 0'
+
+# 15 只独立台架，程序启动后等待 SWD 命令。
+.PHONY: fleet
+fleet:
+	$(MAKE) MODE=profile BENCH=3 RTT_DIV=32 RATE=6400 WORDS=3 HAODR=1 LOAD=0 all
+	$(OCD) -c 'tcl_port 6667; set pdb_fleet build/imu-profile-6400x3-ha1-load0-d32-b3.elf; program $$pdb_fleet verify reset; sleep 250; rtt setup 0x20000000 8192 "SEGGER RTT"; rtt start; rtt polling_interval 5; rtt server start 9090 0'
+
+# 网关实机回显测试。以本机 TX 代发上层帧，不包含模拟主机代码。
+.PHONY: loopback
+loopback:
+	$(MAKE) MODE=profile BENCH=0 RTT_DIV=32 RATE=6400 WORDS=3 HAODR=1 LOAD=0 all
+	$(OCD) -c 'tcl_port 6667; set pdb_loopback build/imu-profile-6400x3-ha1-load0-d32-b0.elf; program $$pdb_loopback verify reset; sleep 250; rtt setup 0x20000000 8192 "SEGGER RTT"; rtt start; rtt polling_interval 5; rtt server start 9090 0'

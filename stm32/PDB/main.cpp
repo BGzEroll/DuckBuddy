@@ -1,10 +1,8 @@
 #include "stm32g031xx.h"
 #include "imu.h"
-#include "control.h"
+#include "servo.h"
+#include "transport.h"
 #include "bus.h"
-#if TELEMETRY && !BENCH
-#include "diagnostics.h"
-#endif
 #if BENCH
 void bench_process();
 #endif
@@ -91,34 +89,21 @@ void reset() {
 
     if (!imu::init()) fault();
     servo::init();
-#if !BENCH
-    static_assert(SERVO_COUNT <= servo::max_count);
-    uint8_t ids[servo::max_count];
-    for (unsigned i = 0; i < SERVO_COUNT; i++) ids[i] = SERVO_ID + i;
-    if (!control::init(ids, SERVO_COUNT, SERVO_HZ, WRITE_HZ)) fault();
+#if GATEWAY
+    transport::init();
 #endif
 #if TEST_LOAD
     SysTick_Config(64000000 / 997);
     NVIC_SetPriority(SysTick_IRQn, 0);
 #endif
     for (;;) {
-#if BENCH == 2
-        bench_process();
-#elif BENCH
+#if GATEWAY
+        if (transport::pending()) transport::process();
+#elif BENCH == 1
         servo::process();
         bench_process();
 #else
-        if (control::pending()) {
-            auto event = control::process();
-            // 收到完整组时可在这里更新目标。默认只读，只有显式 enable 才发送目标。
-            control::dispatch();
-#if TELEMETRY
-            if (event == control::Event::feedback || event == control::Event::error)
-                diagnostics::update(event == control::Event::feedback);
-#else
-            (void)event;
-#endif
-        }
+        bench_process();
 #endif
         imu::process();
 #if TEST_LOAD
@@ -130,10 +115,10 @@ void reset() {
         // 所有前台任务共用一次 WFI，PRIMASK 下的 pending 也能唤醒内核。
         __disable_irq();
         if (!imu::pending()
-#if BENCH
-            && !servo::pending() && !bus::tick_pending()
+#if GATEWAY
+            && !transport::pending()
 #else
-            && !control::pending()
+            && !servo::pending() && !bus::tick_pending()
 #endif
 #if TEST_LOAD
             && !work_due

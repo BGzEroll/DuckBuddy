@@ -9,7 +9,7 @@ from pathlib import Path
 
 ops = {"ping": 1, "read": 2, "feedback": 3, "sync": 4, "mode0": 5,
        "off": 6, "move": 7, "changes": 8, "probe": 9, "set-id": 10}
-elf = "build/imu-profile-6400x3-ha1-load0-d32-b1-s1-1000-n2-w500.elf"
+elf = "build/imu-profile-6400x3-ha1-load0-d32-b1.elf"
 
 
 def request(sock, command):

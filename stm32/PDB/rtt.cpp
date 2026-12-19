@@ -9,7 +9,7 @@ static Stats windows[2];
 Stats *stats = windows;
 
 namespace {
-alignas(4) char ring[BENCH ? 2048 : 4096];
+alignas(4) char ring[BENCH ? 1024 : PROFILE ? 1536 : 2560];
 // SEGGER RTT control block, up channel 0, NO_BLOCK_SKIP
 struct Channel {
     const char *name;
@@ -27,17 +27,17 @@ __attribute__((section(".rtt"), used)) Control rtt = {
     "SEGGER RTT", 1, 0, {"IMU", ring, sizeof ring, 0, 0, 0}};
 
 // 包以 32 位字对齐，环满时整包跳过。给每秒统计留一个包的空间。
-constexpr unsigned mask = sizeof(ring) - 1;
+unsigned wrap(unsigned n) { return n >= sizeof ring ? n - sizeof ring : n; }
 void send(uint8_t kind, const void *payload, unsigned bytes, unsigned samples = 0) {
     unsigned pos = rtt.channel.write;
     unsigned reserve = kind == 0xb4 ? 0 : 4 + sizeof(Stats);
-    if (((rtt.channel.read - pos - 1) & mask) < 4 + bytes + reserve) {
+    if (wrap(rtt.channel.read + sizeof ring - pos - 1) < 4 + bytes + reserve) {
         stats->dropped += samples;
         return;
     }
     uint32_t header = 0xda | (kind << 8) | (uint32_t(uint8_t(fine)) << 16) | ((bytes / 4) << 24);
     memcpy(ring + pos, &header, 4);
-    pos = (pos + 4) & mask;
+    pos = wrap(pos + 4);
     unsigned first = sizeof(ring) - pos;
     if (bytes <= first) {
         memcpy(ring + pos, payload, bytes);
@@ -46,7 +46,7 @@ void send(uint8_t kind, const void *payload, unsigned bytes, unsigned samples = 
         memcpy(ring, static_cast<const char *>(payload) + first, bytes - first);
     }
     __DMB();
-    rtt.channel.write = (pos + bytes) & mask;
+    rtt.channel.write = wrap(pos + bytes);
     stats->bytes += bytes + 4;
 }
 
@@ -133,7 +133,7 @@ void report() {
 
 #if !BENCH
 #include "diagnostics.h"
-#include "control.h"
+#include "servo.h"
 #include "timebase.h"
 
 namespace diagnostics {
@@ -144,14 +144,14 @@ void update(bool valid) {
         uint16_t index, count;
     } record;
     static_assert(sizeof(record) == 52);
-    static uint32_t last;
+    static uint32_t last, errors;
+    if (!valid) ++errors;
     uint32_t now = clock64::now();
     if (now - last < 50000) return;
     last = now;
-    auto &counts = control::counters();
-    record.ok = counts.reads;
-    record.failed = counts.errors;
-    record.skipped = counts.missed_reads;
+    record.ok = servo::group() ? servo::group()->sequence : 0;
+    record.failed = errors;
+    record.skipped = 0;
     record.count = valid ? servo::group()->count : 1;
     record.group_us = valid ? servo::group()->received_us : 0;
     for (unsigned i = 0; i < record.count; i++) {

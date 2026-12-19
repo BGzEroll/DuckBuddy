@@ -16,6 +16,8 @@ struct Feedback {
 struct Group {
     Feedback items[max_count];
     uint32_t sequence, received_us;
+    int16_t target_raw[max_count]; // 地址 67，顺序同 items
+    uint16_t updated;              // 位 i 对应本次请求第 i 个设备
     uint8_t count;
 };
 struct Goal {
@@ -39,7 +41,7 @@ enum class Result : uint8_t {
 struct Reply {
     Result result;
     uint8_t id, error, length;
-    uint8_t data[80];
+    const uint8_t *data;
     uint32_t received_us;
 };
 
@@ -53,6 +55,13 @@ bool probe(uint32_t baud); // 仅接一台时，指定本机波特率并广播 P
 bool ping(uint8_t id);
 bool read(uint8_t id, uint8_t address, uint8_t length);
 bool write(uint8_t id, uint8_t address, const uint8_t *data, uint8_t length, bool ack = true);
+bool reg_write(uint8_t id, uint8_t address, const uint8_t *data, unsigned length, bool ack = true);
+bool action(uint8_t id = broadcast, bool ack = true);
+bool sync_read_regs(const uint8_t *ids, unsigned count, uint8_t address, unsigned length);
+// entries 依次为 ID、length 字节数据，重复 count 次。
+bool sync_write_regs(uint8_t address, unsigned length, const uint8_t *entries, unsigned count);
+const uint8_t *raw(unsigned index); // 上次成功读的第 i 段，下一次提交前有效
+uint32_t received_us(unsigned index);
 bool feedback(uint8_t id);
 bool sync_read(const uint8_t *ids, unsigned count);
 // 仅在反馈事务成功后由前台读取，按请求顺序，下次反馈完成前有效。
@@ -69,6 +78,7 @@ bool torque(uint8_t id, bool on);
 // 单台配置。先读扭矩开关，只允许在卸力时写 EEPROM，最后回读设置和锁。
 bool set_id(uint8_t id, uint8_t new_id);
 bool set_baud(uint8_t id, uint8_t baud_code);
+bool set_level(uint8_t id, uint8_t level);
 bool set_mode(uint8_t id, uint8_t mode);
 #if PROFILE
 struct Profile {

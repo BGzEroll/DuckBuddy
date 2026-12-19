@@ -2,12 +2,18 @@
 #include "stm32g031xx.h"
 
 namespace bus {
-uint8_t tx[87];
-alignas(4) uint8_t rx[8 + MaxServos * (1 + 21)];
+uint8_t tx[MaxFrame];
+alignas(4) uint8_t rx[MaxRx];
 uint32_t stamps[MaxServos];
 namespace {
 unsigned part, count, offset, bit_divider;
 volatile bool same_rate;
+#if GATEWAY
+volatile bool listening, replying;
+#if PROFILE
+__attribute__((used)) volatile uint32_t grant_times[3];
+#endif
+#endif
 volatile unsigned packets;
 volatile bool active, ready, tick, write_tick;
 volatile uint16_t period, write_period;
@@ -98,8 +104,16 @@ void start(const uint8_t *packet, unsigned size, unsigned reply_size, unsigned d
     // 首段含回显和第一份状态，后续每段一包，全部直接写入连续内存。
     DMA1_Channel3->CMAR = uint32_t(rx);
     DMA1_Channel3->CNDTR = offset;
-    DMA1_Channel3->CCR = rx_flags | (devices ? DMA_CCR_TCIE : 0);
-    deadline(((size + part * count) * 10 * bit_divider >> 6) + 500 + 500 * devices);
+    unsigned receive = rx_flags | (devices ? DMA_CCR_TCIE : 0);
+#if GATEWAY && !PROFILE
+    // 上行长回复的回显无需保留，固定写入同一字节，直到最后一个停止位。
+    if (replying && size > sizeof rx) receive &= ~DMA_CCR_MINC;
+#endif
+    DMA1_Channel3->CCR = receive;
+#if GATEWAY
+    if (!replying)
+#endif
+        deadline(((size + part * count) * 10 * bit_divider >> 6) + 500 + 500 * devices);
     unsigned flags = DMA_CCR_DIR | DMA_CCR_MINC | DMA_CCR_EN;
 #if PROFILE
     flags |= DMA_CCR_TCIE;
@@ -111,6 +125,28 @@ void start(const uint8_t *packet, unsigned size, unsigned reply_size, unsigned d
 #endif
         USART2->CR1 |= USART_CR1_TCIE;
 }
+
+#if GATEWAY
+// 上位机授权帧，4 字节前缀含 14 位长度。IDLE 只用来检查 DMA 已接收的字节。
+// Linux 分段发送时允许中间停顿，超时只丢弃截断请求。
+void listen() {
+    USART2->CR1 &= ~(USART_CR1_TCIE | USART_CR1_IDLEIE);
+    DMA1_Channel3->CCR = 0;
+    DMA1->IFCR = DMA_IFCR_CGIF3;
+    USART2->RQR = USART_RQR_RXFRQ;
+    USART2->ICR = USART_ICR_IDLECF | USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF;
+    DMA1_Channel3->CMAR = uint32_t(rx);
+    DMA1_Channel3->CNDTR = GrantSize;
+    DMA1_Channel3->CCR = rx_flags;
+    listening = true;
+    USART2->CR1 |= USART_CR1_IDLEIE;
+}
+void respond(const uint8_t *packet, unsigned length) {
+    // 网关回复只等待 USART TC，DMA 接收本机回显，结束后立即恢复监听。
+    replying = true;
+    start(packet, length, 0, 0);
+}
+#endif
 
 void wait_us(unsigned us) {
     active = true;
@@ -160,6 +196,28 @@ void rx_irq() {
 
 void uart_irq() {
     const uint32_t now = TIM2->CNT;
+#if GATEWAY
+    if (listening) {
+        const unsigned status = USART2->ISR;
+        USART2->ICR = USART_ICR_IDLECF;
+        const unsigned n = GrantSize - DMA1_Channel3->CNDTR;
+        TIM3->DIER &= ~TIM_DIER_CC1IE;
+        if (status & (USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE) || !n || n == GrantSize) {
+            listen();
+        } else if (n < 4 || n < (rx[2] | unsigned(rx[3]) << 7)) {
+            deadline(5000);
+        } else {
+            USART2->CR1 &= ~USART_CR1_IDLEIE;
+            listening = false;
+            result.line_error = false;
+#if PROFILE
+            grant_times[0] = now;
+#endif
+            complete(now, n, false);
+        }
+        return;
+    }
+#endif
     USART2->ICR = USART_ICR_TCCF;
     USART2->CR1 &= ~USART_CR1_TCIE;
 #if PROFILE
@@ -167,6 +225,18 @@ void uart_irq() {
 #if BENCH
     if (!(GPIOA->IDR & (1u << 1))) ++de_low;
 #endif
+#endif
+#if GATEWAY
+    if (replying) {
+        TIM3->DIER &= ~TIM_DIER_CC1IE;
+#if PROFILE
+        grant_times[1] = metrics.start;
+        grant_times[2] = now;
+#endif
+        replying = active = false;
+        listen();
+        return;
+    }
 #endif
     if (active && !count) {
         // 无应答事务要等最后一个停止位，RX DMA 只负责收回显。
@@ -255,8 +325,16 @@ void timer_irq() {
         TIM3->CCR3 = next;
         write_tick = true;
     }
-    if ((flags & TIM_SR_CC1IF) && active)
-        complete(now, offset ? offset - DMA1_Channel3->CNDTR : 0, true);
+    if (flags & TIM_SR_CC1IF) {
+#if GATEWAY
+        if (listening) {
+            TIM3->DIER &= ~TIM_DIER_CC1IE;
+            listen();
+        } else
+#endif
+            if (active)
+            complete(now, offset ? offset - DMA1_Channel3->CNDTR : 0, true);
+    }
 #if PROFILE
     uint32_t dt = TIM2->CNT - now;
     ++metrics.timer_count;

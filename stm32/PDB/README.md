@@ -1,10 +1,12 @@
 # DuckBuddy PDB · IMU 与飞特舵机总线
 
-STM32G031F8P6 裸机 C++，LSM6DSV16X 与 HD-1910（2S）并行运行。默认独立主机，1 Mbps、8N1，以 1 kHz 同步读取 ID 1、2 的完整反馈。普通构建上电只读，绝不主动上力、写目标或改 EEPROM。J4/J6/J7/J5 共用一条数据线，运行时不要再接入另一台发送指令的主机。用 `SERVO_HZ=0` 可停止定时读取。
+STM32G031F8P6 裸机 C++，LSM6DSV16X 与 HD-1910（2S）并行运行。J4、J6、J7、J5 共用 1 Mbps、8N1 单线总线。**正式固件上电静默监听**。上层授予事务后，PDB 完成指定读写和数据返回，最后一个停止位发完即交还总线。IMU 始终独立采集和发布。
 
-默认 Release 的 Flash 15624 B、静态 SRAM 2288 B，双舵机只读的计时副本约 15.14% CPU。IMU 保持 HAODR、6.4 kHz × 3 字、8 MHz SPI 和双缓冲。见 [双舵机实测、复测步骤及 15 只预算](measurements/dual.md)、[首轮单舵机实测及控制语义](measurements/hd1910.md) 和 [此前 IMU 参数对照](measurements/odr.md)。
+见 [授权网关协议与接口](GATEWAY.md)、[15 只实测](measurements/fleet.md)、[上一版双台基线](measurements/dual.md) 和 [IMU 参数对照](measurements/odr.md)。编号 100 至 86 仅属于当前台架，正式固件按请求中的 ID 列表工作，无机器人安装参数。
 
 **传感器异常仍需关注。** 正反两面 Z 轴约 −3.94 和 +15.53 m/s²，符合约 +0.6 g 固定偏移的表现。FIFO 与直读输出寄存器一致，未做任何补偿。使用数据做闭环控制前应解决该问题。见[原始对照](measurements/README.md)。
+
+**已验证的批次会在写目标时自行上力**。停止发送位置目标后才可卸力。无授权时网关不自主发送，包括不会在上层断开后自动卸力。
 
 ## 构建、烧录和监视
 
@@ -39,56 +41,28 @@ python3 measure.py build/capture.bin > build/capture.csv
 ```
 
 - 烧录前先停止 RTT 读取器，避免争用同一探针。前台执行时用 Ctrl+C。若已运行本项目的临时用户服务，用 `systemctl --user stop duckbuddy-rtt` 后重新烧录，再执行 `make rtt`。
-- 例如 `make flash MODE=profile HAODR=0 RATE=4000 WORDS=3` 复测普通高性能模式。默认 `HAODR=1 RATE=6400 WORDS=3 RTT_DIV=1 LOAD=0`。舵机默认为 `SERVO_ID=1 SERVOS=2 SERVO_HZ=1000 WRITE_HZ=500`，分别为起始 ID、连续 ID 数、读频率及显式使能后的写频率。单只用 `make flash MODE=debug SERVOS=1 SERVO_ID=2`，15 只可先用 `make release SERVOS=15 SERVO_HZ=150 WRITE_HZ=150`。仅 Profile 支持 `LOAD=1` 和 `LOAD=2` 的模拟负载。各组合的 ELF 文件名独立。
+- 例如 `make flash MODE=profile HAODR=0 RATE=4000 WORDS=3` 复测普通高性能模式。默认 `HAODR=1 RATE=6400 WORDS=3 RTT_DIV=1 LOAD=0`。仅 Profile 支持 `LOAD=1` 和 `LOAD=2` 的模拟负载。各组合的 ELF 文件名独立。
 - `make rtt` 为当前 DAPLink 定制。匹配 0d28:0204、接口 3、端点 01/81、64 字节 CMSIS-DAP v2 包，要求支持原子命令和四包并发，默认请求 8 MHz SWD。可用 `make rtt SWD_HZ=4000000` 调整。重新读取时检查目标和 RTT 控制块，只更新 RTT 读指针。无数据时自动重启读取器。重新连接探针时本板可能复位，时间戳随之重新起算。若 USB/IP 设备已从系统消失，需先重新接入。
 - 其他 CMSIS-DAP 可用 `make flash MODE=debug RTT_DIV=16` 后执行 `make rtt-openocd`，保留原有自动恢复。仅调试输出抽取，板上发布频率不变。调试缓冲满时直接丢弃整包，不会阻塞采集。
 
-## 舵机接口与调度
+## 运行入口
 
-[control.h](control.h) 是前台周期控制入口。应用完成时钟和 IMU 初始化后启动总线，传入 1～15 个不重复的单播 ID，数组按顺序复制。下面是默认只读用法。需要主动控制时，在应用的明确使能事件中调用 `control::enable(current, speed)`，在 feedback 分支填入同顺序的目标。完整主循环见 [main.cpp](main.cpp)。
+[main.cpp](main.cpp) 完成 64 MHz、IMU、USART2 和网关初始化。前台每轮处理一个传输事件及一批 IMU 数据，在临界区统一检查 pending 再进入 WFI。IMU 优先级 1，舵机优先级 2，优先级 0 保留。
 
-```cpp
-servo::init(1000000);
-constexpr uint8_t ids[] = {1, 2};
-if (!control::init(ids, 2, 1000, 500)) fault();
-for (;;) {
-    if (control::pending()) {
-        auto event = control::process();
-        if (event == control::Event::feedback) {
-            const servo::Group &g = *servo::group();
-            // 使用 g.items 的前 g.count 项、g.sequence 和 g.received_us 计算目标。
-            // 仅在 control::enabled() 后调用 control::set_targets(goals)。
-            (void)g;
-        }
-        control::dispatch();
-    }
-    imu::process();
-    __disable_irq();
-    if (!imu::pending() && !control::pending()) {
-        __DSB();
-        __WFI();
-    }
-    __enable_irq();
-}
-```
-
-- `process()` 每次最多校验、换算一个包。前台在本次调用后可从 `servo::incoming(i)` 读取本轮已解出的临时值，未就绪或整组已结束时返回空。仅用到下次处理前，后续包仍可能失败。闭环使用 `servo::group()`，首组前为空，按请求顺序写入非活动槽，整组通过后切换指针并递增 sequence。失败保留上组。`servo::sample(i)` 直接引用最新完整组。前台在下次发布前用完，ISR 只在本次中断内持有，长期使用需复制。
-- 每个 Feedback 的 `received_us` 取本包 RX DMA TC 中断入口，包含 IRQ 响应延迟。组时间取最后一包的同一读数。它们与 IMU 发布时间共享 TIM2，用无符号差值比较。舵机内部采样时刻未知。网页只显示已收齐的一组。
-- `enable` 接受 Mode 0 原始非零限流和限速计数，先取得有效位置，再同步写保持目标并上力。上层须事先确认模式、限位及活动空间。`set_targets` 接受按 ID 顺序的 `servo::Goal[]`，各项为位置、限流、限速。用 `servo::goal(rad, A, rad_s)` 可从物理量构造。未更新时保持上次目标。读包期间可准备下一帧，正在发送的帧及回显校验源不会被覆盖。
-- `disable()` 停止周期写，当前事务结束后优先同步卸力。enabled、written、disabled 仅表示本机发完且回显正确，Sync Write 没有远端 ACK。需要确认卸力时，停止周期调度后逐只单播读地址 40。error 表示本次事务失败，控制中发生通信故障会请求卸力，**断线时无法保证执行**。
-- TIM3 以 1 MHz 运行，CC1 超时，CC2 读，CC3 写。同频共用 CC2，整数周期倍数对齐到同一比较点，同时到期先读后写。周期取整微秒，适用于周期小于 32768 µs 的速率，0 关闭。过载只保留待处理的一次，`control::counters()` 区分已完成读写、错误和已排队时再次到期的次数。主循环只在有通知时进调度器。
-- [bus.cpp](bus.cpp) 使用 PA1/2/3 的 USART2_DE/TX/RX 和硬件 DE。通道 3 为 RX 普通 DMA，首段接收本机回显与第一包，后续每段收 21 B，直接续写同一块 338 B 内存。通道 4 发包。每个 RX TC 先续接 DMA 再通知前台。无 IDLE 或逐字节 IRQ。Release/Debug 有应答事务不打开 TX TC 中断，无应答时等待 USART TC。Profile 另测 TX DMA TC 和 USART TC。
+- [transport.cpp](transport.cpp) 监听授权、校验请求、发起指定事务、分段打包并返回完成帧。主机示例在 [host/gateway.py](host/gateway.py)。
+- [servo.h](servo.h) 提供飞特单播、同步、暂存和配置接口。每次只提交一笔，由前台 process 消费完成事件。raw(i) 指向本轮第 i 个原始状态包，下一次提交前有效。incoming(i) 为正在收取的组内临时值，group() 为完整双缓冲发布，首组前为空。组内 items、target_raw 和 updated 按请求顺序解释。跨发布持有时需复制。
+- [bus.cpp](bus.cpp) 使用 PA1/2/3 的 USART2_DE/TX/RX 和硬件 DE。通道 3 为 RX 普通 DMA，首段接收本机回显与第一包，后续每段收一包（常用 21 B），直接续写同一块 448 B 内存（Profile 为核对整帧回显保留 1418 B）。通道 4 发包。有后续包时 RX TC 先续接 DMA 再通知前台。舵机应答无 IDLE 或逐字节 IRQ。Release/Debug 有应答事务不打开 TX TC 中断，无应答时等待 USART TC。Profile 另测 TX DMA TC 和 USART TC。
 - DMA 硬件仲裁从高到低为 SPI RX、SPI TX、USART RX、USART TX，DMAMUX 16/17/52/53。通道 5 空闲。NVIC 优先级 1 给 IMU，2 给舵机，0 保留。通道 2/3 的共享中断只处理通道 3。
 
 ### 单次事务与设备配置
 
-配置阶段由 [servo.h](servo.h) 单独占用总线，勿与 control 同时提交。一次只提交一笔，返回 true 表示已受理。等 `servo::pending()` 后在前台执行 `servo::process()`，以 `!servo::busy()` 和 `servo::reply().result` 判断最终结果。台架工具及指令见[复测步骤](measurements/dual.md#复测)。
+配置阶段由 [servo.h](servo.h) 单独占用总线，勿与网关同时提交。一次只提交一笔，返回 true 表示已受理。等 `servo::pending()` 后在前台执行 `servo::process()`，以 `!servo::busy()` 和 `servo::reply().result` 判断最终结果。台架工具及指令见[复测步骤](measurements/fleet.md#复测)。
 
-- `servo::probe(baud)` 改本机 USART 速率并广播 Ping，**仅限单只舵机**，成功后从 `reply().id` 取得 ID。在默认轮询停用时依次试 1000000、500000。已知 ID 则直接 `ping(id)`。读地址 0 起 71 字节可取得型号、配置及反馈。读寄存器使用 `read(id,address,length)`，结果在 `reply().data`。通用 `write` 的最后一个参数指定是否等 ACK，默认 true。
+- `servo::probe(baud)` 改本机 USART 速率并广播 Ping，**仅限单只舵机**，成功后从 `reply().id` 取得 ID。在独立台架依次试 1000000、500000。已知 ID 则直接 `ping(id)`。读地址 0 起 71 字节可取得型号、配置及反馈。读寄存器使用 `read(id,address,length)`，结果在 `reply().data`。通用 `write` 的最后一个参数指定是否等 ACK，默认 true。
 - `set_id(id,new_id)`、`set_baud(id,code)`、`set_mode(id,mode)` 只对单台卸力设备执行。波特率参数是寄存器编号，0 为 1 Mbps，1 为 500 kbps。读取扭矩、应答级别和现值，按需解锁、写入、定时等待 EEPROM、重新锁定、回读值和锁。只在配置阶段调用。改 ID 前保证新 ID 空闲，不要用裸 Write 绕过卸力和验证。
 - `feedback(id)` 与 `sync_read(ids,n)` 均读取 56…70，后者接收 1～15 个不同的有效 ID。校验全部成功后，按 ID 列表次序读取 `sample(i)`，只在前台使用，下一次反馈处理前需要长期持有时复制。位置按原始编码器 0～4095 转 rad，未减 2048，无机械偏移或反向。负载保留有符号 PWM 计数。movement 保留整个标志字节。电流为按 HD 系数换算的估值。
 - `goal(radians, current_a, speed_rad_s)` 将非负的单圈目标、限流和限速转成 `Goal`，也能直接使用原始 counts。`set_goal(id,goal)` 和 `sync_write(ids,goals,n)` 均连续写 42…47。Sync Write 成功仅说明本机已发完且回显正确，实际执行要另行读回。默认单播控制使用应答级别 1。
-- **不要对保留旧目标的舵机直接上力。** 先读模式、限位和当前位置，按当前位置写非零限流、低限速的六字节目标，再执行 `torque(id,true)`。每步确认成功。其他固件可能在写目标时自行上力，须先确认空载及活动范围。结束时停止发送目标，再 `torque(id,false)` 并读地址 40 验证。本轮只做 Mode 0 位置控制，未实现独立速度或电流闭环。
+- **本批 HD-1910 在卸力后写位置目标会直接重新上力。** 写之前先核对模式、限位、当前位置与活动空间，首次使用原位、非零限流和低限速。结束时停止发送目标，再 `torque(id,false)` 并读地址 40 验证。本轮只做 Mode 0 位置控制，未实现独立速度或电流闭环。
 
 ## IMU 接口
 
@@ -138,9 +112,9 @@ for (;;) {
 
 ## Debug 和 Profile 的 RTT 线格式
 
-正常调试上行通道 0，控制块固定在 SRAM 起始地址，4096 B 非阻塞环。小端，包头依次是 DAh、类型、有符号 FINE、载荷的 32 位字数。调试分组在两路发布之后进行。
+正常调试上行通道 0，控制块固定在 SRAM 起始地址，Debug 2560 B、Profile 1536 B 非阻塞环，独立台架 1024 B。小端，包头依次是 DAh、类型、有符号 FINE、载荷的 32 位字数。调试分组在两路发布之后进行。
 
 - B1h 包先写 64 位 IMU tick 和 32 位 MCU 周期基准。每条观测首字的 [31:30] 表示类型，[29:20] 和 [19:0] 是相对两基准的无损增量。类型 1 后跟六个 int16 加速度和角速度计数。类型 2/3 后跟三个 binary16 四元数分量、三轴重力及三轴偏置的 int16 计数、两字节填充。2/3 分别表示保留或翻转四元数符号，含负零。最多合并 42 个观测数据字，增量放不下时提前发包。
 - B4h 为每秒一次的 Stats，43 个 uint32 字段按 stream.h 顺序排列，含实测模式对应的时隙步长、RTT 分频和每批字数及 WFI 唤醒计数。B5h 为测量版的两时钟配对，包含原生 32 位 tick 和时钟探测 DMA 起止计时的中点。详见 [monitor.py](monitor.py) 和 [measure.py](measure.py)。
 
-- B7h 每约 50 ms 发送一组快照，每只一包。载荷 `<I4fh4B3h4I2H`，含 Feedback、累计成功组数、失败数、合并读周期数、组接收时间、组内下标及总数。ID 255 表示无有效反馈。网页按成功组数与下标合并，仅供观察。总线频率独立于网页刷新。
+- B7h 在有整组反馈时最多每约 50 ms 发送一组快照，每只一包。载荷 `<I4fh4B3h4I2H`，含 Feedback、反馈组序号、调试错误计数、保留字、组接收时间、组内下标及总数。ID 255 表示无有效反馈。网页按成功组数与下标合并，仅供观察。总线频率独立于网页刷新。

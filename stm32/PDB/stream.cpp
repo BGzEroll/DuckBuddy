@@ -91,6 +91,7 @@ void publish_axes() {
 #if TELEMETRY
     if (previous && slot.ticks - previous->ticks != slot_ticks) stats->gaps++;
 #endif
+    a.sequence = previous ? previous->sequence + 1 : 1;
     a.ticks = slot.ticks;
     a.accel = scale(slot.accel, 0.000244f * g);
     a.gyro = scale(slot.gyro, 0.035f * rad);
@@ -112,6 +113,7 @@ void publish_fusion() {
 #if TELEMETRY
     if (previous && slot.ticks - previous->ticks != 2 * slot_ticks) stats->gaps++;
 #endif
+    f.sequence = previous ? previous->sequence + 1 : 1;
     f.ticks = slot.ticks;
     f.q = rotation(slot.xyz, previous);
     f.gravity = scale(slot.gravity, 0.000061f * g);

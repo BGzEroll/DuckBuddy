@@ -14,6 +14,7 @@ struct SixAxis {
     uint32_t published_us; // STM32 发布时间，按 uint32_t 作差
     float dt_s;            // 相邻同类 IMU 采样间隔，首帧为 0
     Vec3 accel, gyro;      // m/s²，rad/s
+    uint32_t sequence;
 };
 struct Fusion {
     uint64_t ticks;
@@ -21,6 +22,7 @@ struct Fusion {
     float dt_s;
     Quaternion q;
     Vec3 gravity, bias; // m/s²，rad/s
+    uint32_t sequence;
 };
 
 // SYSCLK/APB 已设为 64 MHz。初始化一次，返回 WHO_AM_I 是否匹配。

@@ -235,7 +235,7 @@ void submit() {
         ping(id);
         break;
     case 2:
-        if (!read(id, test.address, test.length)) {
+        if (test.length > sizeof test.data || !read(id, test.address, test.length)) {
             finish();
             return;
         }

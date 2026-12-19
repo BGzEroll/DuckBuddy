@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""配合 make pair。仅 move 会使 ID 1、2 上力并往返，限空载无遮挡台架。"""
+"""配合 make pair。仅 move 会使 ID 100、99 上力并往返，限空载无遮挡台架。"""
 import argparse
 import json
 from pathlib import Path
@@ -10,7 +10,7 @@ import time
 
 from bench import request
 
-ELF = "build/imu-profile-6400x3-ha1-load0-d32-b2-s1-1000-n2-w500.elf"
+ELF = "build/imu-profile-6400x3-ha1-load0-d32-b2.elf"
 OPS = {"single": 1, "sync1": 2, "free": 3, "read": 4, "move": 5}
 POLICIES = ("stream", "split", "batch")
 FIELDS = """
