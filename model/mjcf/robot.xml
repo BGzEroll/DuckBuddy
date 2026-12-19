@@ -1,0 +1,429 @@
+<mujoco model="DuckBuddy HD-1910">
+  <compiler angle="radian" meshdir="assets" inertiafromgeom="false" autolimits="true" />
+  <option gravity="0 0 -9.81" timestep="0.001" integrator="implicitfast" cone="elliptic" solver="Newton" impratio="3" />
+  <statistic center="0 0 0.135" extent="0.38" />
+  <default>
+    <joint damping="0.012" armature="0.00006" />
+    <default class="appearance">
+      <geom type="mesh" contype="0" conaffinity="0" group="2" density="0" />
+    </default>
+    <default class="contact">
+      <geom type="mesh" group="3" contype="2" conaffinity="1" condim="3" friction="0.45 0.002 0.0001" solref="0.006 1" rgba=".9 .35 .1 0" />
+    </default>
+  </default>
+  <asset>
+    <mesh name="LeftCover" file="LeftCover.stl" inertia="shell" />
+    <mesh name="RightCover" file="RightCover.stl" inertia="shell" />
+    <mesh name="BasePlate" file="BasePlate.stl" inertia="shell" />
+    <mesh name="LeftYawServo" file="LeftYawServo.stl" inertia="shell" />
+    <mesh name="Bearing00" file="Bearing00.stl" inertia="shell" />
+    <mesh name="LeftPDBPad" file="LeftPDBPad.stl" inertia="shell" />
+    <mesh name="RightPDBPad" file="RightPDBPad.stl" inertia="shell" />
+    <mesh name="PowerIMUPCB" file="PowerIMUPCB.stl" inertia="shell" />
+    <mesh name="PowerIMUComponents" file="PowerIMUComponents.stl" inertia="shell" />
+    <mesh name="PowerIMUComponents_1" file="PowerIMUComponents_1.stl" inertia="shell" />
+    <mesh name="PowerIMUComponents_2" file="PowerIMUComponents_2.stl" inertia="shell" />
+    <mesh name="PowerIMUComponents_3" file="PowerIMUComponents_3.stl" inertia="shell" />
+    <mesh name="PowerIMUComponents_4" file="PowerIMUComponents_4.stl" inertia="shell" />
+    <mesh name="PowerIMUComponents_5" file="PowerIMUComponents_5.stl" inertia="shell" />
+    <mesh name="PowerIMUComponents_6" file="PowerIMUComponents_6.stl" inertia="shell" />
+    <mesh name="PowerIMUComponents_7" file="PowerIMUComponents_7.stl" inertia="shell" />
+    <mesh name="BoardClip" file="BoardClip.stl" inertia="shell" />
+    <mesh name="BatteryMount" file="BatteryMount.stl" inertia="shell" />
+    <mesh name="BatteryShell" file="BatteryShell.stl" inertia="shell" />
+    <mesh name="BatteryPack" file="BatteryPack.stl" inertia="shell" />
+    <mesh name="BatteryLid" file="BatteryLid.stl" inertia="shell" />
+    <mesh name="RightNeckPlate" file="RightNeckPlate.stl" inertia="shell" />
+    <mesh name="PitchFork" file="PitchFork.stl" inertia="shell" />
+    <mesh name="Rotator" file="Rotator.stl" inertia="shell" />
+    <mesh name="Crown" file="Crown.obj" inertia="shell" />
+    <mesh name="HeadBase" file="HeadBase.stl" inertia="shell" />
+    <mesh name="Face" file="Face.stl" inertia="shell" />
+    <mesh name="LensTrim" file="LensTrim.stl" inertia="shell" />
+    <mesh name="IMX219PCB" file="IMX219PCB.stl" inertia="shell" />
+    <mesh name="IMX219Components" file="IMX219Components.stl" inertia="shell" />
+    <mesh name="IMX219Components_1" file="IMX219Components_1.stl" inertia="shell" />
+    <mesh name="IMX219Components_2" file="IMX219Components_2.stl" inertia="shell" />
+    <mesh name="IMX219Components_3" file="IMX219Components_3.stl" inertia="shell" />
+    <mesh name="IMX219Components_4" file="IMX219Components_4.stl" inertia="shell" />
+    <mesh name="IMX219Components_5" file="IMX219Components_5.stl" inertia="shell" />
+    <mesh name="Lens" file="Lens.stl" inertia="shell" />
+    <mesh name="ToFPCB" file="ToFPCB.stl" inertia="shell" />
+    <mesh name="ToFComponents" file="ToFComponents.stl" inertia="shell" />
+    <mesh name="ToFComponents_1" file="ToFComponents_1.stl" inertia="shell" />
+    <mesh name="ToFComponents_2" file="ToFComponents_2.stl" inertia="shell" />
+    <mesh name="ToFComponents_3" file="ToFComponents_3.stl" inertia="shell" />
+    <mesh name="OrangePiPCB" file="OrangePiPCB.stl" inertia="shell" />
+    <mesh name="OrangePiComponents" file="OrangePiComponents.stl" inertia="shell" />
+    <mesh name="OrangePiComponents_1" file="OrangePiComponents_1.stl" inertia="shell" />
+    <mesh name="OrangePiComponents_2" file="OrangePiComponents_2.stl" inertia="shell" />
+    <mesh name="OrangePiComponents_3" file="OrangePiComponents_3.stl" inertia="shell" />
+    <mesh name="OrangePiComponents_4" file="OrangePiComponents_4.stl" inertia="shell" />
+    <mesh name="OrangePiComponents_5" file="OrangePiComponents_5.stl" inertia="shell" />
+    <mesh name="OrangePiComponents_6" file="OrangePiComponents_6.stl" inertia="shell" />
+    <mesh name="OrangePiComponents_7" file="OrangePiComponents_7.stl" inertia="shell" />
+    <mesh name="DuckHATPCB" file="DuckHATPCB.stl" inertia="shell" />
+    <mesh name="DuckHATComponents" file="DuckHATComponents.stl" inertia="shell" />
+    <mesh name="DuckHATComponents_1" file="DuckHATComponents_1.stl" inertia="shell" />
+    <mesh name="DuckHATComponents_2" file="DuckHATComponents_2.stl" inertia="shell" />
+    <mesh name="DuckHATComponents_3" file="DuckHATComponents_3.stl" inertia="shell" />
+    <mesh name="DuckHATComponents_4" file="DuckHATComponents_4.stl" inertia="shell" />
+    <mesh name="DuckHATComponents_5" file="DuckHATComponents_5.stl" inertia="shell" />
+    <mesh name="DuckHATComponents_6" file="DuckHATComponents_6.stl" inertia="shell" />
+    <mesh name="DuckHATComponents_7" file="DuckHATComponents_7.stl" inertia="shell" />
+    <mesh name="CoolingFan" file="CoolingFan.stl" inertia="shell" />
+    <mesh name="CoolingFan_1" file="CoolingFan_1.stl" inertia="shell" />
+    <mesh name="CoolingFan_2" file="CoolingFan_2.stl" inertia="shell" />
+    <mesh name="CoolingFan_3" file="CoolingFan_3.stl" inertia="shell" />
+    <mesh name="Speaker" file="Speaker.stl" inertia="shell" />
+    <mesh name="Speaker_1" file="Speaker_1.stl" inertia="shell" />
+    <mesh name="Speaker_2" file="Speaker_2.stl" inertia="shell" />
+    <mesh name="Speaker_3" file="Speaker_3.stl" inertia="shell" />
+    <mesh name="Speaker_4" file="Speaker_4.stl" inertia="shell" />
+    <mesh name="MotorPlate" file="MotorPlate.stl" inertia="shell" />
+    <mesh name="Bearing44" file="Bearing44.stl" inertia="shell" />
+    <mesh name="LowerBeak" file="LowerBeak.stl" inertia="shell" />
+    <mesh name="LowerBeakPad" file="LowerBeakPad.stl" inertia="shell" />
+    <mesh name="UpperBeakPad" file="UpperBeakPad.stl" inertia="shell" />
+    <mesh name="LeftAdapter" file="LeftAdapter.stl" inertia="shell" />
+    <mesh name="LeftBearingSeat" file="LeftBearingSeat.stl" inertia="shell" />
+    <mesh name="LeftYoke" file="LeftYoke.stl" inertia="shell" />
+    <mesh name="LeftThighFrame" file="LeftThighFrame.stl" inertia="shell" />
+    <mesh name="LeftThighPlate" file="LeftThighPlate.stl" inertia="shell" />
+    <mesh name="LeftLowerLink" file="LeftLowerLink.stl" inertia="shell" />
+    <mesh name="LeftAnkleFrame" file="LeftAnkleFrame.stl" inertia="shell" />
+    <mesh name="LeftFootShell" file="LeftFootShell.stl" inertia="shell" />
+    <mesh name="LeftSole" file="LeftSole.stl" inertia="shell" />
+    <mesh name="RightYoke" file="RightYoke.stl" inertia="shell" />
+    <mesh name="RightThighFrame" file="RightThighFrame.stl" inertia="shell" />
+    <mesh name="RightThighPlate" file="RightThighPlate.stl" inertia="shell" />
+    <mesh name="RightAnkleFrame" file="RightAnkleFrame.stl" inertia="shell" />
+    <mesh name="RightFootShell" file="RightFootShell.stl" inertia="shell" />
+    <mesh name="RightSole" file="RightSole.stl" inertia="shell" />
+    <mesh name="LeftYawServoFlange" file="LeftYawServoFlange.stl" inertia="shell" />
+    <mesh name="NeckPitchServoFlange" file="NeckPitchServoFlange.stl" inertia="shell" />
+    <mesh name="NeckPitchServoIdler" file="NeckPitchServoIdler.stl" inertia="shell" />
+    <mesh name="LeftRollServoFlange" file="LeftRollServoFlange.stl" inertia="shell" />
+    <mesh name="LeftPitchServoFlange" file="LeftPitchServoFlange.stl" inertia="shell" />
+    <mesh name="LeftKneeServoFlange" file="LeftKneeServoFlange.stl" inertia="shell" />
+    <mesh name="LeftAnkleServoFlange" file="LeftAnkleServoFlange.stl" inertia="shell" />
+    <mesh name="RightRollServoFlange" file="RightRollServoFlange.stl" inertia="shell" />
+    <mesh name="RightPitchServoFlange" file="RightPitchServoFlange.stl" inertia="shell" />
+    <mesh name="RightKneeServoFlange" file="RightKneeServoFlange.stl" inertia="shell" />
+    <mesh name="RightAnkleServoFlange" file="RightAnkleServoFlange.stl" inertia="shell" />
+    <mesh name="contact_case" file="contact_case.stl" inertia="shell" />
+    <mesh name="contact_battery" file="contact_battery.stl" inertia="shell" />
+    <mesh name="contact_left_yaw" file="contact_left_yaw.stl" inertia="shell" />
+    <mesh name="contact_left_roll" file="contact_left_roll.stl" inertia="shell" />
+    <mesh name="contact_left_pitch" file="contact_left_pitch.stl" inertia="shell" />
+    <mesh name="contact_left_knee" file="contact_left_knee.stl" inertia="shell" />
+    <mesh name="contact_left_ankle" file="contact_left_ankle.stl" inertia="shell" />
+    <mesh name="contact_left_sole" file="contact_left_sole.stl" inertia="shell" />
+    <mesh name="contact_right_roll" file="contact_right_roll.stl" inertia="shell" />
+    <mesh name="contact_right_pitch" file="contact_right_pitch.stl" inertia="shell" />
+    <mesh name="contact_right_knee" file="contact_right_knee.stl" inertia="shell" />
+    <mesh name="contact_right_ankle" file="contact_right_ankle.stl" inertia="shell" />
+    <mesh name="contact_right_sole" file="contact_right_sole.stl" inertia="shell" />
+    <mesh name="contact_neck" file="contact_neck.stl" inertia="shell" />
+    <mesh name="contact_fork" file="contact_fork.stl" inertia="shell" />
+    <mesh name="contact_turn" file="contact_turn.stl" inertia="shell" />
+    <mesh name="contact_head" file="contact_head.stl" inertia="shell" />
+    <mesh name="contact_camera" file="contact_camera.stl" inertia="shell" />
+    <mesh name="contact_upper_bill" file="contact_upper_bill.stl" inertia="shell" />
+    <mesh name="contact_lower_bill" file="contact_lower_bill.stl" inertia="shell" />
+  </asset>
+  <worldbody>
+    <body name="trunk" pos="0 0 0.12" quat="1 0 0 0">
+      <inertial pos="-0.02180243282964 -4.142992651536e-05 0.004369441690302" mass="0.2261189685092904" fullinertia="0.0001402552845964 0.0001650192027263 0.0001270122824123 9.552949354463e-08 -2.966849547276e-05 1.547349628592e-07" />
+      <freejoint name="base" />
+      <body name="left_yaw" pos="0.006 0.0175 -0.003" quat="1 0 0 0">
+        <inertial pos="0.002754567007604 -3.085811895327e-05 -0.0205059998387" mass="0.03236" fullinertia="4.751691224964e-06 5.910698782749e-06 2.971618362459e-06 -1.725622869018e-09 -3.386141043394e-07 -9.129281891158e-09" />
+        <joint name="left_yaw" type="hinge" axis="-0 -0 1" range="-0.610865238198 0.314159265359" />
+        <body name="left_roll" pos="0.0145 -7.105427357601e-18 -0.0149" quat="1 0 0 0">
+          <inertial pos="-0.004754192220654 0.01229085161076 -0.001075484488184" mass="0.0068000000000000005" fullinertia="7.782827854054e-07 7.411342715252e-07 1.240922678705e-06 4.091950773169e-07 -3.579901522573e-08 4.406366972763e-08" />
+          <joint name="left_roll" type="hinge" axis="1 0 -4e-16" range="-0.314159265359 0.4363323129986" />
+          <body name="left_pitch" pos="-0.0165 0.02291247805611 -0.002004582083196" quat="1 0 0 0">
+            <inertial pos="-0.0173790255615 0.01056918303632 -0.01661978741712" mass="0.06244000000000001" fullinertia="1.756098508493e-05 2.249512358475e-05 1.434126377315e-05 1.771166090959e-07 -6.75918227596e-06 -9.952088806455e-07" />
+            <joint name="left_pitch" type="hinge" axis="-4e-16 0.9961946980917 -0.08715574274766" range="-1.047197551197 1.047197551197" />
+            <body name="left_knee" pos="-0.02238569201375 -0.003099267027012 -0.03542478421897" quat="1 0 0 0">
+              <inertial pos="0.0130978167862 0.005854262508 -0.02760740886063" mass="0.028040000000000002" fullinertia="5.668672798916e-06 5.498277881877e-06 2.936787079684e-06 -4.324504975323e-07 1.668346338609e-06 9.816525713835e-07" />
+              <joint name="left_knee" type="hinge" axis="-4e-16 0.9961946980917 -0.08715574274766" range="-1.134464013796 1.134464013796" />
+              <body name="left_ankle" pos="0.01881897269352 0.02053894919778 -0.04060785432169" quat="1 0 0 0">
+                <inertial pos="0.006898421242415 -0.01642350014146 -0.01175464627286" mass="0.03032" fullinertia="6.653211879817e-06 8.306233037097e-06 1.17033382536e-05 3.549794499641e-09 3.282668367759e-07 1.952805657118e-07" />
+                <joint name="left_ankle" type="hinge" axis="-0 0.9961946980917 -0.08715574274766" range="-0.8726646259972 0.7330382858376" />
+                <geom class="appearance" name="Bearing25" mesh="Bearing44" rgba="0.7137254901961 0.7607843137255 0.8 1" pos="1.981748098956e-17 -0.03227671606219 0.002823756407501" quat="0 0 0.7372773368101 0.6755902076157" />
+                <geom class="appearance" name="LeftAnkleFrame" mesh="LeftAnkleFrame" rgba="1 0.5490196078431 0.1411764705882 1" pos="0.00425 -0.01488374819852 -0.001458435658885" quat="0.7372773368101 0.6755902076157 0 0" />
+                <geom class="appearance" name="LeftFootShell" mesh="LeftFootShell" rgba="1 0.5490196078431 0.1411764705882 1" pos="0.007548387866135 -0.01558200218522 -0.01236017870607" quat="0.707121558458 -0.0003459668549844 0.001067853797008 0.7070911126292" />
+                <geom class="appearance" name="LeftSole" mesh="LeftSole" rgba="1 0.8549019607843 0.2588235294118 1" pos="0.007508702620084 -0.01621500124047 -0.01724508707481" quat="0.03001229872424 0.6873946390667 0.7249730747836 -0.03165300849044" />
+                <geom class="appearance" name="LeftAnkleServoFlange" mesh="LeftAnkleServoFlange" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="1.781907954523e-17 -0.006475265537596 0.0005665123278598" quat="-0.6583357333785 0.7184473823936 0.165563371872 0.1517108789218" />
+                <geom class="contact" name="contact_left_ankle" mesh="contact_left_ankle" contype="4" conaffinity="9" />
+                <site name="left_sole_touch" type="box" pos="0.007549998064111 -0.01610994604699 -0.01582303621642" size="0.02800000254119 0.021599398794 0.007747475697206" rgba="0 0 0 0" group="4" />
+                <geom class="contact" name="contact_left_sole" mesh="contact_left_sole" contype="4" conaffinity="9" condim="4" friction="0.9 0.003 0.0001" solref="0.008 1" solimp="0.85 0.95 0.001" />
+              </body>
+              <geom class="appearance" name="LeftLowerLink" mesh="LeftLowerLink" rgba="0.3294117647059 0.3647058823529 0.4078431372549 1" pos="0.008534185291248 -0.005612528712181 -0.01710927242373" quat="0.7184473823936 0.6583357333785 -0.1517108789218 0.165563371872" />
+              <geom class="appearance" name="LeftAnkleServo" mesh="LeftYawServo" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="0.01881897269352 0.01406368366018 -0.04004134199383" quat="-0.6583357333785 0.7184473823936 0.165563371872 0.1517108789218" />
+              <geom class="appearance" name="LeftKneeServoFlange" mesh="LeftKneeServoFlange" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="1.06581410364e-17 0.006475265537596 -0.0005665123278598" quat="-0.1673374300596 -0.1533365037436 -0.6579589996693 0.7180362496942" />
+              <geom class="contact" name="contact_left_knee" mesh="contact_left_knee" contype="4" conaffinity="9" />
+            </body>
+            <geom class="appearance" name="Bearing14" mesh="Bearing00" rgba="0.7137254901961 0.7607843137255 0.8 1" pos="-1.42108547152e-17 -0.001992389396183 0.0001743114854953" quat="-0.4777144171083 0.5213338044736 0.5213338044736 0.4777144171083" />
+            <geom class="appearance" name="LeftThighFrame" mesh="LeftThighFrame" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="-0.01169580166233 0.01441927778244 -0.01876631270944" quat="0.7180362496942 0.6579589996693 -0.1533365037436 0.1673374300596" />
+            <geom class="appearance" name="LeftThighPlate" mesh="LeftThighPlate" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="-0.01119284600688 -0.00105153616446 -0.01775596998086" quat="-0.6579589996693 0.7180362496942 0.1673374300596 0.1533365037436" />
+            <geom class="appearance" name="LeftPitchServo" mesh="LeftYawServo" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="-8.881784197001e-19 0.006475265537596 -0.0005665123278598" quat="0.626053732838 0.5736725520094 0.3568219888084 -0.389402869755" />
+            <geom class="appearance" name="LeftKneeServo" mesh="LeftYawServo" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="-0.02238569201375 0.003375998510584 -0.03599129654683" quat="-0.1673374300596 -0.1533365037436 -0.6579589996693 0.7180362496942" />
+            <geom class="appearance" name="Bearing19" mesh="Bearing00" rgba="0.7137254901961 0.7607843137255 0.8 1" pos="-0.02238569201375 -0.005091656423196 -0.03525047273348" quat="-0.3568219888084 0.389402869755 0.626053732838 0.5736725520094" />
+            <geom class="contact" name="contact_left_pitch" mesh="contact_left_pitch" contype="4" conaffinity="9" />
+          </body>
+          <geom class="appearance" name="LeftYoke" mesh="LeftYoke" rgba="0.3294117647059 0.3647058823529 0.4078431372549 1" pos="-0.008749994560637 0.006699436716043 -0.0005861248732978" quat="0.7064337822777 -0.03084356447529 0.03084356192959 0.7064337622699" />
+          <geom class="appearance" name="LeftRollServoFlange" mesh="LeftRollServoFlange" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="-0.0065 0 0" quat="0.5 0.5 0.5 0.5" />
+          <geom class="appearance" name="LeftPitchServoFlange" mesh="LeftPitchServoFlange" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="-0.0165 0.02938774359371 -0.002571094411056" quat="0.626053732838 0.5736725520094 0.3568219888084 -0.389402869755" />
+          <geom class="contact" name="contact_left_roll" mesh="contact_left_roll" contype="4" conaffinity="9" />
+        </body>
+        <geom class="appearance" name="LeftAdapter" mesh="LeftAdapter" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="-0.0016 0 -0.00965" quat="0.5 0.5 0.5 0.5" />
+        <geom class="appearance" name="LeftRollServo" mesh="LeftYawServo" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="0.008 -7.105427357601e-18 -0.0149" quat="0.5 0.5 0.5 0.5" />
+        <geom class="appearance" name="Bearing12" mesh="Bearing00" rgba="0.7137254901961 0.7607843137255 0.8 1" pos="0.0165 -7.105427357601e-18 -0.0149" quat="0.7071067811865 0 -0.7071067811865 0" />
+        <geom class="appearance" name="LeftBearingSeat" mesh="LeftBearingSeat" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="0.014 -7.105427357601e-18 -0.0194" quat="-0.5 0.5 0.5 -0.5" />
+        <geom class="appearance" name="LeftYawServoFlange" mesh="LeftYawServoFlange" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="0 0 0.0065" quat="0 0.7071067811865 0.7071067811865 0" />
+        <geom class="contact" name="contact_left_yaw" mesh="contact_left_yaw" contype="4" conaffinity="9" />
+      </body>
+      <body name="right_yaw" pos="0.006 -0.0175 -0.003" quat="1 0 0 0">
+        <inertial pos="0.002754567007604 -3.085811895326e-05 -0.0205059998387" mass="0.03236" fullinertia="4.751691224964e-06 5.910698782749e-06 2.971618362459e-06 -1.725622869019e-09 -3.386141043394e-07 -9.129281891157e-09" />
+        <joint name="right_yaw" type="hinge" axis="-0 -0 1" range="-0.314159265359 0.610865238198" />
+        <body name="right_roll" pos="0.0145 7.105427357601e-18 -0.0149" quat="1 0 0 0">
+          <inertial pos="-0.004754174080235 -0.01229105821809 -0.001075506780831" mass="0.0068000000000000005" fullinertia="7.782633074697e-07 7.411330749567e-07 1.2409014855e-06 -4.091860890976e-07 -3.582170315321e-08 -4.407882780406e-08" />
+          <joint name="right_roll" type="hinge" axis="1 -0 -1e-16" range="-0.4363323129986 0.314159265359" />
+          <body name="right_pitch" pos="-0.0165 -0.02291247805611 -0.002004582083196" quat="1 0 0 0">
+            <inertial pos="-0.01739367031111 -0.01056542556451 -0.01666273246033" mass="0.06244000000000001" fullinertia="1.753989869148e-05 2.25238267857e-05 1.438933343305e-05 -1.764846075679e-07 -6.782109088815e-06 9.894105893512e-07" />
+            <joint name="right_pitch" type="hinge" axis="2e-16 0.9961946980917 0.08715574274766" range="-1.047197551197 1.047197551197" />
+            <body name="right_knee" pos="-0.02238569201375 0.003099267027012 -0.03542478421897" quat="1 0 0 0">
+              <inertial pos="0.01316305487297 -0.005857030049938 -0.02757577571191" mass="0.028040000000000002" fullinertia="5.671477175038e-06 5.497902398225e-06 2.934358039535e-06 4.368156914201e-07 1.666521500939e-06 -9.79400840913e-07" />
+              <joint name="right_knee" type="hinge" axis="2e-16 0.9961946980917 0.08715574274766" range="-1.134464013796 1.134464013796" />
+              <body name="right_ankle" pos="0.01881897269352 -0.02053894919778 -0.04060785432169" quat="1 0 0 0">
+                <inertial pos="0.006898397368172 0.01642369078434 -0.01175445852757" mass="0.03032" fullinertia="6.653207332031e-06 8.306270072407e-06 1.170342236252e-05 -3.576006249547e-09 3.282769393237e-07 -1.952174966942e-07" />
+                <joint name="right_ankle" type="hinge" axis="1e-16 0.9961946980917 0.08715574274766" range="-0.8726646259972 0.7330382858376" />
+                <geom class="appearance" name="Bearing68" mesh="Bearing44" rgba="0.7137254901961 0.7607843137255 0.8 1" pos="1.498801083244e-17 0.02928813196791 0.002562289179258" quat="0 0 0.6755902076157 0.7372773368101" />
+                <geom class="appearance" name="RightAnkleFrame" mesh="RightAnkleFrame" rgba="1 0.5490196078431 0.1411764705882 1" pos="0.00425 0.01488374819852 -0.001458435658884" quat="0 0 0.6755902076157 0.7372773368101" />
+                <geom class="appearance" name="RightFootShell" mesh="RightFootShell" rgba="1 0.5490196078431 0.1411764705882 1" pos="0.007548375076451 0.01558204450968 -0.01235978371763" quat="0.7070903703647 0.001068383928099 -0.0003369655336539 0.7071223042357" />
+                <geom class="appearance" name="RightSole" mesh="RightSole" rgba="1 0.8549019607843 0.2588235294118 1" pos="0.00755000450577 0.01625982577678 -0.01724128882658" quat="-0.03084356587441 0.7064337721535 0.7064337721605 0.03084356587942" />
+                <geom class="appearance" name="RightAnkleServoFlange" mesh="RightAnkleServoFlange" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="3.19744231092e-17 0.006475265537596 0.0005665123278598" quat="0.1517108789218 0.165563371872 0.7184473823936 -0.6583357333785" />
+                <geom class="contact" name="contact_right_ankle" mesh="contact_right_ankle" contype="8" conaffinity="5" />
+                <site name="right_sole_touch" type="box" pos="0.007550004505733 0.01610873167431 -0.01582303720509" size="0.02800000000015 0.02160083845066 0.007747475719844" rgba="0 0 0 0" group="4" />
+                <geom class="contact" name="contact_right_sole" mesh="contact_right_sole" contype="8" conaffinity="5" condim="4" friction="0.9 0.003 0.0001" solref="0.008 1" solimp="0.85 0.95 0.001" />
+              </body>
+              <geom class="appearance" name="RightLowerLink" mesh="LeftLowerLink" rgba="0.3294117647059 0.3647058823529 0.4078431372549 1" pos="0.008534185291248 0.005612528712181 -0.01710927242374" quat="0.165563371872 -0.1517108789218 0.6583357333785 0.7184473823936" />
+              <geom class="appearance" name="RightAnkleServo" mesh="LeftYawServo" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="0.01881897269352 -0.01406368366018 -0.04004134199383" quat="0.1517108789218 0.165563371872 0.7184473823936 -0.6583357333785" />
+              <geom class="appearance" name="RightKneeServoFlange" mesh="RightKneeServoFlange" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="2.84217094304e-17 -0.006475265537596 -0.0005665123278598" quat="0.7180362496942 -0.6579589996693 -0.1533365037436 -0.1673374300596" />
+              <geom class="contact" name="contact_right_knee" mesh="contact_right_knee" contype="8" conaffinity="5" />
+            </body>
+            <geom class="appearance" name="Bearing58" mesh="Bearing00" rgba="0.7137254901961 0.7607843137255 0.8 1" pos="1.7763568394e-17 -0.001992389396184 -0.0001743114854953" quat="-0.5213338044736 0.4777144171083 0.4777144171083 0.5213338044736" />
+            <geom class="appearance" name="RightThighFrame" mesh="RightThighFrame" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="-0.01169580166233 -0.01441927778244 -0.01876631270944" quat="0.1673374300596 -0.1533365037436 0.6579589996693 0.7180362496942" />
+            <geom class="appearance" name="RightThighPlate" mesh="RightThighPlate" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="-0.01119284600688 0.00105153616446 -0.01775596998086" quat="0.1533365037436 0.1673374300596 0.7180362496942 -0.6579589996693" />
+            <geom class="appearance" name="RightPitchServo" mesh="LeftYawServo" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="1.15463194561e-17 -0.006475265537596 -0.0005665123278598" quat="-0.389402869755 0.3568219888084 0.5736725520094 0.626053732838" />
+            <geom class="appearance" name="RightKneeServo" mesh="LeftYawServo" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="-0.02238569201375 -0.003375998510584 -0.03599129654683" quat="0.7180362496942 -0.6579589996693 -0.1533365037436 -0.1673374300596" />
+            <geom class="appearance" name="Bearing60" mesh="Bearing00" rgba="0.7137254901961 0.7607843137255 0.8 1" pos="-0.02238569201375 0.001106877630829 -0.03559909570447" quat="-0.389402869755 0.3568219888084 0.5736725520094 0.626053732838" />
+            <geom class="contact" name="contact_right_pitch" mesh="contact_right_pitch" contype="8" conaffinity="5" />
+          </body>
+          <geom class="appearance" name="RightYoke" mesh="RightYoke" rgba="0.3294117647059 0.3647058823529 0.4078431372549 1" pos="-0.008749987594706 -0.006699544688015 -0.0005864080729585" quat="0.7064374800154 0.03082133972997 -0.03086188074951 0.7064302344629" />
+          <geom class="appearance" name="RightRollServoFlange" mesh="RightRollServoFlange" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="-0.0065 0 0" quat="0.5 0.5 0.5 0.5" />
+          <geom class="appearance" name="RightPitchServoFlange" mesh="RightPitchServoFlange" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="-0.0165 -0.02938774359371 -0.002571094411056" quat="-0.389402869755 0.3568219888084 0.5736725520094 0.626053732838" />
+          <geom class="contact" name="contact_right_roll" mesh="contact_right_roll" contype="8" conaffinity="5" />
+        </body>
+        <geom class="appearance" name="RightAdapter" mesh="LeftAdapter" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="-0.0016 3.552713678801e-18 -0.00965" quat="0.5 0.5 0.5 0.5" />
+        <geom class="appearance" name="RightRollServo" mesh="LeftYawServo" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="0.008 7.105427357601e-18 -0.0149" quat="0.5 0.5 0.5 0.5" />
+        <geom class="appearance" name="Bearing56" mesh="Bearing00" rgba="0.7137254901961 0.7607843137255 0.8 1" pos="0.0165 7.105427357601e-18 -0.0149" quat="0.7071067811865 0 -0.7071067811865 0" />
+        <geom class="appearance" name="RightBearingSeat" mesh="LeftBearingSeat" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="0.014 1.06581410364e-17 -0.0194" quat="-0.5 0.5 0.5 -0.5" />
+        <geom class="appearance" name="RightYawServoFlange" mesh="LeftYawServoFlange" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="0 0 0.0065" quat="0 0.7071067811865 0.7071067811865 0" />
+        <geom class="contact" name="contact_right_yaw" mesh="contact_left_yaw" contype="8" conaffinity="5" />
+      </body>
+      <body name="neck" pos="0.026 0.0145 0.0324215" quat="1 0 0 0">
+        <inertial pos="-0.008550503579591 -0.01341812692879 0.02349231552108" mass="0.04875979099267239" fullinertia="1.581151721091e-05 1.640114288546e-05 4.807305120055e-06 1.872907215607e-16 4.588819343873e-06 7.534633347763e-17" />
+        <joint name="neck" type="hinge" axis="1e-16 1 1e-16" range="-0.628318530718 0.7853981633974" />
+        <body name="nod" pos="-0.01710100716628 -3.552713678801e-18 0.0469846310393" quat="1 0 0 0">
+          <inertial pos="-3.862117657553e-09 -0.01439332833272 0.01206302214377" mass="0.011579999999999998" fullinertia="2.110164112494e-06 1.159555880792e-06 1.673131684547e-06 -3.966401298075e-12 -7.867623554126e-12 1.491265451554e-08" />
+          <joint name="nod" type="hinge" axis="1e-16 1 1e-16" range="-0.8377580409573 0.9599310885969" />
+          <body name="pan" pos="3.19744231092e-17 -0.0145 0.0186931" quat="1 0 0 0">
+            <inertial pos="-0.0007149534177785 -0.008182707710485 0.01481661787012" mass="0.029460000000000004" fullinertia="3.847194337342e-06 3.038419331832e-06 4.040685980503e-06 2.111012725746e-07 2.780071223319e-08 1.95863203246e-07" />
+            <joint name="pan" type="hinge" axis="2e-16 -0 1" range="-1.483529864195 1.483529864195" />
+            <body name="tilt" pos="-0.018 -1.6e-18 0.0145" quat="1 0 0 0">
+              <inertial pos="0.02939145586319 0.0009093288275225 0.008165090561636" mass="0.19346000000000005" fullinertia="0.0001377851231058 0.0002477615040846 0.000313126044552 -6.76379759043e-06 -2.922991880218e-05 1.807242935178e-07" />
+              <joint name="tilt" type="hinge" axis="1 0 -2e-16" range="-0.3839724354388 0.3839724354388" />
+              <body name="beak" pos="0.0181 0.04 0.003" quat="1 0 0 0">
+                <inertial pos="0.03581621961827 -0.03938530054076 -0.01361510726903" mass="0.021840000000000002" fullinertia="2.066141806562e-05 8.081682018966e-06 2.708299307595e-05 4.815531900241e-07 1.66668726011e-06 -1.820714087517e-07" />
+                <joint name="beak" type="hinge" axis="2e-16 1 1e-16" range="0 0.610865238198" />
+                <geom class="appearance" name="LowerBeak" mesh="LowerBeak" rgba="1 0.5490196078431 0.1411764705882 1" pos="0.02511558772515 -0.0399999886876 -0.006540675669034" quat="0.6123724618514 0.3535536112357 0.3535530840008 0.6123724591633" />
+                <geom class="appearance" name="LowerBeakPad" mesh="LowerBeakPad" rgba="1 0.8549019607843 0.2588235294118 1" pos="0.04161790771146 -0.0400000018265 -0.01452893936895" quat="0.7071067812463 -2.0039e-12 2.4313e-11 0.7071067811268" />
+                <geom class="appearance" name="JawServoFlange" mesh="LeftYawServoFlange" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="8.881784197001e-18 -0.0065 -2.84217094304e-17" quat="-0.5 0.5 -0.5 -0.5" />
+                <geom class="contact" name="contact_lower_bill" mesh="contact_lower_bill" />
+              </body>
+              <geom class="appearance" name="Bearing35" mesh="Bearing00" rgba="0.7137254901961 0.7607843137255 0.8 1" pos="0.002 4.5e-18 -2.84217094304e-17" quat="0.7071067811865 0 -0.7071067811865 0" />
+              <geom class="appearance" name="Bearing36" mesh="Bearing00" rgba="0.7137254901961 0.7607843137255 0.8 1" pos="0.036 5.8e-18 -2.84217094304e-17" quat="0.7071067811865 0 -0.7071067811865 0" />
+              <geom class="appearance" name="Crown" mesh="Crown" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="0.022556 5.3e-18 0.018776" quat="-0.5 0.5 -0.5 -0.5" />
+              <geom class="appearance" name="HeadBase" mesh="HeadBase" rgba="1 0.5490196078431 0.1411764705882 1" pos="0.01935775858614 3.57433236865e-08 -0.008884572996266" quat="0.532270529192 -0.4654976750021 -0.4654976737611 0.5322705271235" />
+              <geom class="appearance" name="Face" mesh="Face" rgba="0.3294117647059 0.3647058823529 0.4078431372549 1" pos="0.06715 7.1e-18 0.01695" quat="-0.5 0.5 0.5 -0.5" />
+              <geom class="appearance" name="LensTrim" mesh="LensTrim" rgba="1 0.8078431372549 0.1607843137255 1" pos="0.07715 7.4e-18 0.016" quat="0 0.7071067811865 -0.7071067811865 0" />
+              <geom class="appearance" name="IMX219PCB" mesh="IMX219PCB" rgba="0.1254901960784 0.1411764705882 0.1411764705882 1" pos="0.06467500016628 1.05e-17 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="IMX219Components" mesh="IMX219Components" rgba="0.9019607843137 0.7137254901961 0.3529411764706 1" pos="0.06467500016628 1.05e-17 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="IMX219Components_1" mesh="IMX219Components_1" rgba="0.1450980392157 0.1764705882353 0.2117647058824 1" pos="0.06467500016628 1.05e-17 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="IMX219Components_2" mesh="IMX219Components_2" rgba="0.1333333333333 0.1490196078431 0.1686274509804 1" pos="0.06467500016628 1.05e-17 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="IMX219Components_3" mesh="IMX219Components_3" rgba="0.7882352941176 0.8117647058824 0.8196078431373 1" pos="0.06467500016628 1.05e-17 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="IMX219Components_4" mesh="IMX219Components_4" rgba="0.678431372549 0.7294117647059 0.7725490196078 1" pos="0.06467500016628 1.05e-17 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="IMX219Components_5" mesh="IMX219Components_5" rgba="0.9529411764706 0.9294117647059 0.8588235294118 1" pos="0.06467500016628 1.05e-17 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="Lens" mesh="Lens" rgba="0.09411764705882 0.1450980392157 0.2039215686275 1" pos="0.058475 6.311661710634e-18 0.016" quat="0.7071067811865 1.570092458684e-16 -2.355138688026e-16 -0.7071067811865" />
+              <geom class="appearance" name="ToFPCB" mesh="ToFPCB" rgba="0.1254901960784 0.3529411764706 0.6039215686275 1" pos="0.06787500016628 0.0225 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="ToFComponents" mesh="ToFComponents" rgba="0.9019607843137 0.7137254901961 0.3529411764706 1" pos="0.06787500016628 0.0225 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="ToFComponents_1" mesh="ToFComponents_1" rgba="0.1333333333333 0.1490196078431 0.1686274509804 1" pos="0.06787500016628 0.0225 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="ToFComponents_2" mesh="ToFComponents_2" rgba="0.2941176470588 0.3725490196078 0.4745098039216 1" pos="0.06787500016628 0.0225 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="ToFComponents_3" mesh="ToFComponents_3" rgba="0.06274509803922 0.07843137254902 0.1411764705882 1" pos="0.06787500016628 0.0225 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="OrangePiPCB" mesh="OrangePiPCB" rgba="0.08627450980392 0.3372549019608 0.5960784313725 1" pos="0.05927500016628 1.02e-17 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="OrangePiComponents" mesh="OrangePiComponents" rgba="0.9019607843137 0.7137254901961 0.3529411764706 1" pos="0.05927500016628 1.02e-17 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="OrangePiComponents_1" mesh="OrangePiComponents_1" rgba="0.1450980392157 0.1764705882353 0.2117647058824 1" pos="0.05927500016628 1.02e-17 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="OrangePiComponents_2" mesh="OrangePiComponents_2" rgba="0.7882352941176 0.8117647058824 0.8196078431373 1" pos="0.05927500016628 1.02e-17 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="OrangePiComponents_3" mesh="OrangePiComponents_3" rgba="0.678431372549 0.7294117647059 0.7725490196078 1" pos="0.05927500016628 1.02e-17 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="OrangePiComponents_4" mesh="OrangePiComponents_4" rgba="0.1333333333333 0.1490196078431 0.1686274509804 1" pos="0.05927500016628 1.02e-17 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="OrangePiComponents_5" mesh="OrangePiComponents_5" rgba="0.4509803921569 0.5294117647059 0.5686274509804 1" pos="0.05927500016628 1.02e-17 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="OrangePiComponents_6" mesh="OrangePiComponents_6" rgba="0.9529411764706 0.9294117647059 0.8588235294118 1" pos="0.05927500016628 1.02e-17 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="OrangePiComponents_7" mesh="OrangePiComponents_7" rgba="0.6980392156863 0.6039215686275 0.4705882352941 1" pos="0.05927500016628 1.02e-17 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="DuckHATPCB" mesh="DuckHATPCB" rgba="0.09411764705882 0.4313725490196 0.3137254901961 1" pos="0.04767500016628 9.8e-18 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="DuckHATComponents" mesh="DuckHATComponents" rgba="0.9019607843137 0.7137254901961 0.3529411764706 1" pos="0.04767500016628 9.8e-18 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="DuckHATComponents_1" mesh="DuckHATComponents_1" rgba="0.1450980392157 0.1764705882353 0.2117647058824 1" pos="0.04767500016628 9.8e-18 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="DuckHATComponents_2" mesh="DuckHATComponents_2" rgba="0.7882352941176 0.8117647058824 0.8196078431373 1" pos="0.04767500016628 9.8e-18 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="DuckHATComponents_3" mesh="DuckHATComponents_3" rgba="0.1333333333333 0.1490196078431 0.1686274509804 1" pos="0.04767500016628 9.8e-18 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="DuckHATComponents_4" mesh="DuckHATComponents_4" rgba="0.3725490196078 0.3764705882353 0.3843137254902 1" pos="0.04767500016628 9.8e-18 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="DuckHATComponents_5" mesh="DuckHATComponents_5" rgba="0.9529411764706 0.9294117647059 0.8588235294118 1" pos="0.04767500016628 9.8e-18 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="DuckHATComponents_6" mesh="DuckHATComponents_6" rgba="0.6980392156863 0.6039215686275 0.4705882352941 1" pos="0.04767500016628 9.8e-18 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="DuckHATComponents_7" mesh="DuckHATComponents_7" rgba="0.9882352941176 0.843137254902 0.4235294117647 1" pos="0.04767500016628 9.8e-18 0.0159999999607" quat="0.5 0.5 0.5 0.5" />
+              <geom class="appearance" name="CoolingFan" mesh="CoolingFan" rgba="0.2117647058824 0.2509803921569 0.3137254901961 1" pos="0.05451700716628 -0.036 0.008999768960705" quat="0.7071067811865 0.7071067811865 -1e-16 -1e-16" />
+              <geom class="appearance" name="CoolingFan_1" mesh="CoolingFan_1" rgba="0.2509803921569 0.2941176470588 0.356862745098 1" pos="0.05451700716628 -0.036 0.008999768960705" quat="0.7071067811865 0.7071067811865 -1e-16 -1e-16" />
+              <geom class="appearance" name="CoolingFan_2" mesh="CoolingFan_2" rgba="0.3725490196078 0.4196078431373 0.4745098039216 1" pos="0.05451700716628 -0.036 0.008999768960705" quat="0.7071067811865 0.7071067811865 -1e-16 -1e-16" />
+              <geom class="appearance" name="CoolingFan_3" mesh="CoolingFan_3" rgba="0.2039215686275 0.243137254902 0.2941176470588 1" pos="0.05451700716628 -0.036 0.008999768960705" quat="0.7071067811865 0.7071067811865 -1e-16 -1e-16" />
+              <geom class="appearance" name="Speaker" mesh="Speaker" rgba="0.7058823529412 0.756862745098 0.7803921568627 1" pos="-0.01342260000372 0.000714 0.0119999999607" quat="0.7071067811865 1e-16 -1e-16 0.7071067811865" />
+              <geom class="appearance" name="Speaker_1" mesh="Speaker_1" rgba="0.2274509803922 0.2549019607843 0.3098039215686 1" pos="-0.01342260000372 0.000714 0.0119999999607" quat="0.7071067811865 1e-16 -1e-16 0.7071067811865" />
+              <geom class="appearance" name="Speaker_2" mesh="Speaker_2" rgba="0.1254901960784 0.1450980392157 0.1686274509804 1" pos="-0.01342260000372 0.000714 0.0119999999607" quat="0.7071067811865 1e-16 -1e-16 0.7071067811865" />
+              <geom class="appearance" name="Speaker_3" mesh="Speaker_3" rgba="0.6627450980392 0.7019607843137 0.7529411764706 1" pos="-0.01342260000372 0.000714 0.0119999999607" quat="0.7071067811865 1e-16 -1e-16 0.7071067811865" />
+              <geom class="appearance" name="Speaker_4" mesh="Speaker_4" rgba="0.7882352941176 0.8235294117647 0.8509803921569 1" pos="-0.01342260000372 0.000714 0.0119999999607" quat="0.7071067811865 1e-16 -1e-16 0.7071067811865" />
+              <geom class="appearance" name="MotorPlate" mesh="MotorPlate" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="0.01720723142762 -0.002748889672649 0.005300042291222" quat="-0.0007655742104671 -1.60758081862e-05 1.0008696864e-06 0.9999997068183" />
+              <geom class="appearance" name="HeadRollServo" mesh="LeftYawServo" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="-0.0065 4.1e-18 -2.84217094304e-17" quat="0.7071067811865 0 0.7071067811865 0" />
+              <geom class="appearance" name="JawServo" mesh="LeftYawServo" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="0.0181 0.0335 0.003" quat="-0.5 0.5 -0.5 -0.5" />
+              <geom class="appearance" name="Bearing44" mesh="Bearing44" rgba="0.7137254901961 0.7607843137255 0.8 1" pos="0.0181 -0.04 0.003" quat="0.7071067811865 -0.7071067811865 0 0" />
+              <geom class="appearance" name="UpperBeakPad" mesh="UpperBeakPad" rgba="1 0.8549019607843 0.2588235294118 1" pos="0.05995863319957 -4.928512762465e-05 -0.007537350605142" quat="-0.003085011421913 0.7059816844871 0.7082166522879 -0.003085011413767" />
+              <geom class="contact" name="contact_head" mesh="contact_head" />
+              <geom class="contact" name="contact_camera" mesh="contact_camera" />
+              <geom class="contact" name="contact_upper_bill" mesh="contact_upper_bill" />
+            </body>
+            <geom class="appearance" name="HeadYawServo" mesh="LeftYawServo" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="1.06581410364e-17 3.5e-18 0.0065" quat="0 0 1 0" />
+            <geom class="appearance" name="Rotator" mesh="Rotator" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="7.105427357601e-18 -0.0075 0.01675" quat="0.5 0.5 0.5 0.5" />
+            <geom class="appearance" name="HeadRollServoFlange" mesh="LeftYawServoFlange" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="-0.0245 2.6e-18 0.0145" quat="0.7071067811865 0 0.7071067811865 0" />
+            <geom class="contact" name="contact_turn" mesh="contact_turn" />
+          </body>
+          <geom class="appearance" name="PitchFork" mesh="PitchFork" rgba="0.3294117647059 0.3647058823529 0.4078431372549 1" pos="-3.25178675098e-11 -0.01449999982009 0.004846538813018" quat="0.5000000008775 0.4999999992058 0.5000000026473 0.4999999972695" />
+          <geom class="appearance" name="Bearing32" mesh="Bearing00" rgba="0.7137254901961 0.7607843137255 0.8 1" pos="4.263256414561e-17 -0.0145 0.0207931" quat="0 0 1 0" />
+          <geom class="appearance" name="HeadPitchServoFlange" mesh="NeckPitchServoFlange" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="3.552713678801e-18 -0.0065 0" quat="0.122787803969 -0.122787803969 0.69636424032 0.69636424032" />
+          <geom class="appearance" name="HeadPitchServoIdler" mesh="NeckPitchServoIdler" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="3.552713678801e-18 -0.0065 0" quat="0.122787803969 -0.122787803969 0.69636424032 0.69636424032" />
+          <geom class="appearance" name="HeadYawServoFlange" mesh="LeftYawServoFlange" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="4.263256414561e-17 -0.0145 0.0251931" quat="0 0 1 0" />
+          <geom class="contact" name="contact_fork" mesh="contact_fork" />
+        </body>
+        <geom class="appearance" name="RightNeckPlate" mesh="RightNeckPlate" rgba="0.8 0.8 0.8 1" pos="-0.003572230491007 -0.028 -0.05450907419246" quat="0.69636424032 -0.122787803969 -0.122787803969 0.69636424032" />
+        <geom class="appearance" name="LeftNeckPlate" mesh="RightNeckPlate" rgba="0.8 0.8 0.8 1" pos="-0.003572230491007 -0.003 -0.05450907419246" quat="0.69636424032 -0.122787803969 -0.122787803969 0.69636424032" />
+        <geom class="appearance" name="NeckPitchServo" mesh="LeftYawServo" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="0 -0.0065 0" quat="0.69636424032 -0.69636424032 -0.122787803969 -0.122787803969" />
+        <geom class="appearance" name="HeadPitchServo" mesh="LeftYawServo" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="-0.01710100716628 -0.0065 0.0469846310393" quat="0.122787803969 -0.122787803969 0.69636424032 0.69636424032" />
+        <geom class="contact" name="contact_neck" mesh="contact_neck" />
+      </body>
+      <geom class="appearance" name="LeftCover" mesh="LeftCover" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="-0.005945033622571 0.01433941662099 0.02060361438032" quat="0.5086499843684 0.4911977207379 -0.491197708187 0.5086499818301" />
+      <geom class="appearance" name="RightCover" mesh="RightCover" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="-0.005948929066836 -0.01581783076349 0.02064608046878" quat="0.5086487445852 -0.4911988898085 0.4911991057058 0.5086487430797" />
+      <geom class="appearance" name="BasePlate" mesh="BasePlate" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="-0.001 0 0.0003" quat="0.7071067811865 0 0 0.7071067811865" />
+      <geom class="appearance" name="LeftYawServo" mesh="LeftYawServo" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="0.006 0.0175 0.0035" quat="0 0.7071067811865 0.7071067811865 0" />
+      <geom class="appearance" name="RightYawServo" mesh="LeftYawServo" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="0.006 -0.0175 0.0035" quat="0 0.7071067811865 0.7071067811865 0" />
+      <geom class="appearance" name="Bearing00" mesh="Bearing00" rgba="0.7137254901961 0.7607843137255 0.8 1" pos="0.006 0.0175 -0.0054" quat="1 0 0 0" />
+      <geom class="appearance" name="Bearing09" mesh="Bearing00" rgba="0.7137254901961 0.7607843137255 0.8 1" pos="0.006 -0.0175 -0.0054" quat="1 0 0 0" />
+      <geom class="appearance" name="LeftPDBPad" mesh="LeftPDBPad" rgba="1 0.8549019607843 0.2588235294118 1" pos="-0.0045 0.020632 0.02505" quat="0.7071067811865 0 0 -0.7071067811865" />
+      <geom class="appearance" name="RightPDBPad" mesh="RightPDBPad" rgba="1 0.8549019607843 0.2588235294118 1" pos="-0.0045 -0.020632 0.02505" quat="0.7071067811865 0 0 -0.7071067811865" />
+      <geom class="appearance" name="PowerIMUPCB" mesh="PowerIMUPCB" rgba="0.1098039215686 0.4666666666667 0.3019607843137 1" pos="-0.0045 0 0.02714" quat="-0.7071067811865 0 0 0.7071067811865" />
+      <geom class="appearance" name="PowerIMUComponents" mesh="PowerIMUComponents" rgba="0.9019607843137 0.7137254901961 0.3529411764706 1" pos="-0.0045 0 0.02714" quat="-0.7071067811865 0 0 0.7071067811865" />
+      <geom class="appearance" name="PowerIMUComponents_1" mesh="PowerIMUComponents_1" rgba="0.9529411764706 0.9294117647059 0.8588235294118 1" pos="-0.0045 0 0.02714" quat="-0.7071067811865 0 0 0.7071067811865" />
+      <geom class="appearance" name="PowerIMUComponents_2" mesh="PowerIMUComponents_2" rgba="0.1450980392157 0.1764705882353 0.2117647058824 1" pos="-0.0045 0 0.02714" quat="-0.7071067811865 0 0 0.7071067811865" />
+      <geom class="appearance" name="PowerIMUComponents_3" mesh="PowerIMUComponents_3" rgba="0.678431372549 0.7294117647059 0.7725490196078 1" pos="-0.0045 0 0.02714" quat="-0.7071067811865 0 0 0.7071067811865" />
+      <geom class="appearance" name="PowerIMUComponents_4" mesh="PowerIMUComponents_4" rgba="0.8392156862745 0.8509803921569 0.8588235294118 1" pos="-0.0045 0 0.02714" quat="-0.7071067811865 0 0 0.7071067811865" />
+      <geom class="appearance" name="PowerIMUComponents_5" mesh="PowerIMUComponents_5" rgba="0.1333333333333 0.1490196078431 0.1686274509804 1" pos="-0.0045 0 0.02714" quat="-0.7071067811865 0 0 0.7071067811865" />
+      <geom class="appearance" name="PowerIMUComponents_6" mesh="PowerIMUComponents_6" rgba="0.7882352941176 0.8117647058824 0.8196078431373 1" pos="-0.0045 0 0.02714" quat="-0.7071067811865 0 0 0.7071067811865" />
+      <geom class="appearance" name="PowerIMUComponents_7" mesh="PowerIMUComponents_7" rgba="0.6980392156863 0.6039215686275 0.4705882352941 1" pos="-0.0045 0 0.02714" quat="-0.7071067811865 0 0 0.7071067811865" />
+      <geom class="appearance" name="BoardClip" mesh="BoardClip" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="-0.03059999896682 -5.2493722924e-09 0.03477850125739" quat="0.4999999943586 0.5000000056222 0.5000000065639 0.4999999934553" />
+      <geom class="appearance" name="BatteryMount" mesh="BatteryMount" rgba="0.3294117647059 0.3647058823529 0.4078431372549 1" pos="-0.0225 0 -0.0026055" quat="0.5 0.5 0.5 0.5" />
+      <geom class="appearance" name="BatteryShell" mesh="BatteryShell" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="-0.03575 0 -0.0046215" quat="0 0.7071067811865 -0.7071067811865 0" />
+      <geom class="appearance" name="BatteryPack" mesh="BatteryPack" rgba="0.1411764705882 0.3921568627451 0.7411764705882 1" pos="-0.03575 0 -0.0051" quat="0.7071067811865 0 0 0.7071067811865" />
+      <geom class="appearance" name="BatteryLid" mesh="BatteryLid" rgba="0.9254901960784 0.9372549019608 0.9529411764706 1" pos="-0.03575 0 0.0296285" quat="0 0.7071067811865 -0.7071067811865 0" />
+      <geom class="appearance" name="NeckPitchServoFlange" mesh="NeckPitchServoFlange" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="0.026 0.008 0.0324215" quat="0.69636424032 -0.69636424032 -0.122787803969 -0.122787803969" />
+      <geom class="appearance" name="NeckPitchServoIdler" mesh="NeckPitchServoIdler" rgba="0.1882352941176 0.2235294117647 0.2627450980392 1" pos="0.026 0.008 0.0324215" quat="0.69636424032 -0.69636424032 -0.122787803969 -0.122787803969" />
+      <geom class="contact" name="contact_case" mesh="contact_case" />
+      <geom class="contact" name="contact_battery" mesh="contact_battery" />
+      <site name="imu" pos="-0.0045 0 0.02794" size=".002" group="4" rgba="0 0 0 0" />
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="left_yaw" joint="left_yaw" kp="3.0" kv="0.055" ctrlrange="-0.610865238198 0.314159265359" forcerange="-0.8 0.8" />
+    <position name="left_roll" joint="left_roll" kp="3.0" kv="0.055" ctrlrange="-0.314159265359 0.4363323129986" forcerange="-0.8 0.8" />
+    <position name="left_pitch" joint="left_pitch" kp="3.0" kv="0.055" ctrlrange="-1.047197551197 1.047197551197" forcerange="-0.8 0.8" />
+    <position name="left_knee" joint="left_knee" kp="3.0" kv="0.055" ctrlrange="-1.134464013796 1.134464013796" forcerange="-0.8 0.8" />
+    <position name="left_ankle" joint="left_ankle" kp="3.0" kv="0.055" ctrlrange="-0.8726646259972 0.7330382858376" forcerange="-0.8 0.8" />
+    <position name="right_yaw" joint="right_yaw" kp="3.0" kv="0.055" ctrlrange="-0.314159265359 0.610865238198" forcerange="-0.8 0.8" />
+    <position name="right_roll" joint="right_roll" kp="3.0" kv="0.055" ctrlrange="-0.4363323129986 0.314159265359" forcerange="-0.8 0.8" />
+    <position name="right_pitch" joint="right_pitch" kp="3.0" kv="0.055" ctrlrange="-1.047197551197 1.047197551197" forcerange="-0.8 0.8" />
+    <position name="right_knee" joint="right_knee" kp="3.0" kv="0.055" ctrlrange="-1.134464013796 1.134464013796" forcerange="-0.8 0.8" />
+    <position name="right_ankle" joint="right_ankle" kp="3.0" kv="0.055" ctrlrange="-0.8726646259972 0.7330382858376" forcerange="-0.8 0.8" />
+    <position name="neck" joint="neck" kp="3.0" kv="0.055" ctrlrange="-0.628318530718 0.7853981633974" forcerange="-0.8 0.8" />
+    <position name="nod" joint="nod" kp="3.0" kv="0.055" ctrlrange="-0.8377580409573 0.9599310885969" forcerange="-0.8 0.8" />
+    <position name="pan" joint="pan" kp="3.0" kv="0.055" ctrlrange="-1.483529864195 1.483529864195" forcerange="-0.8 0.8" />
+    <position name="tilt" joint="tilt" kp="3.0" kv="0.055" ctrlrange="-0.3839724354388 0.3839724354388" forcerange="-0.8 0.8" />
+    <position name="beak" joint="beak" kp="0.4" kv="0.006" ctrlrange="0 0.610865238198" forcerange="-0.1 0.1" />
+  </actuator>
+  <sensor>
+    <jointpos name="left_yaw_pos" joint="left_yaw" />
+    <jointvel name="left_yaw_vel" joint="left_yaw" />
+    <actuatorfrc name="left_yaw_effort" actuator="left_yaw" />
+    <jointpos name="left_roll_pos" joint="left_roll" />
+    <jointvel name="left_roll_vel" joint="left_roll" />
+    <actuatorfrc name="left_roll_effort" actuator="left_roll" />
+    <jointpos name="left_pitch_pos" joint="left_pitch" />
+    <jointvel name="left_pitch_vel" joint="left_pitch" />
+    <actuatorfrc name="left_pitch_effort" actuator="left_pitch" />
+    <jointpos name="left_knee_pos" joint="left_knee" />
+    <jointvel name="left_knee_vel" joint="left_knee" />
+    <actuatorfrc name="left_knee_effort" actuator="left_knee" />
+    <jointpos name="left_ankle_pos" joint="left_ankle" />
+    <jointvel name="left_ankle_vel" joint="left_ankle" />
+    <actuatorfrc name="left_ankle_effort" actuator="left_ankle" />
+    <jointpos name="right_yaw_pos" joint="right_yaw" />
+    <jointvel name="right_yaw_vel" joint="right_yaw" />
+    <actuatorfrc name="right_yaw_effort" actuator="right_yaw" />
+    <jointpos name="right_roll_pos" joint="right_roll" />
+    <jointvel name="right_roll_vel" joint="right_roll" />
+    <actuatorfrc name="right_roll_effort" actuator="right_roll" />
+    <jointpos name="right_pitch_pos" joint="right_pitch" />
+    <jointvel name="right_pitch_vel" joint="right_pitch" />
+    <actuatorfrc name="right_pitch_effort" actuator="right_pitch" />
+    <jointpos name="right_knee_pos" joint="right_knee" />
+    <jointvel name="right_knee_vel" joint="right_knee" />
+    <actuatorfrc name="right_knee_effort" actuator="right_knee" />
+    <jointpos name="right_ankle_pos" joint="right_ankle" />
+    <jointvel name="right_ankle_vel" joint="right_ankle" />
+    <actuatorfrc name="right_ankle_effort" actuator="right_ankle" />
+    <jointpos name="neck_pos" joint="neck" />
+    <jointvel name="neck_vel" joint="neck" />
+    <actuatorfrc name="neck_effort" actuator="neck" />
+    <jointpos name="nod_pos" joint="nod" />
+    <jointvel name="nod_vel" joint="nod" />
+    <actuatorfrc name="nod_effort" actuator="nod" />
+    <jointpos name="pan_pos" joint="pan" />
+    <jointvel name="pan_vel" joint="pan" />
+    <actuatorfrc name="pan_effort" actuator="pan" />
+    <jointpos name="tilt_pos" joint="tilt" />
+    <jointvel name="tilt_vel" joint="tilt" />
+    <actuatorfrc name="tilt_effort" actuator="tilt" />
+    <jointpos name="beak_pos" joint="beak" />
+    <jointvel name="beak_vel" joint="beak" />
+    <actuatorfrc name="beak_effort" actuator="beak" />
+    <touch name="left_sole_touch" site="left_sole_touch" />
+    <touch name="right_sole_touch" site="right_sole_touch" />
+    <accelerometer name="imu_accelerometer" site="imu" />
+    <gyro name="imu_gyro" site="imu" />
+    <framequat name="attitude" objtype="site" objname="imu" />
+  </sensor>
+</mujoco>

@@ -1,24 +1,31 @@
 # DuckBuddy 装配模型
 
-[FreeCAD 整机](DuckBuddy.FCStd) · [前视预览](DuckBuddy.png) · [后视预览](DuckBuddy-rear.png) · [内部装配](DuckBuddy-open.png)
+[FreeCAD 整机](DuckBuddy.FCStd) · [前视预览](previews/DuckBuddy.png) · [后视预览](previews/DuckBuddy-rear.png) · [内部装配](previews/DuckBuddy-open.png)
 
-打开 `DuckBuddy.FCStd` 即可查看站立整机，约高 273.2 mm。模型树按躯干、颈部及头部、左腿、右腿组织，包含 69 个网格和 13 个实体对象。全部装配件默认显示，无外部文件依赖。若要查看内部，可选中头部上壳和躯干左右外壳，按空格切换显示。模型用于静态查看，未设置运动约束。
+打开 `DuckBuddy.FCStd` 即可查看站立整机，约高 273.2 mm。全部物理件默认显示，无外部文件依赖。选中头部上壳和躯干左右外壳，按空格可查看内部。[动力学模型](../README.md)从同一装配直接导出。
 
-## 尺寸与质量
+## 查看数据
 
-选中根节点 `DuckBuddy · HD-1910`，在数据面板的 `DuckBuddy` 分组中查看[实测尺寸和称重记录](../../docs/measurements/mechanical/README.md)对应的属性。根节点记录大腿轴距 42.02 mm、小腿轴距 43 mm、左右髋偏航轴距 35 mm、软脚底长 54 mm 和宽 41.1 mm。尺寸用于核对，修改属性不会改变打印网格。
+模型树从躯干开始，下面有左腿、右腿、颈部三条运动链。颈部经过头部俯仰、偏航和侧摆连接到下喙。每个刚体组都含本级物理件及下级刚体组。舵盘和机壳分开显示，可分别选中。
 
-零件或模组的 `Mass_g` 表示计入质量，`MassBasis` 说明测量或折算方法。装配分组的 `Subtotal_g` 由子项自动求和。镜头随摄像头模组计重，板卡基板与元件也只在所属模组计重一次。
+选中对象，在属性编辑器的「数据」面板中查看以下分组。CAD 使用 g、mm、g·mm² 和 rad。惯量均绕自身质心，轴向平行于对象的局部坐标轴。六项按对称矩阵的实际元素存放，包括非对角项的符号。
 
-| 根节点下的分组 | 已计质量（g） |
-|---|---:|
-| 躯干，含电池组和 PDB | 218.7 |
-| 颈部，含头部总成和 1 个风扇 | 289.2 |
-| 左髋偏航及下级组件 | 150.3 |
-| 右髋偏航及下级组件 | 150.3 |
-| 小计 | 808.5 |
+| 分组 | 属性 | 含义 |
+|---|---|---|
+| Measurements | `Mass_g`、`MassBasis` 等 | 实测或抽称折算输入。板卡整重在模组节点，舵机双盘整重及两种盘的套重在根节点 |
+| Dynamics | `RigidBody`、`MassStatus`、`InertiaBasis` | 运动归属、质量来源、惯量算法 |
+| Dynamics | `DynMass_g`、`DynCoM{X,Y,Z}_mm`、`DynI{xx,yy,zz,xy,xz,yz}_gmm2` | 本零件、本模组或本刚体的质量、质心和惯量。刚体含余量，不含子刚体。根节点为完整装配 |
+| Kinematics | `JointServo`、`AxisX/Y/Z`、`Min_rad`、`Max_rad` | 驱动器、局部正轴和暂用角度范围。转轴穿过本级原点 |
+| Allowances | `Screws`、`Jumpers`、`Misc_g` | 紧固件等效数量、线束等效根数、其他估算质量 |
+| Assembly | `Extra*`、`Tree*` | 仅本级余量、含下级的装配汇总，两者均在本级坐标系中表达 |
 
-小计按当前装配折算，整机尚未称重。两片颈部侧板、两片 PDB 减震垫和电路板卡扣标为未称重。串联线只记录常用线单重 1.1 g，未计根数。装配后还需复核线束、紧固件、踝轴离地高度和脚跟偏移。
+例如查看左大腿运动刚体用 `LeftThigh` 的 `DynMass_g`，查看从左大腿到脚底的总质量用它的 `TreeMass_g`。不能再把下级质量加到 `TreeMass_g`。镜头随摄像头模组计重。
+
+根节点的 `Measurements` 记录[散件实测](../../docs/measurements/mechanical/README.md)的五个尺寸和质量输入。尺寸记录供核对，改数值不会拉伸网格。修改几何或称重后，按[导出步骤](../README.md)刷新派生字段，直接修改 `Dyn*`、`Tree*` 或 `Extra*` 会在刷新时被覆盖。
+
+## 辅助显示
+
+在模型树的三个「辅助」分组上按空格，可查看 16 套刚体坐标系（红 X、绿 Y、蓝 Z）、15 根橙色关节正轴、16 个刚体质心及 1 个整机质心（粉色球）。标记默认关闭，不参加质量计算和 MJCF 导出。转动关节请用 MuJoCo，CAD 只保存参考姿态。
 
 ## 打印件
 
@@ -28,7 +35,7 @@
 
 ## 板卡
 
-[头部传感器](DuckBuddy-camera.png) · [主板与 HAT](DuckBuddy-hat.png) · [PDB 与减震垫](DuckBuddy-pdb.png)
+[头部传感器](previews/DuckBuddy-camera.png) · [主板与 HAT](previews/DuckBuddy-hat.png) · [PDB 与减震垫](previews/DuckBuddy-pdb.png)
 
 板框参考 DuckBuddy 的硬件接口说明、物料清单和装配照片。孔位取自前脸安装柱及躯干减震垫。各板的基板和元件分开建模，尺寸单位为 mm。
 

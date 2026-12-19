@@ -13,7 +13,7 @@ PDB 只提供传感器数据、舵机寄存器访问和时间戳。机械零点�
 |[code/orangepi/driver/](code/orangepi/driver/)|BSP 内核模块、设备树覆盖层与 systemd 服务|[安装与设备所有权](docs/ORANGEPI.md)|
 |[code/orangepi/io/](code/orangepi/io/) · [tools/](code/orangepi/tools/)|ARM C++ 硬件访问库、周期线程、验证与部署工具|[用户态接口和只读检查](docs/ORANGEPI.md#arm-用户态接口)|
 |[code/orangepi/e902/](code/orangepi/e902/) · [firmware/](code/orangepi/e902/firmware/)|ARM 加载接口与共享内存，裸机 RISC-V 程序单独构建|[E902 能力与限制](docs/E902.md)|
-|[model/cad/](model/cad/)|HD-1910 整机装配与质量小计|[FreeCAD 文件](model/cad/DuckBuddy.FCStd) · [整机预览](model/cad/DuckBuddy.png) · [内部装配](model/cad/DuckBuddy-open.png)|
+|[model/](model/README.md)|HD-1910 机械装配、质量属性与 15 关节动力学|[FreeCAD 整机](model/cad/DuckBuddy.FCStd) · [刚体数据](model/dynamics/links.json) · [MuJoCo 场景](model/mjcf/scene.xml)|
 |[docs/measurements/](docs/measurements/)|实机记录和原始数据|[机械尺寸与称重](docs/measurements/mechanical/README.md) · [PDB 验收](docs/measurements/pdb/README.md) · [异步调度](docs/measurements/orangepi/README.md)|
 
 ## 快速使用

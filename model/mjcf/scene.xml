@@ -1,0 +1,16 @@
+<mujoco model="DuckBuddy">
+  <include file="robot.xml" />
+  <visual>
+    <global azimuth="142" elevation="-16" offwidth="1200" offheight="1000" />
+    <headlight diffuse=".65 .65 .65" ambient=".35 .35 .35" specular=".12 .12 .12" />
+  </visual>
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1=".38 .53 .68" rgb2=".84 .89 .93" width="512" height="512" />
+    <texture type="2d" name="tiles" builtin="checker" mark="edge" rgb1=".29 .35 .42" rgb2=".34 .41 .49" markrgb=".47 .51 .56" width="256" height="256" />
+    <material name="floor_mat" texture="tiles" texrepeat="4 4" texuniform="true" />
+  </asset>
+  <worldbody>
+    <light pos="0.5 -0.4 1.1" dir="-.5 .4 -1" diffuse=".55 .55 .55" />
+    <geom name="floor" type="plane" size="0 0 .05" material="floor_mat" contype="1" conaffinity="14" friction=".6 .002 .0001" solref="0.008 1" />
+  </worldbody>
+</mujoco>
