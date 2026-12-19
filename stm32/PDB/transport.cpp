@@ -95,10 +95,10 @@ void finish() {
     wire[2] = used & 127;
     wire[3] = used >> 7;
     state = State::listen;
-    bus::respond(wire, used);
 #if TELEMETRY && !BENCH
-    if (devices && feedback) diagnostics::update(true);
+    if (devices && feedback) diagnostics::update();
 #endif
+    bus::respond(wire, used);
 }
 
 void reply(uint8_t result, uint8_t error = 0) {

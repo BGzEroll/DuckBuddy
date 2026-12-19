@@ -2,7 +2,7 @@
 
 Orange Pi、PDB 及舵机共用单线。上层发送一条请求，停止发送并持续接收，PDB 只在校验通过后取得这次访问权。PDB 可以发出多条飞特指令，最后发送唯一的完成帧，硬件 DE 在停止位结束时释放，USART TC 恢复监听。上层收齐并校验对应操作码和序号的完成帧后才能发下一条请求。同一时间仅一笔在途。这里的授权是总线所有权协议，不做身份认证。
 
-线上会同时出现请求回显、飞特原始收发和完成帧。上层按飞特 FF FF 帧头及 LEN 跳过飞特帧，按 D5 51 跳过本机请求回显，只接受 D5 52、地址、操作码、序号、长度及 CRC 全部匹配的完成帧。不能把其中的字节片段或线路暂时空闲当作完成。收不到完成帧时须停止发新事务，确认总线和设备状态后重新同步，不自动重放写操作。CRC 或封装错误的请求不会触发任何发送。语法正确但参数无效的授权会返回错误。
+线上有飞特原始收发和完成帧，部分主机还会收到请求回显。上层按飞特 FF FF 帧头及 LEN 跳过飞特帧，按 D5 51 跳过本机请求回显，只接受 D5 52、地址、操作码、序号、长度及 CRC 全部匹配的完成帧。不能把其中的字节片段或线路暂时空闲当作完成。收不到完成帧时须停止发新事务，确认总线和设备状态后重新同步，不自动重放写操作。CRC 或封装错误的请求不会触发任何发送。语法正确但参数无效的授权会返回错误。
 
 ## 帧格式
 
@@ -35,7 +35,7 @@ Orange Pi、PDB 及舵机共用单线。上层发送一条请求，停止发送�
 - 地址 40，宽 1，独立指定各设备的力矩开关。
 - 读固定为 56…70，返回每台 15 B 原始寄存器。期间电压、温度、负载及状态均在线，不为这些字段另发低频请求。
 
-共享反馈默认关闭。使用 `exchange(..., shared=True)` 时，PDB 仍然收齐并校验每一包，只在完成帧返回各 ID 和接收时间，将数据宽度置 0。上层必须同时保留本轮 SYNC_READ 后、完成帧前的每个原始应答，调用 `shared_records(result, responses)` 核对顺序和校验和。缺包时放弃本组，下一事务回到完整回复。HAT 直收能力未经验证。
+通用编码器默认完整返回，实测板专用的 uart7.exchange 默认共享。使用 `exchange(..., shared=True)` 时，PDB 仍然收齐并校验每一包，只在完成帧返回各 ID 和接收时间，将数据宽度置 0。上层必须同时保留本轮 SYNC_READ 后、完成帧前的每个原始应答，调用 `shared_records(result, responses)` 核对顺序和校验和。缺包时放弃本组，下一事务回到完整回复。本次 Zero 3W 与 HAT 已验证共享直收，见[端到端记录](measurements/uart7.md)。
 
 ### 完成帧
 
@@ -58,4 +58,44 @@ IMU 为 108 B，包含 float32 微秒/刻度、六轴 `<QI7fI`、融合 `<QI11fI
 
 [Orange Pi 6.6 BSP 设备树](https://github.com/orangepi-xunlong/linux-orangepi/blob/orange-pi-6.6-sun60iw2/arch/arm64/boot/dts/allwinner/sun60iw2p1.dtsi#L1729-L1742) 将 UART7 映射到 0x07080000，compatible 为 allwinner,uart-v100，64 字节 FIFO，默认 fake_tx/fake_rx。[R_CCU](https://github.com/orangepi-xunlong/linux-orangepi/blob/orange-pi-6.6-sun60iw2/bsp/drivers/clk/sunxi-ng/ccu-sun60iw2-r.c#L30-L36) 的 r-uart0 来自 r-apbs1，父源候选 dcxo、rtc32k、iosc、pll-peri0-200m、pll-ref，寄存器偏移 0x10。该时钟也供 R_UART1 和多个 R_TWI 使用，改动前要核对这些消费者。
 
-[串口驱动](https://github.com/orangepi-xunlong/linux-orangepi/blob/orange-pi-6.6-sun60iw2/bsp/drivers/uart/sunxi-uart-ng-core.c#L1080-L1088) 用 uart_get_divisor 和 DLL/DLH，未发现分数分频配置。[A733 串口讨论](https://lkml.indiana.edu/2610.0/09099.html) 指出 0xC0 对应 RS485 控制，不能当作通用 DW UART 的 DLF。24 MHz / 16 / 2 = 750 kbit/s，分频 3 得 500 kbit/s。1 Mbps 需稳定的 16 MHz 整数倍，200 MHz 用整数分频 12 或 13 再除以 16 分别约为 1.042 和 0.962 Mbps。应在目标机检查实际父源和 clk_summary，确认是否有足够准确的 16 MHz 倍频来源。iosc 的标称频率本身不能证明精度。
+[串口驱动](https://github.com/orangepi-xunlong/linux-orangepi/blob/orange-pi-6.6-sun60iw2/bsp/drivers/uart/sunxi-uart-ng-core.c#L1080-L1088) 用 uart_get_divisor 和 DLL/DLH，未发现分数分频配置。[A733 串口讨论](https://lkml.indiana.edu/2610.0/09099.html) 指出 0xC0 对应 RS485 控制，不能当作通用 DW UART 的 DLF。24 MHz / 16 / 2 = 750 kbit/s，分频 3 得 500 kbit/s。1 Mbps 需稳定的 16 MHz 整数倍，200 MHz 用整数分频 12 或 13 再除以 16 分别约为 1.042 和 0.962 Mbps。本机最终改用 200 MHz / 12，实测见下文。
+
+### 已验证的 Zero 3W 配置
+
+本次已在 A733 Orange Pi 6.6.98-sun60iw2 上安装 [pdb-uart7.dts](host/pdb-uart7.dts) 对应覆盖层，开机生效。只增加 user_overlays 条目，保留系统原有 uart7 及其他覆盖层。UART7 使用 TX DMA、RX 中断，r-apbs1 及 r-uart0 为 16666667 Hz。在 Linux 请求 B1000000，实际为约 1041667 bit/s。PDB 和舵机仍为 1 Mbps，存在约 4.17% 偏差。BSP 对该时钟有范围告警，不能将短测结果作为量产容差结论。
+
+[uart7.py](host/uart7.py) 只适配本次 Zero 3W 和 HAT。HAT 在每次发送起点有首字节移位现象，主机提交给 UART 的第一个字节用 AA，实测在 PDB 侧收到的为协议要求的 D5。其余编码和 CRC 均不变。通用编码器不改动此字节。适配器在完成帧校验通过后才复位 tty 发送环，收到原始反馈时逐台验证次序和校验和。当前 HAT 没有请求回显。超时表示所有权不明，请停止发送并检查状态。上力时应断开舵机电源。不要同时启动两个主机程序。
+
+已部署目录为香橙派的 `~/duckbuddy-pdb`。以下命令只读，默认旁听共享反馈。普通运行用 dialout 组权限即可。最后一条临时启用分核与实时调度，实际 Python 程序降回调用用户运行。
+
+```sh
+cd ~/duckbuddy-pdb
+python3 -B uart7_bench.py --count 100
+python3 -B uart7_bench.py --full --count 100
+sudo ./run-uart7.sh --hz 100 --count 500
+```
+
+**只有空载且已确认运动空间时才用写入选项。** 加 `--hold` 会使 15 台上力并写原位目标，`--partial` 只写第一台。两者正常结束均对 15 台卸力并读回。不要在已安装的承重机构上运行。测试时序不包含应用计算。
+
+应用可直接使用返回字典。例中每条记录为 ID、MCU 接收微秒和 15 字节数据，解码定义见上文。遇到共享包缺失时本次观测无效，只有收到了合法完成帧后才可再发新请求。
+
+```python
+from uart7 import open_uart, exchange
+
+with open_uart() as fd:
+    data = exchange(fd, 1, range(100, 85, -1))
+    print(data["sequence"], data["axes"], data["fusion"])
+    for device, received_us, registers in data["feedback"]:
+        print(device, received_us, registers.hex())
+```
+
+### 在同版本系统复现
+
+先核对设备树为 sun60i-a733-orangepi-zero3w、BSP 时钟 ID 和 DMA 请求 50，确认 uart7 已启用。检查现有 user_overlays 后编译安装。不要在本次已配置的系统重复添加。
+
+```sh
+dtc -@ -I dts -O dtb -o pdb-uart7.dtbo pdb-uart7.dts
+sudo install -D -m 644 pdb-uart7.dtbo /boot/overlay-user/pdb-uart7.dtbo
+```
+
+在 /boot/orangepiEnv.txt 的 user_overlays 列表追加 pdb-uart7，如原来没有该行则加 `user_overlays=pdb-uart7`，重启。核对 /sys/kernel/debug/clk/r-apbs1/clk_rate、/sys/class/tty/ttyS7/device/status 和 ctrl_info。撤销时仅移除该列表项并重启。当前板保留原配置副本 /boot/orangepiEnv.txt.pdb-original。没有设置开机自动访问或自动上力。

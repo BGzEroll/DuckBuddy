@@ -183,7 +183,7 @@ function update(d){
         <div>电流估计 ${m.current.toFixed(5)} A · 负载 ${m.load}</div>
         <div>${m.voltage.toFixed(1)} V · ${m.temperature} °C · 运动 ${m.movement} · 状态 0x${m.status.toString(16).padStart(2,'0')}</div>
       </article>`).join('') : ''
-      put('flags','完整组 '+s.ok+' · 失败 '+s.failed+' · 跳过 '+s.skipped)
+      put('flags','反馈组序号 '+s.ok)
     }
     put('clock','FINE '+fine+' · '+us.toFixed(4)+' µs/tick')
 }

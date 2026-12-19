@@ -134,34 +134,27 @@ void report() {
 #if !BENCH
 #include "diagnostics.h"
 #include "servo.h"
-#include "timebase.h"
+#include "bus.h"
 
 namespace diagnostics {
-void update(bool valid) {
-    static struct {
-        servo::Feedback feedback;
-        uint32_t ok, failed, skipped, group_us;
-        uint16_t index, count;
-    } record;
-    static_assert(sizeof(record) == 52);
-    static uint32_t last, errors;
-    if (!valid) ++errors;
-    uint32_t now = clock64::now();
-    if (now - last < 50000) return;
-    last = now;
-    record.ok = servo::group() ? servo::group()->sequence : 0;
-    record.failed = errors;
-    record.skipped = 0;
-    record.count = valid ? servo::group()->count : 1;
-    record.group_us = valid ? servo::group()->received_us : 0;
-    for (unsigned i = 0; i < record.count; i++) {
-        record.index = i;
-        if (valid)
-            record.feedback = servo::sample(i);
-        else
-            record.feedback.id = 255;
-        imu::send(0xb7, &record, sizeof record);
+void update() {
+    static uint32_t last;
+    const auto &group = *servo::group();
+    if (group.received_us - last < 100000) return;
+    last = group.received_us;
+
+    // 完成帧已打包，复用即将归还的 RX 缓冲。每个 21 B 应答向前压成 20 B。
+    uint8_t *out = bus::rx;
+    memcpy(out, &group.sequence, 4);
+    out += 4;
+    for (unsigned i = 0; i < group.count; ++i) {
+        const auto &s = group.items[i];
+        memcpy(out, &s.received_us, 4);
+        out[4] = s.id;
+        memmove(out + 5, servo::raw(i) + 5, servo::feedback_size);
+        out += 20;
     }
+    imu::send(0xb8, bus::rx, out - bus::rx);
 }
 } // namespace diagnostics
 #endif

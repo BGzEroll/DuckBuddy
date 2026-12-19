@@ -21,6 +21,10 @@ Servo = namedtuple("Servo", """
 """, defaults=(0, 0, 1))
 
 
+def signed(x, sign):
+    return -(x & (sign-1)) if x & sign else x & (sign-1)
+
+
 def tick_us(fine):
     return 1e6 / (46080 * (1 + 0.0013 * fine))
 
@@ -46,7 +50,8 @@ def records(read, log=None):
             magic, kind, fine, words = struct.unpack_from("<BBbB", buf)
             if magic != 0xda or not (kind == 0xb1 and 7 <= words <= 59 or
                                     kind == 0xb4 and words in (31, 42, len(Stats._fields)) or kind == 0xb5 and words == 2 or
-                                    kind == 0xb7 and words in (11, 13)):
+                                    kind == 0xb7 and words in (11, 13) or
+                                    kind == 0xb8 and words in range(6, 77, 5)):
                 del buf[0]
                 continue
             end = 4 + words*4
@@ -54,6 +59,18 @@ def records(read, log=None):
                 break
             if kind == 0xb4:
                 yield STATUS, fine, Stats(*struct.unpack_from(f"<{words}I", buf, 4))
+            elif kind == 0xb8:
+                sequence, = struct.unpack_from("<I", buf, 4)
+                group_us, = struct.unpack_from("<I", buf, end - 20)
+                count = (words - 1) // 5
+                for i in range(count):
+                    t, device, pos, vel, load, v, temp, _, status, moving, _, current = struct.unpack_from(
+                        "<IB3H5B2H", buf, 8 + 20*i)
+                    pos, vel, current = (signed(x, 0x8000) for x in (pos, vel, current))
+                    yield SERVO, fine, Servo(t, pos*math.tau/4096, vel*0.732*math.tau/60,
+                                             current*0.00065, v/10, signed(load, 0x400),
+                                             temp, moving, status, device, pos, vel, current,
+                                             sequence, 0, 0, group_us, i, count)
             elif kind == 0xb7:
                 yield SERVO, fine, Servo(*struct.unpack_from("<I4fh4B3h4I2H" if words == 13 else "<I4fh4B3h3I", buf, 4))
             elif kind == 0xb5:
@@ -105,7 +122,7 @@ def sample(kind, values, us):
         s = values
         return (f"ID {s.id} RX={s.received_us} µs θ={s.position:.5f} rad ω={s.velocity:.4f} rad/s "
                 f"I={s.current:+.5f} A {s.voltage:.1f} V {s.temperature} °C 负载={s.load} "
-                f"运动={s.movement} 状态={s.status:#04x} 成功/失败/跳过={s.ok}/{s.failed}/{s.skipped}"
+                f"运动={s.movement} 状态={s.status:#04x} 反馈组序号={s.ok}"
                 if s.id != 255 else f"舵机读取失败 累计 {s.failed}")
     ticks, pub, *raw = values
     v = physical(kind, raw)
