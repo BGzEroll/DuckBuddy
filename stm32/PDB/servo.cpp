@@ -12,7 +12,6 @@ StreamMetrics streaming;
 namespace {
 constexpr float angle = 6.28318530718f / 4096;
 constexpr float speed = 0.732f * 6.28318530718f / 60;
-constexpr float amp = 0.00065f; // DuckBuddy HD-1910 配置，不使用 HL-2915 的系数
 constexpr uint32_t bauds[] = {1000000, 500000, 250000, 128000, 115200, 76800, 57600, 38400};
 constexpr uint8_t ping_op = 1, read_op = 2, write_op = 3, sync_read_op = 0x82, sync_write_op = 0x83;
 constexpr uint8_t id_reg = 5, baud_reg = 6, mode_reg = 33, lock_reg = 55;
@@ -94,7 +93,7 @@ void decode(Feedback &s, const uint8_t *p, uint32_t cycles) {
     s.load = signed_word(le(p + 4), 0x400);
     s.position = scaled_constant(s.position_raw, angle);
     s.velocity = scaled_constant(s.speed_raw, speed);
-    s.current = scaled_constant(s.current_raw, amp);
+    s.target = scaled_constant(signed_word(le(p + 11)), angle);
     s.voltage = scaled_constant(p[6], 0.1f);
     s.temperature = p[7];
     s.movement = p[10];
@@ -381,6 +380,11 @@ bool sync_write_regs(uint8_t address, unsigned length, const uint8_t *entries, u
     tx[5] = address;
     tx[6] = length;
     uint8_t check = checksum(tx + 2, 5);
+    if (entries == tx + 7) {
+        tx[7 + bytes] = checksum(tx + 2, 5 + bytes);
+        start(tx, bytes + 8, 0, 0, false);
+        return true;
+    }
     auto dest = tx + 7;
     // 紧凑目标来自上层原始帧，一次遍历同时组包和校验，不经过浮点目标结构。
     for (unsigned i = 0; i < count; i++) {
@@ -404,11 +408,11 @@ bool sync_write_regs(uint8_t address, unsigned length, const uint8_t *entries, u
     return true;
 }
 
-Goal goal(float radians, float current_a, float speed_rad_s) {
+Goal goal(float radians, uint16_t limit_raw, float speed_rad_s) {
     auto bounded = [](float x, unsigned max) -> uint16_t {
         return x <= 0 ? 0 : x >= max ? max : uint16_t(x + 0.5f);
     };
-    return {bounded(radians * (1.0f / angle), 4095), bounded(current_a * (1.0f / amp), 2047),
+    return {bounded(radians * (1.0f / angle), 4095), limit_raw,
             bounded(speed_rad_s * (1.0f / speed), 32767)};
 }
 bool set_goal(uint8_t id, Goal target) {

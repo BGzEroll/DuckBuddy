@@ -7,9 +7,9 @@ constexpr unsigned feedback_size = 15;
 constexpr uint8_t broadcast = 0xfe;
 
 struct Feedback {
-    uint32_t received_us;                       // 本包最后字节的 RX DMA TC 中断入口
-    float position, velocity, current, voltage; // rad, rad/s, A, V
-    int16_t load;                               // 原始有向 PWM 计数
+    uint32_t received_us;                      // 本包最后字节的 RX DMA TC 中断入口
+    float position, velocity, target, voltage; // rad, rad/s, rad, V
+    int16_t load;                              // 原始有向 PWM 计数
     uint8_t temperature, movement, status, id;
     int16_t position_raw, speed_raw, current_raw;
 };
@@ -23,7 +23,7 @@ struct Group {
 struct Goal {
     uint16_t position, current, speed; // Mode 0，编码器绝对位置、限流、限速计数
 };
-Goal goal(float radians, float current_a, float speed_rad_s);
+Goal goal(float radians, uint16_t limit_raw, float speed_rad_s);
 
 enum class Result : uint8_t {
     idle,

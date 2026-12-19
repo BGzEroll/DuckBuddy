@@ -133,10 +133,25 @@ void report() {
 
 #if !BENCH
 #include "diagnostics.h"
+#include "timebase.h"
 #include "servo.h"
 #include "bus.h"
 
 namespace diagnostics {
+void cycle(uint8_t *wire, unsigned size, uint16_t seq, const uint8_t *ids, unsigned count) {
+    static uint32_t last;
+    uint32_t now = clock64::now();
+    if (now - last < (PROFILE ? 305000u : 105000u)) return;
+    last = now;
+    // 仅向 RTT 附加请求序号和 ID。UART 只发送原长度的完成帧。
+    memcpy(wire + size, &seq, 2);
+    memcpy(wire + size + 2, ids, count);
+    unsigned bytes = size + 2 + count;
+    unsigned pad = (-bytes) & 3;
+    memset(wire + bytes, 0, pad);
+    imu::send(0xb9, wire, bytes + pad);
+}
+
 void update() {
     static uint32_t last;
     const auto &group = *servo::group();

@@ -201,10 +201,11 @@ void uart_irq() {
         const unsigned status = USART2->ISR;
         USART2->ICR = USART_ICR_IDLECF;
         const unsigned n = GrantSize - DMA1_Channel3->CNDTR;
+        const unsigned prefix = n && (rx[0] == 0 || rx[0] == 0x80);
         TIM3->DIER &= ~TIM_DIER_CC1IE;
         if (status & (USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE) || !n || n == GrantSize) {
             listen();
-        } else if (n < 4 || n < (rx[2] | unsigned(rx[3]) << 7)) {
+        } else if (n < 4 + prefix || n - prefix < (rx[prefix + 2] | unsigned(rx[prefix + 3]) << 7)) {
             deadline(5000);
         } else {
             USART2->CR1 &= ~USART_CR1_IDLEIE;

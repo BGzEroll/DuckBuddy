@@ -1,5 +1,7 @@
 # Orange Pi Zero 3W、HAT、PDB 和 15 台 HD-1910 联调
 
+> 历史 v1 记录。当前使用 [v2 完整封装网关](io100.md)，Python 业务链路已移除。
+
 实物为 A733，Orange Pi 6.6.98-sun60iw2 BSP，PDB 端 64 MHz，舵机 ID 100…86，全部空载，未安装在关节上。以下数据来自实际 UART7 授权，含 HAT 转向、飞特报文、PDB 完成帧和主机校验。上轮的 [PDB 单机结果](fleet.md) 只作比较。未改变舵机波特率、模式、PID 和 EEPROM。
 
 ## 最终结果

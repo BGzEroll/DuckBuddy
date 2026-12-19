@@ -15,4 +15,4 @@ exec 9<>/dev/cpu_dma_latency
 printf '\x14\0\0\0' >&9
 # 只把串口测试程序放在 CPU6，使用原用户权限。
 chrt -f 20 taskset -c 6 setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups \
-    python3 -B "$(dirname "$0")/uart7_bench.py" "$@" 8>&- 9>&-
+    "$(dirname "$0")/build/test-io" "$@" 8>&- 9>&-

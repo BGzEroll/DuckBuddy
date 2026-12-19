@@ -179,9 +179,10 @@ function update(d){
       put('sclock',valid?'整组接收 '+s.group_us+' µs · 首末间隔 '+((s.group_us-s.received_us)>>>0)+' µs':'')
       el('motors').innerHTML=valid ? group.map(m=>`<article>
         <strong>ID ${m.id}</strong><small>RX DMA · ${m.received_us} µs</small>
-        <div>位置 ${m.position.toFixed(5)} rad (${m.position_raw}) · 速度 ${m.velocity.toFixed(4)} rad/s</div>
-        <div>电流估计 ${m.current.toFixed(5)} A · 负载 ${m.load}</div>
-        <div>${m.voltage.toFixed(1)} V · ${m.temperature} °C · 运动 ${m.movement} · 状态 0x${m.status.toString(16).padStart(2,'0')}</div>
+        <div>位置 ${m.position.toFixed(5)} rad (${m.position_raw}) · 速度 ${m.velocity?.toFixed(4) ?? '—'} rad/s</div>
+        <div>电流计数 ${m.current_raw ?? '—'} · 负载 ${m.load ?? '—'}</div>
+        <div>${m.voltage?.toFixed(1) ?? '—'} V · ${m.temperature ?? '—'} °C · 运动 ${m.movement ?? '—'} · 状态 0x${m.status?.toString(16).padStart(2,'0') ?? '—'}</div>
+        <small>低频 RX ${m.slow_us ?? '—'} µs · 电流 RX ${m.current_us ?? '—'} µs</small>
       </article>`).join('') : ''
       put('flags','反馈组序号 '+s.ok)
     }

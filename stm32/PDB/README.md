@@ -2,7 +2,9 @@
 
 STM32G031F8P6 裸机 C++，LSM6DSV16X 与 HD-1910（2S）并行运行。J4、J6、J7、J5 共用 1 Mbps、8N1 单线总线。**正式固件上电静默监听**。上层授予事务后，PDB 完成指定读写和数据返回，最后一个停止位发完即交还总线。IMU 始终独立采集和发布。
 
-见 [香橙派与 15 台端到端实测](measurements/uart7.md)、[授权网关协议与接口](GATEWAY.md)、[15 只实测](measurements/fleet.md)、[上一版双台基线](measurements/dual.md) 和 [IMU 参数对照](measurements/odr.md)。编号 100 至 86 仅属于当前台架，正式固件按请求中的 ID 列表工作，无机器人安装参数。
+正式配置为 ARM Linux 原生 C++、PDB v2 完整授权网关和 100 Hz 交换。15 台仅写位置，全部读 6 B，每轮再取两台低频反馈。上层不解析飞特报文。详见 [100 Hz 实测](measurements/io100.md)、[v2 协议与应用接口](GATEWAY.md)、[E902 实验](e902/README.md)。
+
+历史记录见 [香橙派与 15 台端到端实测](measurements/uart7.md)、[授权网关协议与接口](GATEWAY.md)、[15 只实测](measurements/fleet.md)、[上一版双台基线](measurements/dual.md) 和 [IMU 参数对照](measurements/odr.md)。编号 100 至 86 仅属于当前台架，正式固件按请求中的 ID 列表工作，无机器人安装参数。
 
 **传感器异常仍需关注。** 正反两面 Z 轴约 −3.94 和 +15.53 m/s²，符合约 +0.6 g 固定偏移的表现。FIFO 与直读输出寄存器一致，未做任何补偿。使用数据做闭环控制前应解决该问题。见[原始对照](measurements/README.md)。
 
@@ -18,7 +20,7 @@ STM32G031F8P6 裸机 C++，LSM6DSV16X 与 HD-1910（2S）并行运行。J4、J6�
 |日常观察| `make debug` | `make flash MODE=debug` | 全速 RTT、基础计数、WFI 空闲率，不读实时 TIMESTAMP 寄存器 |
 |实机测量| `make profile` | `make flash MODE=profile` | 增加时钟配对、耗时、双缓冲统计及栈水位 |
 
-日常调试用 `make flash MODE=debug`，随后启动 `make rtt`。Release 只向本机应用提供数据，不启动 RTT 读取器。烧录前先停止当前读取器，避免争用探针。
+日常调试用 `make flash MODE=debug`，随后启动 `make rtt`。Release 通过授权网关提供数据，不启动 RTT 读取器。烧录前先停止当前读取器，避免争用探针。
 
 保持 RTT 读取器运行，在其他终端按需启动网页和命令行工具。网页以 HTTP 监听开发机的 18087 端口，显示最近收到的样本和按秒统计，客户端可同时连接本机 9090 端口。
 
@@ -49,7 +51,7 @@ python3 measure.py build/capture.bin > build/capture.csv
 
 [main.cpp](main.cpp) 完成 64 MHz、IMU、USART2 和网关初始化。前台每轮处理一个传输事件及一批 IMU 数据，在临界区统一检查 pending 再进入 WFI。IMU 优先级 1，舵机优先级 2，优先级 0 保留。
 
-- [transport.cpp](transport.cpp) 监听授权、校验请求、发起指定事务、分段打包并返回完成帧。主机示例在 [host/gateway.py](host/gateway.py)。
+- [transport.cpp](transport.cpp) 监听授权、校验请求、发起指定事务、分段打包并返回完成帧。主机示例在 [host/test-io.cpp](host/test-io.cpp)。
 - [servo.h](servo.h) 提供飞特单播、同步、暂存和配置接口。每次只提交一笔，由前台 process 消费完成事件。raw(i) 指向本轮第 i 个原始状态包，下一次提交前有效。incoming(i) 为正在收取的组内临时值，group() 为完整双缓冲发布，首组前为空。组内 items、target_raw 和 updated 按请求顺序解释。跨发布持有时需复制。
 - [bus.cpp](bus.cpp) 使用 PA1/2/3 的 USART2_DE/TX/RX 和硬件 DE。通道 3 为 RX 普通 DMA，首段接收本机回显与第一包，后续每段收一包（常用 21 B），直接续写同一块 448 B 内存（Profile 为核对整帧回显保留 1418 B）。通道 4 发包。有后续包时 RX TC 先续接 DMA 再通知前台。舵机应答无 IDLE 或逐字节 IRQ。Release/Debug 有应答事务不打开 TX TC 中断，无应答时等待 USART TC。Profile 另测 TX DMA TC 和 USART TC。
 - DMA 硬件仲裁从高到低为 SPI RX、SPI TX、USART RX、USART TX，DMAMUX 16/17/52/53。通道 5 空闲。NVIC 优先级 1 给 IMU，2 给舵机，0 保留。通道 2/3 的共享中断只处理通道 3。
@@ -60,8 +62,8 @@ python3 measure.py build/capture.bin > build/capture.csv
 
 - `servo::probe(baud)` 改本机 USART 速率并广播 Ping，**仅限单只舵机**，成功后从 `reply().id` 取得 ID。在独立台架依次试 1000000、500000。已知 ID 则直接 `ping(id)`。读地址 0 起 71 字节可取得型号、配置及反馈。读寄存器使用 `read(id,address,length)`，结果在 `reply().data`。通用 `write` 的最后一个参数指定是否等 ACK，默认 true。
 - `set_id(id,new_id)`、`set_baud(id,code)`、`set_mode(id,mode)` 只对单台卸力设备执行。波特率参数是寄存器编号，0 为 1 Mbps，1 为 500 kbps。读取扭矩、应答级别和现值，按需解锁、写入、定时等待 EEPROM、重新锁定、回读值和锁。只在配置阶段调用。改 ID 前保证新 ID 空闲，不要用裸 Write 绕过卸力和验证。
-- `feedback(id)` 与 `sync_read(ids,n)` 均读取 56…70，后者接收 1～15 个不同的有效 ID。校验全部成功后，按 ID 列表次序读取 `sample(i)`，只在前台使用，下一次反馈处理前需要长期持有时复制。位置按原始编码器 0～4095 转 rad，未减 2048，无机械偏移或反向。负载保留有符号 PWM 计数。movement 保留整个标志字节。电流为按 HD 系数换算的估值。
-- `goal(radians, current_a, speed_rad_s)` 将非负的单圈目标、限流和限速转成 `Goal`，也能直接使用原始 counts。`set_goal(id,goal)` 和 `sync_write(ids,goals,n)` 均连续写 42…47。Sync Write 成功仅说明本机已发完且回显正确，实际执行要另行读回。默认单播控制使用应答级别 1。
+- `feedback(id)` 与 `sync_read(ids,n)` 均读取 56…70，后者接收 1～15 个不同的有效 ID。校验全部成功后，按 ID 列表次序读取 `sample(i)`，只在前台使用，下一次反馈处理前需要长期持有时复制。位置按原始编码器 0～4095 转 rad，未减 2048，无机械偏移或反向。负载保留有符号 PWM 计数。movement 保留整个标志字节。电流仅保留原始计数。
+- `goal(radians, limit_raw, speed_rad_s)` 将非负的单圈目标、限流和限速转成 `Goal`，也能直接使用原始 counts。`set_goal(id,goal)` 和 `sync_write(ids,goals,n)` 均连续写 42…47。Sync Write 成功仅说明本机已发完且回显正确，实际执行要另行读回。默认单播控制使用应答级别 1。
 - **本批 HD-1910 在卸力后写位置目标会直接重新上力。** 写之前先核对模式、限位、当前位置与活动空间，首次使用原位、非零限流和低限速。结束时停止发送目标，再 `torque(id,false)` 并读地址 40 验证。本轮只做 Mode 0 位置控制，未实现独立速度或电流闭环。
 
 ## IMU 接口
@@ -118,3 +120,4 @@ for (;;) {
 - B4h 为每秒一次的 Stats，43 个 uint32 字段按 stream.h 顺序排列，含实测模式对应的时隙步长、RTT 分频和每批字数及 WFI 唤醒计数。B5h 为测量版的两时钟配对，包含原生 32 位 tick 和时钟探测 DMA 起止计时的中点。详见 [monitor.py](monitor.py) 和 [measure.py](measure.py)。
 
 - B8h 每隔至少 100 ms 发送一组已完成的舵机快照，先写 u32 组序号，再按请求顺序重复 u32 接收时刻、u8 ID、15 B 寄存器原文。15 只连包头为 308 B。主机仍可回放旧 B7h 文件。只读仪表盘不发起事务，需上层有读取时才显示新反馈。
+- B9h 为 v2 实时交换快照，携带完整完成帧及供调试使用的请求序号和 ID 列表。Debug 最小间隔 105 ms，Profile 为 305 ms，避免每十轮固定抽取同一批设备。显示时保留低频、电流的实际接收时间，未观测字段为空。调试快照允许丢弃，不能用于控制。

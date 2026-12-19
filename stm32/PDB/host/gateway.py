@@ -3,7 +3,7 @@ from binascii import crc_hqx
 from struct import pack, unpack_from
 
 PING, READ, WRITE, REG_WRITE, ACTION = range(1, 6)
-EXCHANGE, IMU, CONFIGURE = 16, 17, 18
+EXCHANGE, IMU, CONFIGURE, INFO, HEALTH = 32, 17, 18, 33, 34
 SYNC_READ, SYNC_WRITE = 0x82, 0x83
 ADDRESS = 200
 
@@ -29,17 +29,10 @@ def frame(op, seq, payload=b""):
     return bytes(encoded)
 
 
-def exchange(seq, ids=(), targets=(), register=42, imu=True, shared=False):
-    """targets 是 (ID, bytes) 对，只传本次要写的目标。默认值为位置、限流、限速三个小端字。"""
-    width = {40: 1, 41: 7, 42: 6}[register]
-    data = bytearray([imu | (shared << 1), len(ids), len(targets), register, width])
-    data.extend(ids)
-    for device, value in targets:
-        if len(value) != width:
-            raise ValueError("目标宽度不符")
-        data.append(device)
-        data.extend(value)
-    return frame(EXCHANGE, seq, data)
+def exchange(seq, ids, slow_mask=0):
+    """SWD 回显测试用的只读 v2 请求，正式主机入口见 pdb.h。"""
+    ids = bytes(ids)
+    return frame(EXCHANGE, seq, pack("<BBHHB", 6, 0, 0, slow_mask, len(ids)) + ids)
 
 
 def decode(packet, op, seq):
@@ -60,32 +53,38 @@ def decode(packet, op, seq):
     if crc_hqx(raw, 0xffff) or raw[:4] != pack("<BBH", ADDRESS, op, seq):
         raise ValueError("CRC 或请求序号错误")
     status, err, grant, group, mask, n, width, flags = unpack_from("<BBIIHBBB", raw, 4)
-    if len(raw) != 21 + n*(5+width) + (108 if flags & 1 else 0):
-        raise ValueError("载荷长度错误")
     out = dict(status=status, device_error=err, granted_us=grant, sequence=group,
-               updated=mask, shared=bool(flags & 2), feedback=[])
+               updated=mask, feedback=[], slow=[])
     offset = 19
-    for _ in range(n):
-        device, stamp = unpack_from("<BI", raw, offset)
+    if op in (INFO, HEALTH):
+        out["data"] = bytes(raw[offset:-2])
+        return out
+    slow_mask = extra = 0
+    if op == EXCHANGE:
+        written, slow_mask, extra = unpack_from("<HHB", raw, offset)
+        out.update(written=written, slow_mask=slow_mask)
         offset += 5
+    for i in range(n):
+        if op == EXCHANGE:
+            device = i
+        else:
+            device = raw[offset]
+            offset += 1
+        stamp, = unpack_from("<I", raw, offset)
+        offset += 4
         out["feedback"].append((device, stamp, bytes(raw[offset:offset+width])))
         offset += width
+    for i in range(n):
+        if slow_mask & (1 << i):
+            stamp, = unpack_from("<I", raw, offset)
+            offset += 4
+            out["slow"].append((i, stamp, bytes(raw[offset:offset+extra])))
+            offset += extra
     if flags & 1:
         out["tick_us"], = unpack_from("<f", raw, offset)
         out["axes"] = unpack_from("<QI7fI", raw, offset + 4)
         out["fusion"] = unpack_from("<QI11fI", raw, offset + 48)
+        offset += 108
+    if offset + 2 != len(raw):
+        raise ValueError("载荷长度错误")
     return out
-
-
-def shared_records(result, responses):
-    """传入本次请求与完成帧之间的连续原始状态包，仅在 HAT 实际收到每一包时使用。"""
-    records = result["feedback"]
-    if not result["shared"] or result["status"] or len(responses) != 21 * len(records):
-        raise ValueError("未收到完整共享反馈")
-    merged = []
-    for i, (device, stamp, _) in enumerate(records):
-        pkt = responses[i*21:i*21+21]
-        if pkt[:5] != bytes((255, 255, device, 17, 0)) or sum(pkt[2:]) & 255 != 255:
-            raise ValueError("共享反馈次序、状态或校验错误")
-        merged.append((device, stamp, pkt[5:20]))
-    return merged

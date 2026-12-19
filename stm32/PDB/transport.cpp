@@ -12,14 +12,16 @@
 namespace transport {
 namespace {
 constexpr uint8_t address = 200;
-constexpr uint8_t include_imu = 1, shared_feedback = 2;
+constexpr uint8_t include_imu = 1;
 enum Command : uint8_t {
     Ping = 1,
     Read = 2,
     Write = 3,
     RegWrite = 4,
     Action = 5,
-    Exchange = 16,
+    Exchange = 0x20,
+    Info = 0x21,
+    Health = 0x22,
     Imu = 17,
     Configure = 18,
     SyncRead = 0x82,
@@ -31,6 +33,14 @@ uint8_t op, flags, read_ids[servo::max_count], devices, width, index;
 uint8_t reg_start, batch, first;
 uint16_t sequence;
 bool feedback;
+struct Cycle {
+    uint16_t writes, slow;
+    uint8_t count, total, slow_width, slow_ids[servo::max_count];
+    bool secondary;
+};
+Cycle cycle;
+uint32_t completed, failures;
+uint16_t written;
 uint32_t granted;
 alignas(4) uint8_t wire[bus::MaxResponse];
 unsigned used, code;
@@ -41,6 +51,11 @@ inline void feed(uint8_t b) { *reinterpret_cast<volatile uint8_t *>(&CRC->DR) = 
 // 反相 COBS。线上不出现 FF，避免内嵌的原始舵机数据形成飞特帧头。
 unsigned unpack(unsigned n) {
     auto p = bus::rx;
+    // HAT 换向时首个零字节可能读成 80h。它在帧外，帧本身仍以 D5 51 开始。
+    if (n && (p[0] == 0 || p[0] == 0x80)) {
+        ++p;
+        --n;
+    }
     if (n < 11 || p[0] != 0xd5 || p[1] != 0x51 || p[2] >= 128 || p[3] >= 128 ||
         n != (p[2] | unsigned(p[3]) << 7))
         return 0;
@@ -52,16 +67,16 @@ unsigned unpack(unsigned n) {
         for (unsigned j = 1; j < run; ++j) {
             uint8_t byte = p[i++];
             if (byte == 255) return 0;
-            p[out++] = byte;
+            bus::rx[out++] = byte;
             feed(byte);
         }
         if (run < 255 && i != n) {
-            p[out++] = 255;
+            bus::rx[out++] = 255;
             feed(255);
         }
     }
     // 请求附大端 CRC16，连同 CRC 送入外设后的余数为零。
-    return out >= 6 && p[0] == address && CRC->DR == 0 ? out - 2 : 0;
+    return out >= 6 && bus::rx[0] == address && CRC->DR == 0 ? out - 2 : 0;
 }
 inline void encode(uint8_t b) {
     if (b == 255) {
@@ -97,15 +112,19 @@ void finish() {
     state = State::listen;
 #if TELEMETRY && !BENCH
     if (devices && feedback) diagnostics::update();
+    if (op == Exchange && flags) diagnostics::cycle(wire, used, sequence, read_ids, cycle.total);
 #endif
     bus::respond(wire, used);
 }
 
 void reply(uint8_t result, uint8_t error = 0) {
-    if (result) devices = width = flags = 0;
+    if (result) {
+        ++failures;
+        devices = width = flags = 0;
+    }
     const bool group = devices && feedback;
     if (!imu::get_axes() || !imu::get_fusion()) flags &= ~include_imu;
-    if (flags & shared_feedback) width = 0;
+
     code = 4;
     used = 5;
     crc_start();
@@ -115,11 +134,16 @@ void reply(uint8_t result, uint8_t error = 0) {
     put(result);
     put(error);
     put(granted);
-    put(group ? servo::group()->sequence : 0u);
-    put(uint16_t((1u << devices) - 1));
+    put(op == Exchange ? completed + (result == 0) : group ? servo::group()->sequence : 0u);
+    put(uint16_t(width ? (1u << devices) - 1 : 0));
     put(devices);
     put(width);
     put(flags);
+    if (op == Exchange) {
+        put(written);
+        put(uint16_t(result ? 0 : cycle.slow));
+        put(uint8_t(result ? 0 : cycle.slow_width));
+    }
     index = 0;
     state = State::pack;
 }
@@ -130,7 +154,19 @@ bool read_batch() {
     return servo::sync_read_regs(read_ids + first, count, reg_start, width);
 }
 void pack() {
-    if (index < devices) {
+    if (op == Info) {
+        put(uint8_t(2));
+        put(uint8_t(servo::max_count));
+        put(uint16_t(bus::MaxResponse));
+        put(uint32_t(1000000));
+    } else if (op == Health) {
+        put(clock64::now());
+        put(completed);
+        put(failures);
+        put(imu::get_axes() ? imu::get_axes()->sequence : 0u);
+        put(imu::get_fusion() ? imu::get_fusion()->sequence : 0u);
+    }
+    if (index < devices && width) {
         if (op == SyncRead && index - first == batch) {
             first = index;
             state = State::servo;
@@ -138,11 +174,23 @@ void pack() {
             return;
         }
         auto p = servo::raw(index - first);
-        put(p[2]);
+        if (op != Exchange) put(p[2]);
         put(servo::received_us(index - first));
         append(p + 5, width);
         ++index;
         return;
+    }
+    if (op == Exchange && flags) {
+        if (cycle.count && !cycle.secondary) {
+            cycle.secondary = true;
+            width = cycle.slow_width;
+            index = 0;
+            devices = cycle.count;
+            state = State::servo;
+            if (!servo::sync_read_regs(cycle.slow_ids, devices, width == 2 ? 69 : 62, width)) reply(1);
+            return;
+        }
+        ++completed;
     }
     if (flags & include_imu) {
         put(imu::tick_us());
@@ -153,27 +201,45 @@ void pack() {
 }
 
 bool exchange(const uint8_t *p, unsigned n) {
-    // 可分别指定读列表和写列表。写集合由主机挑选，可只发变化项。
-    if (n < 5 || p[0] > 3) return false;
-    feedback = true;
-    flags = p[0];
-    devices = p[1];
-    unsigned count = p[2], reg = p[3], bytes = p[4];
-    if (devices > servo::max_count || count > servo::max_count || n != 5 + devices + count * (bytes + 1))
+    // 读写掩码均按本次 ID 表索引，不绑定物理关节。
+    if (n < 8 || p[0] & 0xe0 || !imu::get_axes() || !imu::get_fusion()) return false;
+    const unsigned bytes = p[1];
+    width = p[0] & 15;
+    if (width != 2 && width != 4 && width != 6 && width != 15) return false;
+    cycle.writes = p[2] | p[3] << 8;
+    cycle.slow = p[4] | p[5] << 8;
+    cycle.slow_width = !cycle.slow ? 0 : (p[0] & 16) ? 2 : 9;
+    cycle.secondary = false;
+    cycle.count = 0;
+    const unsigned nw = __builtin_popcount(cycle.writes);
+    const unsigned num = p[6];
+    if (n != 7 + num + nw * bytes || !num || num > servo::max_count ||
+        ((cycle.writes | cycle.slow) >> num) || (width == 15 && cycle.slow))
         return false;
-    width = devices ? servo::feedback_size : 0;
-    memcpy(read_ids, p + 5, devices);
-    if (count) {
-        if (!((reg == 41 && bytes == 7) || (reg == 42 && bytes == 6) || (reg == 40 && bytes == 1)))
-            return false;
-        for (unsigned i = 0; i < devices; ++i)
-            if (read_ids[i] >= servo::broadcast || memchr(read_ids, read_ids[i], i)) return false;
-        state = State::write_first;
-        return servo::sync_write_regs(reg, bytes, p + 5 + devices, count);
+    if (nw && bytes != 1 && bytes != 2 && bytes != 6 && bytes != 7) return false;
+    cycle.total = devices = num;
+    flags = include_imu;
+    // 在发起任何写事务前检查整个列表。
+    {
+        for (unsigned i = 0; i < num; ++i)
+            if (p[7 + i] >= servo::broadcast || memchr(p + 7, p[7 + i], i)) return false;
+        memcpy(read_ids, p + 7, num);
     }
-    if (devices) return servo::sync_read(read_ids, devices);
-    reply(0);
-    return true;
+    const uint8_t *values = p + 7 + num;
+    uint8_t *out = bus::tx + 7;
+    for (unsigned i = 0; i < num; ++i) {
+        if (cycle.slow & (1u << i)) cycle.slow_ids[cycle.count++] = read_ids[i];
+        if (!(cycle.writes & (1u << i))) continue;
+        *out++ = read_ids[i];
+        memcpy(out, values, bytes);
+        out += bytes;
+        values += bytes;
+    }
+    if (nw) {
+        state = State::write_first;
+        return servo::sync_write_regs(bytes == 1 ? 40 : bytes == 7 ? 41 : 42, bytes, bus::tx + 7, nw);
+    }
+    return servo::sync_read_regs(read_ids, devices, 56, width);
 }
 
 bool submit(const uint8_t *p, unsigned n) {
@@ -181,7 +247,12 @@ bool submit(const uint8_t *p, unsigned n) {
     devices = width = flags = 0;
     feedback = false;
     first = 0;
+    written = 0;
     if (op == Exchange) return exchange(p, n);
+    if ((op == Info || op == Health) && !n) {
+        reply(0);
+        return true;
+    }
     if (op == Imu && !n) {
         flags = include_imu;
         reply(0);
@@ -273,10 +344,11 @@ void process() {
     }
     if (state == State::write_first && devices) {
         state = State::servo;
-        if (!servo::sync_read(read_ids, devices)) reply(1);
+        written = cycle.writes;
+        if (!servo::sync_read_regs(read_ids, devices, 56, width)) reply(1);
         return;
     }
-    if (first)
+    if (first || (op == Exchange && cycle.secondary))
         state = State::pack;
     else
         reply(0);
