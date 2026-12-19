@@ -1,25 +1,30 @@
-# A733 E902 短时接管实测
+# A733 E902 实时 I/O 实验
 
-**只用于当前 Zero 3W 的空载台架实验。正式系统由 ARM Linux 持有 UART7，E902 保留原厂 SCP。** 本目录不参与 STM32 构建，也没有开机部署。运行加载器会中断原厂电源管理，在挂起、调频、电源状态切换或异常退出时存在系统挂起风险。普通运行不应启动它。
+**已经实现硬件中断、异步调度和内核托管的短时接管。尚不能常驻替代原厂 SCP。** 当前正式系统开机保留原厂 SCP，ARM 运行独立 I/O 线程。下述实验只能在空载台架进行。不得在 E902 实验运行中挂起、关机或执行复位操作。
 
-## 现场核对
+## 依赖与恢复
 
-参考 [tcmichals/cubie-a5e](https://github.com/tcmichals/cubie-a5e) 的 [A733 章节](https://github.com/tcmichals/cubie-a5e/blob/2e55462f734596df5e6c18bdfe159b520122ec80/docs/platforms/ALLWINNER_HETEROGENEOUS_RISCV_REFERENCE.md#13-a733-xuantie-e902-silicon-verified-bring-up-clocks-resets-rebuild--dram-glitch) 和 [启动探针](https://github.com/tcmichals/cubie-a5e/blob/2e55462f734596df5e6c18bdfe159b520122ec80/tools/e902-probe/probe.S)。社区方案使用其他板卡的无 SCP 启动环境。当前板 6.6.98 BSP 的实际情况如下。
+参考 [Cubie 的 A733 实测章节](https://github.com/tcmichals/cubie-a5e/blob/2e55462f734596df5e6c18bdfe159b520122ec80/docs/platforms/ALLWINNER_HETEROGENEOUS_RISCV_REFERENCE.md#13-a733-xuantie-e902-silicon-verified-bring-up-clocks-resets-rebuild--dram-glitch) 和 [Linux 社区的固件时钟讨论](https://lists.openwall.net/linux-kernel/2026/11/19/2859)。社区方案在其他板子用无 SCP 启动包和 remoteproc 驱动。当前板的 boot0、U-Boot、BL31 和原厂 SCP 均保留，启动区前 32 MiB 已与本地私有恢复副本核对。未重写引导区或修改 TF-A。
 
-- 启动区含 boot0、monitor、U-Boot 和 SCP。系统报告 PSCI 1.1，保留 BL31 内存 0x48000000～0x48ffffff。R_CCU 0x0701021c 为 0x10003，R_CPUCFG 0x07050008 为 1，0x07032204 指向 0x40004000。SRAM 中有 RV32 程序及 arisc、时钟挂起和 DRAM DFS 字符串，多次快照有变化。E902 已在运行。
-- 内核有 REMOTEPROC 框架，但 AW_REMOTEPROC、AW_RPMSG 和 RPMSG_VIRTIO 未启用。remoteproc 类为空，无 rpmsg 设备。消息箱有设备树节点，未绑定驱动。实验直接使用 SRAM A2、CLIC 和消息箱寄存器，未改内核、启动区、BL31 或持久化替换 SCP。
-- 已将启动介质前 32 MiB 和运行时 SRAM 快照保存在开发机私有目录，未提交镜像。试验只在确认空白的 0x60000～0x67fff 载入程序，E902 对应 0x40020000，前 24 KiB 为程序和栈，余下 8 KiB 为共享区。没有尝试从 DDR 执行。
-- Linux 以独占文件锁打开 ttyS7 使内核配置门控、引脚和分频，清空闲通道并关闭 IER，不提交 Linux TX DMA。切换 core reset 和启动向量后，E902 直接读写 0x07080000 的 FIFO。进程退出时停核、恢复原向量、清除试验区并重启 SCP。实测 SCP 会把 R_APBS1 改回 24 MHz，加载器等待其初始化后恢复实验前配置。
-- 早期 Python 非对齐映射写入和读取触发过 SIGBUS，已通过独立 SSH 操作恢复原向量和复位位。最终加载器只用对齐的 32 位设备内存访问，临时阻塞普通终止信号，析构时恢复。强杀、进程崩溃或失电跳过析构时，应断电冷启动恢复原厂镜像。加载器不能保证恢复 SCP 的全部内部状态。
+- 实板 6.6.98 BSP 的 REMOTEPROC 框架存在，AW_REMOTEPROC、RPMSG_VIRTIO 及 AW_RPMSG 未开启，无可供加载的 remoteproc 或 RPMsg 端点。两个消息箱有设备树资源，未绑定系统消息箱驱动。Linux 的 PSCI 1.1 来自固件，通过 SMC 调用。E902 原启动向量 0x40004000，配置与总线复位已释放。SRAM 有活动数据和 arisc 固件。
+- Linux 可见 cpufreq-dt、调压器与温控框架，实测 E902 运行期间 CPU 0…7 在线、可读温度与频率。原厂 SRAM 字符串涉及 PMU、唤醒源、时钟挂起、看门狗、DRAM 待机和 DFS、复位。它们是职责线索，不能据此断言每次调频都经过 SCP，或 ARM 已能接管这些职责。公开资料及现有 BSP 不能证明长期撤掉 SCP 后仍能安全管理 DDR、休眠、PMIC、热保护和关机。
+- 每次退出恢复原向量、复位和 R_APBS1。SCP 重启时会改动共用时钟。实际验证了恢复后的软件重启、poweroff、断电再启动、调频和 15 台通信。没有在撤掉 SCP 时验证完整电源管理，未验证深度休眠恢复。内核异常或掉电时由原厂启动链恢复。即使异常关闭文件能恢复 SCP，已上力舵机仍需人工断电保障安全。
 
-## 实测能力
+## 运行方式
 
-- RV32EMC 裸机 C++，GCC 14.2.0，ilp32e，-O3 -flto。固件 1666 B，BSS 5520 B。用共享状态字段报告启动、异常原因、PC、接收量和错过的定时点。rdtime 会产生非法指令异常，改用 0xe000bff8 的 MTIME 与 0xe0004000 的比较寄存器。相对 Linux 单调时间短测为约 26 MHz，mcycle 约 200 MHz。
-- CLIC 7 和 WFI 工作正常。空闲时约每 50 µs 查看共享请求，交易中约每 100 µs 按硬件 FIFO 实际水位续写和收取字节。只有长度、CRC、命令与序号正确的 PDB 完成帧才发布，超时只报失败。不依赖飞特报文。实读 DMA 控制器 0x04601028 为 4，未申请或驱动 DMA 通道，未验证 UART 外设中断路由。此版使用定时中断服务 FIFO。
-- 不启用数据缓存。共享区用单请求、单完成序号和双端内存屏障按次交接。早期纯 SRAM 紧轮询探针 500 次往返均值 1.26 µs、P99 1.92 µs、最大 18.13 µs，含主机用户态读写。另测 ARM → E902 消息箱通道 2，返回通道 1，最终 128 次往返均值 50.42 µs、P99 51.21 µs、最大 51.25 µs，含约 50 µs 定时唤醒。另一轮曾出现 779 µs 峰值。消息箱只用于启动诊断，正式试验的数据放在共享 SRAM，Linux 睡眠复查完成序号。
-- Linux 每轮提供一份请求，E902 在 260000 tick 的独立节拍发出，绝不自行重放旧目标。第一轮 Linux 交付过晚导致一次重新定相。分核与实时调度下 500 轮原位和 135 轮往返均未错过，详见[实测表](../measurements/io100.md)。ARM 同步调用会等到 E902 下一拍，调用时间与 E902 内部事务时间需要分开看。
-- 实验后以原启动链重启，核对 SCP 向量、SRAM 动态变化、8 核在线、温度、调频、PSCI、UART7 和 15 台通信。未验证整个休眠唤醒流程，也未迁移 SCP 的电源与热管理功能。需要独立的系统管理替代方案和内核级外设所有权管理，才适合常驻部署。
+开发机在本目录执行 `make`，采用 RV32EMC、ilp32e、-O3 -flto。将 build/io.bin 安装为板上 root 持有的 /lib/firmware/duckbuddy-e902.bin。使用与其来自同一提交的内核模块与 ARM 客户端。先按 [驱动说明](../host/driver/README.md) 完成安装。在香橙派 ~/duckbuddy-pdb/host 运行以下只读检查。
 
-## 构建
+```sh
+sudo select-uart7 e902
+sudo ./run-io.sh e902 read 100 0
+sudo select-uart7 arm
+```
 
-在开发机本目录用 `make` 生成 build/io.bin。ARM 端在同级 host 目录执行 `make build/test-e902`，需要保留 imu.h 和本目录源码。加载器从工作目录读 io.bin，要求本板寄存器、时钟和空白 SRAM 条件匹配。复现实验须先确认只有一个串口使用者、有可恢复的启动介质和断电条件，并保持台架空载。以 root 权限在 ARM 端短时执行 `chrt -f 20 taskset -c 6 ./build/test-e902 read:6:2:0:1:100` 可只读检查。实验需要 /dev/mem，不向常规应用提供此权限。
+内核仅在特权应用独占打开时通过 request_firmware_direct 装入固件，关闭并解除映射后恢复原向量。ARM 进程映射 8 KiB 共享 SRAM，经 read/poll 接收消息箱通知，无需 /dev/mem。冷启动不会自动替换 SCP。加载前检查启动向量、时钟、复位、未占用的消息箱和零填充试验区。**只适用于此版 BSP**，零填充检查不能代替新板内存归属核查。
+
+## 硬件实测
+
+- 0x60000…0x67fff 对应 E902 0x40020000…0x40027fff。前 24 KiB 放程序和栈，后 8 KiB 从 0x66000 起供通信使用。固件 text 3446 B、BSS 5828 B。早期探针的 mcycle 约 200 MHz，MTIME 约 26 MHz。本轮保持该频率，未改共享 PLL。
+- UART7 0x07080000。分别开关发送空、接收中断观察到 CLIC 29 置位和清除，实机按 IIR、FIFO 水位与字符超时收发。CLIC 7 用于绝对时限和事务超时，CLIC 39 接收消息箱，优先级寄存器分别写 FFh、C0h、80h，未开启嵌套。等待期间使用 WFI。TX FIFO 空只用于补写，完成以 PDB 合法完成帧为准。
+- ARM 向 0x07094000 通道 0 写通知，E902 向 0x03004000 通道 1 回复。Linux 驱动注册第一个消息箱中断。大块数据只走共享区，用对齐的 32 位访问、发布序号和内存屏障保证一致性。运行期间 Linux 不触碰 UART7 寄存器或 DMA 描述符。直接读到 DMA 控制器门控寄存器 0x04601028 为 4，未验证 E902 对整个 DMA 通道和中断的控制权。Linux 仍管理音频等 DMA，当前 UART 中断性能已满足要求。
+- 本轮 400 次运动触发 400 次定时中断、17436 次 RX、1 次 TX 补写及 88 次消息箱中断（含校时和配置）。无故障、无跳拍。轮询版的 100 µs 固定检查和 Linux 共享内存 sleep 轮询均已删除。见 [对比记录](../measurements/async.md)。

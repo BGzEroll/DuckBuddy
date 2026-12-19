@@ -1,8 +1,5 @@
 // 仅限 100…86 号空载台架。默认只读，hold 和 move 会使能扭矩。
 #include "uart.h"
-#ifdef WITH_E902
-#include "../e902/loader.h"
-#endif
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
@@ -42,12 +39,7 @@ static int check(Hardware &hw, int *home, bool verify) {
     return 0;
 }
 static int test(Hardware &hw, const char *name, unsigned runs, unsigned width, int slow, Update update,
-                bool paced, bool move
-#ifdef WITH_E902
-                ,
-                rt::Loader &e
-#endif
-) {
+                bool paced, bool move) {
     Cycle c;
     c.range = Range(width);
     c.current_only = slow < 0;
@@ -72,17 +64,12 @@ static int test(Hardware &hw, const char *name, unsigned runs, unsigned width, i
     uint32_t last = s.sequence;
     const int64_t cpu = ns(CLOCK_THREAD_CPUTIME_ID);
     const int64_t start = ns();
-#ifdef WITH_E902
-    e.schedule = paced;
-#endif
     for (unsigned j = 0; j < runs; j++) {
         int64_t due = start + 10000000LL * j;
-#ifndef WITH_E902
         if (paced && j) {
             timespec t{due / 1000000000, due % 1000000000};
             clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, nullptr);
         }
-#endif
         int64_t before = ns();
         c.slow_mask = 0;
         for (int k = 0; k < std::abs(slow); k++) c.slow_mask |= 1u << ((j * std::abs(slow) + k) % N);
@@ -125,17 +112,9 @@ static int test(Hardware &hw, const char *name, unsigned runs, unsigned width, i
         uint32_t stamp = s.granted_us;
         usec[j] = (end - before) / 1000;
         delay[j] = paced ? (before - due) / 1000 : 0;
-#ifdef WITH_E902
-        stamp = e.stats().began;
-        usec[j] = (e.stats().finished - stamp) / 26;
-        delay[j] = (end - before) / 1000;
-#endif
         if (j) period[j - 1] = stamp - prev;
         prev = stamp;
         slack[j] = (due + 10000000 - end) / 1000;
-#ifdef WITH_E902
-        slack[j] = 10000 - int(usec[j]);
-#endif
         if (paced && slack[j] < 0) ++late;
         ++done;
         if (fault) break;
@@ -173,11 +152,7 @@ static int test(Hardware &hw, const char *name, unsigned runs, unsigned width, i
     printf("%s %u %.3f %.3f %u %u %d %.2f ", name, done, 1e9 * done / total, 100. * busy / total, gaps,
            late, paced ? *std::min_element(slack, slack + done) : 0, double(span) / done);
     summary(usec, done, 1);
-#ifdef WITH_E902
-    summary(period, done - 1, 26);
-#else
     summary(period, done - 1, 1);
-#endif
     summary(delay, done, 1);
     puts("");
     return 0;
@@ -188,15 +163,9 @@ int main(int argc, char **argv) {
         puts("read:6:2:0:1:100  模式:高频字节:低频台数:目标字节:是否100Hz:周期数，hold/move 会上力");
         return 1;
     }
-#ifdef WITH_E902
-    rt::Loader e;
-    if (!e.begin("io.bin")) return 2;
-    Hardware hw(e.link());
-#else
     Uart port;
     if (!port.open_port()) return 2;
     Hardware hw(port.link());
-#endif
     if (!hw.init(ids, N)) return 3;
     Diagnostics diag;
     if (!hw.health(diag)) return 4;
@@ -211,12 +180,7 @@ int main(int argc, char **argv) {
             (strcmp(op, "read") && strcmp(op, "hold") && strcmp(op, "move")) ||
             (!strcmp(op, "read") != (!write)) || (!strcmp(op, "move") && (!hz || n < 130)))
             return 5;
-        int err = test(hw, argv[i], n, width, slow, Update(write), hz, !strcmp(op, "move")
-#ifdef WITH_E902
-                                                                           ,
-                       e
-#endif
-        );
+        int err = test(hw, argv[i], n, width, slow, Update(write), hz, !strcmp(op, "move"));
         if (err) {
             printf("error %d status %d\n", err, hw.result);
             if (err == 15 || err == 16 || err == 11) puts("未确认卸力，请断开舵机供电。");

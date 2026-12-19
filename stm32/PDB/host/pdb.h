@@ -2,6 +2,9 @@
 #include "codec.h"
 #include "../imu.h"
 
+namespace rt {
+struct Mail;
+}
 namespace pdb {
 constexpr unsigned maximum = 15;
 constexpr float rad_per_count = 6.28318530718f / 4096;
@@ -10,6 +13,9 @@ constexpr float speed_unit = 0.732f * 6.28318530718f / 60;
 struct Link {
     void *context;
     unsigned (*transfer)(void *, const uint8_t *, unsigned, Command, uint16_t, uint8_t *);
+    volatile rt::Mail *mail = nullptr;
+    int event = -1;
+    bool (*signal)(void *, uint32_t) = nullptr;
 };
 struct Stamp {
     uint32_t received_us, sequence;
@@ -44,6 +50,12 @@ struct Cycle {
     bool current_only = false;
     Goal goals[maximum]{};
 };
+// 独立于上一次完整观测。只有收到对应完成帧后 transmitted 才有意义。
+struct Outcome {
+    uint16_t sequence, transmitted;
+    uint8_t result, device_error;
+    bool returned;
+};
 struct InfoData {
     uint8_t version, capacity;
     uint16_t max_reply;
@@ -58,6 +70,10 @@ class Hardware {
     uint16_t seq = 0;
     uint8_t tx[max_request], rx[max_frame];
     State state_{};
+    friend class Periodic;
+    unsigned prepare(const Cycle &, uint8_t *) const;
+    bool publish(const uint8_t *, unsigned);
+    bool periodic = false;
     unsigned request(Command, const uint8_t *, unsigned);
 
   public:
@@ -74,6 +90,7 @@ class Hardware {
     const uint8_t *access(Command op, const uint8_t *params, unsigned size, unsigned &response_size);
     // 单线程借用，下次 exchange、init 或 read_imu 会更新此对象。
     const State &latest() const { return state_; }
+    Outcome outcome{};
     uint8_t result = 0, device_error = 0;
 };
 } // namespace pdb

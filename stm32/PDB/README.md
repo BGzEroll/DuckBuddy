@@ -2,7 +2,7 @@
 
 STM32G031F8P6 裸机 C++，LSM6DSV16X 与 HD-1910（2S）并行运行。J4、J6、J7、J5 共用 1 Mbps、8N1 单线总线。**正式固件上电静默监听**。上层授予事务后，PDB 完成指定读写和数据返回，最后一个停止位发完即交还总线。IMU 始终独立采集和发布。
 
-正式配置为 ARM Linux 原生 C++、PDB v2 完整授权网关和 100 Hz 交换。15 台仅写位置，全部读 6 B，每轮再取两台低频反馈。上层不解析飞特报文。详见 [100 Hz 实测](measurements/io100.md)、[v2 协议与应用接口](GATEWAY.md)、[E902 实验](e902/README.md)。
+正式配置为 ARM Linux 原生 C++ 异步 I/O、PDB v2 完整授权网关和 100 Hz 交换。15 台仅写位置，全部读 6 B，每轮再取两台低频反馈。上层不解析飞特报文。详见 [异步实机对照](measurements/async.md)、[驱动部署](host/driver/README.md)、[同步基线](measurements/io100.md)、[v2 协议与应用接口](GATEWAY.md)、[E902 实验](e902/README.md)。
 
 历史记录见 [香橙派与 15 台端到端实测](measurements/uart7.md)、[授权网关协议与接口](GATEWAY.md)、[15 只实测](measurements/fleet.md)、[上一版双台基线](measurements/dual.md) 和 [IMU 参数对照](measurements/odr.md)。编号 100 至 86 仅属于当前台架，正式固件按请求中的 ID 列表工作，无机器人安装参数。
 
@@ -51,7 +51,7 @@ python3 measure.py build/capture.bin > build/capture.csv
 
 [main.cpp](main.cpp) 完成 64 MHz、IMU、USART2 和网关初始化。前台每轮处理一个传输事件及一批 IMU 数据，在临界区统一检查 pending 再进入 WFI。IMU 优先级 1，舵机优先级 2，优先级 0 保留。
 
-- [transport.cpp](transport.cpp) 监听授权、校验请求、发起指定事务、分段打包并返回完成帧。主机示例在 [host/test-io.cpp](host/test-io.cpp)。
+- [transport.cpp](transport.cpp) 监听授权、校验请求、发起指定事务、分段打包并返回完成帧。主机异步示例在 [host/async-io.cpp](host/async-io.cpp)。
 - [servo.h](servo.h) 提供飞特单播、同步、暂存和配置接口。每次只提交一笔，由前台 process 消费完成事件。raw(i) 指向本轮第 i 个原始状态包，下一次提交前有效。incoming(i) 为正在收取的组内临时值，group() 为完整双缓冲发布，首组前为空。组内 items、target_raw 和 updated 按请求顺序解释。跨发布持有时需复制。
 - [bus.cpp](bus.cpp) 使用 PA1/2/3 的 USART2_DE/TX/RX 和硬件 DE。通道 3 为 RX 普通 DMA，首段接收本机回显与第一包，后续每段收一包（常用 21 B），直接续写同一块 448 B 内存（Profile 为核对整帧回显保留 1418 B）。通道 4 发包。有后续包时 RX TC 先续接 DMA 再通知前台。舵机应答无 IDLE 或逐字节 IRQ。Release/Debug 有应答事务不打开 TX TC 中断，无应答时等待 USART TC。Profile 另测 TX DMA TC 和 USART TC。
 - DMA 硬件仲裁从高到低为 SPI RX、SPI TX、USART RX、USART TX，DMAMUX 16/17/52/53。通道 5 空闲。NVIC 优先级 1 给 IMU，2 给舵机，0 保留。通道 2/3 的共享中断只处理通道 3。

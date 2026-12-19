@@ -24,8 +24,8 @@ const uint8_t *request;
 unsigned sent, payload, expected, decoded;
 bool decode_feedback, segmented;
 Result partial;
-uint8_t reader[8 + max_count], writer[bus::MaxTx];
-unsigned read_count, write_count;
+uint8_t readers[2][8 + max_count], writer[bus::MaxTx];
+unsigned write_count;
 uint8_t write_base;
 bool config_ack;
 enum class Config { none, power, unlock, program, settle, lock, verify_value, verify_lock };
@@ -255,6 +255,7 @@ bool pending() {
 }
 const uint8_t *raw(unsigned index) { return bus::rx + sent + index * (payload + 6); }
 uint32_t received_us(unsigned index) { return clock64::microseconds(bus::stamps[index]); }
+unsigned consumed() { return decoded; }
 bool busy() { return !available(); }
 const Reply &reply() { return response; }
 const Group *group() { return published; }
@@ -347,12 +348,12 @@ bool sync_read_regs(const uint8_t *list, unsigned count, uint8_t address, unsign
     if (!available() || !count || count > max_count || !length || length > 253 ||
         address + length > 256 || 8 + count * (length + 7) > sizeof bus::rx)
         return false;
-    if (read_count != count || reader[5] != address || reader[6] != length ||
+    auto &reader = readers[address == 56];
+    if (reader[3] != count + 4 || reader[5] != address || reader[6] != length ||
         memcmp(reader + 7, list, count)) {
         for (unsigned i = 0; i < count; ++i) {
             if (list[i] >= broadcast || memchr(list, list[i], i)) return false;
         }
-        read_count = count;
         reader[0] = reader[1] = 255;
         reader[2] = broadcast;
         reader[3] = count + 4;

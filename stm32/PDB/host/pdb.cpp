@@ -33,7 +33,7 @@ void auxiliary(Feedback &f, const uint8_t *p, Stamp stamp, bool current_only) {
 }
 } // namespace
 unsigned Hardware::request(Command op, const uint8_t *p, unsigned n) {
-    if (result == 255) return 0; // 未取得完成帧，禁止再次授权
+    if (periodic || result == 255) return 0; // 未取得完成帧，禁止再次授权
     unsigned len = encode(tx, op, ++seq, p, n);
     if (!len) {
         result = 1;
@@ -42,6 +42,8 @@ unsigned Hardware::request(Command op, const uint8_t *p, unsigned n) {
     unsigned used = link.transfer(link.context, tx, len, op, seq, rx);
     result = used ? rx[4] : 255;
     device_error = used ? rx[5] : 0;
+    outcome = {seq, uint16_t(op == Exchange && used >= 24 ? word(rx + 19) : 0), result, device_error,
+               used != 0};
     return result ? 0 : used;
 }
 bool Hardware::info(InfoData &v) {
@@ -104,12 +106,12 @@ const uint8_t *Hardware::access(Command op, const uint8_t *p, unsigned n, unsign
     size = request(op, p, n);
     return size ? rx : nullptr;
 }
-bool Hardware::exchange(const Cycle &c) {
+unsigned Hardware::prepare(const Cycle &c, uint8_t *p) const {
     unsigned w = unsigned(c.update), fast = unsigned(c.range);
     if (!count || (c.write_mask | c.slow_mask) >> count || (c.write_mask && !w) ||
         (fast == 15 && c.slow_mask))
         return false;
-    uint8_t p[7 + 8 * maximum];
+
     p[0] = fast | (c.current_only ? 16 : 0);
     p[1] = w;
     memcpy(p + 2, &c.write_mask, 2);
@@ -139,19 +141,33 @@ bool Hardware::exchange(const Cycle &c) {
             put(uint16_t(speed + .5f));
         }
     }
-    unsigned n = request(Exchange, p, out - p);
-    unsigned extra = c.slow_mask ? (c.current_only ? 2 : 9) : 0;
-    if (n != 24 + count * (4 + fast) + __builtin_popcount(c.slow_mask) * (4 + extra) + 108 ||
-        rx[16] != count || rx[17] != fast || rx[18] != 1 || word(rx + 19) != c.write_mask ||
-        word(rx + 21) != c.slow_mask || rx[23] != extra || word(rx + 14) != (1u << count) - 1)
+    return out - p;
+}
+bool Hardware::exchange(const Cycle &c) {
+    uint8_t p[7 + 8 * maximum];
+    unsigned size = prepare(c, p);
+    if (!size || periodic) return false;
+    unsigned n = request(Exchange, p, size);
+    if (!n || word(rx + 19) != c.write_mask || word(rx + 21) != c.slow_mask ||
+        rx[17] != unsigned(c.range))
+        return false;
+    return publish(rx, n);
+}
+bool Hardware::publish(const uint8_t *rx, unsigned n) {
+    if (n < 24) return false;
+    unsigned fast = rx[17], extra = rx[23], slow = word(rx + 21);
+    if ((fast != 2 && fast != 4 && fast != 6 && fast != 15) ||
+        (extra != 0 && extra != 2 && extra != 9) || slow >> count || bool(slow) != bool(extra) ||
+        n != 24 + count * (4 + fast) + __builtin_popcount(slow) * (4 + extra) + 108 || rx[16] != count ||
+        rx[18] != 1 || word(rx + 14) != (1u << count) - 1)
         return false;
     auto &s = state_;
     s.sequence = load<uint32_t>(rx + 10);
     s.granted_us = load<uint32_t>(rx + 6);
     s.updated = word(rx + 14);
     s.written = word(rx + 19);
-    s.current_updated = fast == 15 ? s.updated : c.slow_mask;
-    s.slow_updated = fast == 15 ? s.updated : c.current_only ? 0 : c.slow_mask;
+    s.current_updated = fast == 15 ? s.updated : slow;
+    s.slow_updated = fast == 15 ? s.updated : (extra == 2) ? 0 : slow;
     auto v = rx + 24;
     for (unsigned i = 0; i < count; ++i) {
         auto &f = s.items[i];
@@ -172,7 +188,7 @@ bool Hardware::exchange(const Cycle &c) {
         v += fast;
     }
     for (unsigned i = 0; i < count; i++)
-        if (c.slow_mask >> i & 1) {
+        if (slow >> i & 1) {
             auxiliary(s.items[i], v + 4, {load<uint32_t>(v), s.sequence}, extra == 2);
             v += 4 + extra;
         }

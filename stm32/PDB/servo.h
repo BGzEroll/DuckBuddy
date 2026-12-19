@@ -49,6 +49,7 @@ struct Reply {
 void init(uint32_t baud = 1000000);
 bool pending();
 void process();
+unsigned consumed();
 bool busy();
 const Reply &reply();
 bool probe(uint32_t baud); // 仅接一台时，指定本机波特率并广播 Ping，返回值在 reply().id

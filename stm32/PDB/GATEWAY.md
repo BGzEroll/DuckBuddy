@@ -71,35 +71,52 @@ IMU 为 108 B，包含 float32 微秒/刻度、六轴 `<QI7fI`、融合 `<QI11fI
 
 ### 已验证的 Zero 3W 配置
 
-本次已在 A733 Orange Pi 6.6.98-sun60iw2 上安装 [pdb-uart7.dts](host/pdb-uart7.dts) 对应覆盖层，开机生效。只增加 user_overlays 条目，保留系统原有 uart7 及其他覆盖层。UART7 使用 TX DMA、RX 中断，r-apbs1 及 r-uart0 为 16666667 Hz。在 Linux 请求 B1000000，实际为约 1041667 bit/s。PDB 和舵机仍为 1 Mbps，存在约 4.17% 偏差。BSP 对该时钟有范围告警，不能将短测结果作为量产容差结论。
+本次已在 A733 Orange Pi 6.6.98-sun60iw2 上安装 [pdb-uart7.dts](host/pdb-uart7.dts) 对应覆盖层，开机生效。只增加 user_overlays 条目，保留系统原有 uart7 及其他覆盖层。UART7 使用 TX DMA、RX 中断，r-apbs1 及 r-uart0 为 16666667 Hz。专用驱动直接设置 DLL=1，实际约 1041667 bit/s。PDB 和舵机仍为 1 Mbps，存在约 4.17% 偏差。BSP 对该时钟有范围告警，不能将短测结果作为量产容差结论。
 
 ### 原生 C++ 接口
 
-[Hardware](host/pdb.h) 是唯一正式上层入口，[Uart](host/uart.h) 提供 Linux 链路。[实验性的 E902](e902/README.md) 提供相同的 Link 接口。全部预分配，单线程单事务。链路对象应先构造且比 Hardware 长寿。exchange 同步等待合法完成帧，应用可将它放在独立的 I/O 线程。latest 返回对象内部的最近成功状态，跨更新或跨线程使用需自行复制。失败时不要把保留的上次结果当作新观测。
+[Hardware](host/pdb.h) 管理配置、解析和最近完整状态。[Periodic](host/periodic.h) 提供 100 Hz 异步运行。两者由同一个应用线程操作。链路先构造、最后析构。正式后端为 [Uart](host/uart.h)，由专用驱动接管 UART7。仅在受控实验中替换为 [E902 Loader](e902/loader.h)，其余调用相同。
+
+以下示例不写目标，应用可以随时提交和取样。没有新结果时可继续其他工作，不应在空循环里反复查询。
 
 ```cpp
 #include "uart.h"
+#include "periodic.h"
 
-pdb::Uart uart;
-pdb::Hardware io(uart.link());
-uint8_t ids[15];
-for (unsigned i = 0; i < 15; ++i) ids[i] = 100 - i;
-if (!uart.open_port() || !io.init(ids, 15)) return 1;
-pdb::Cycle cycle;
-for (unsigned k = 0; k < 100; ++k) {
-    // 此例连续只读。正式 100 Hz 调度参考 host/test-io.cpp 的绝对时限。
-    cycle.slow_mask = (1u << ((2*k)%15)) | (1u << ((2*k+1)%15));
-    if (!io.exchange(cycle)) return 2;
-    const auto &state = io.latest();
-    // 使用 state.items[i]、state.axes、state.fusion
+int observe() {
+    pdb::Uart port;
+    pdb::Hardware io(port.link());
+    uint8_t ids[15];
+    for (unsigned i = 0; i < 15; ++i) ids[i] = 100 - i;
+    if (!port.open_port() || !io.init(ids, 15)) return 1;
+    pdb::Periodic loop(io);
+    if (!loop.start()) return 2;
+    pdb::Cycle cycle;
+    for (unsigned k = 0; k < 100; ++k) {
+        cycle.slow_mask = (1u << ((2*k)%15)) | (1u << ((2*k+1)%15));
+        auto ticket = loop.submit(cycle);
+        if (!ticket) return 3;
+        // 此处可以计算。只想非阻塞取最新值时用 loop.latest()。
+        if (!loop.wait(50) || io.result) return 4;
+        const auto &state = io.latest();
+        // loop.timing.ticket 标识实际消费的请求。state.items、axes 和 fusion 为本次状态。
+        (void)state;
+    }
+    return loop.stop() ? 0 : 5;
 }
 ```
+
+1. 未启动周期任务时，用 io.init、info、health、read_imu、exchange 和配置接口同步访问。每次只允许一笔在途。开始周期会话后，专用线程或 E902 独占端口，直到 stop 完成本轮交接。先停止周期再单独配置或卸力。**停止周期本身不会卸力**。
+2. start 建立一个持续的只读授权会话，执行端按绝对时间每 10 ms 发一条实际授权帧。submit 为下一拍生成目标和读取范围，返回本地票号，不等待 UART。同拍多次投递取最新。未赶上该拍的写入不补发，没有新命令时默认只读 6 B 和 IMU，票号 0，低频保持原时间。应用要维持低频轮换时也必须持续投递。PDB 未得到线上请求不会自行发起操作。
+3. ARM 侧命令和返回各两个静态槽。生产者写非活动槽后用 release 发布序号，消费者 acquire 取得序号，读完再核对。E902 通过 SRAM 屏障和消息箱通知，Linux 线程使用同一交接结构及 eventfd。latest 只消费最近结果，慢消费者可能跳帧，wait 只在调用方明确选择时等待。tick 为本地调度序号，对应低 16 位的线上请求序号，反馈 sequence 为 MCU 的 32 位成功计数。三者与票号分开。
+4. 周期及同步交换都用 io.outcome 查看最近一次完成结果。returned 表示收到合法完成帧，sequence 为本次请求号，transmitted 是已发到 USART TC 的目标掩码。回显错误或后续读失败也可能非零。它不证明舵机收到或执行。错误时不替换最近成功状态，旧状态的 written 和 updated 不能当作本轮结果。result=255 表示没有确认交接，写入情况未知，禁止继续发包。异步出错后停止排程，先取结果并调用 stop。
+5. 应用可以在收到第 k 拍反馈后迅速准备 k+1 目标。需要超过当前 I/O 余量的计算时，先预填第二拍，随后 k 拍结果用于计算 k+2 目标。实际延迟见[测量记录](measurements/async.md)。应用对 io.latest() 的借用在下一次成功发布前有效，跨线程或跨更新使用需复制。
 
 - 首次位置写入前先核实模式、当前实际位置和活动空间。limits(mask, limit_raw, speed) 单独设置限流计数与限速 rad/s。torque(mask, enable) 独立控制力矩。mode(id, value) 仅在卸力下改配置。通用事务用 access，参数按表格定义，响应指针仅在下次请求前有效。
 - 正常目标通过 cycle.update、write_mask、goals[i] 提交。位置 rad，速度 rad/s，电压 V，温度 °C，负载及电流保留有向计数。限流和加速度为原始参数。Cycle 默认不写，Update::position 只发送位置，Update::goal 和 ramp 更新更多参数。Update::torque 时 torque_mask 中置 1 表示使能。
 - 每条反馈的 fast、speed_stamp、load_stamp、slow、current 各自记录接收 µs 与更新组序号。slow_updated 和 current_updated 独立标记本轮更新。首次有效数据前时间与序号为 0。INFO 和 HEALTH 用 info、health 查询。主机不解析、不合并飞特帧。当前硬件不再使用 AA 首字节替换。
-- 香橙派部署目录为 `~/duckbuddy-pdb/host`。普通只读执行 `./build/test-io read:6:2:0:1:100`，使用调优参数执行 `sudo ./run-io.sh read:6:2:0:1:500`。五个数依次为高频宽度、每周期低频台数（负数表示只取电流）、写入字节数、是否按 100 Hz 调度、周期数。**hold 与 move 均会上力**，仅限空载。脚本临时将 UART IRQ 放到 CPU7、I/O 线程放到 CPU6，使用 FIFO 20、20 µs 延迟要求及大核 performance 策略，退出恢复。
-- 本地在 [host](host) 执行 make 可编译 Linux 测试端。在香橙派重新构建时保留上级目录的 imu.h，应用链接 host/pdb.cpp 与 host/uart.cpp，使用 C++17。未安装自启动服务。
+- 香橙派部署目录为 `~/duckbuddy-pdb/host`。只读执行 `sudo ./run-io.sh arm read 200 0 2`。参数依次为后端、操作、周期数、模拟计算 µs 和每拍轮换台数。hold 和 move **均会主动上力**，仅限确认空载、无遮挡的台架。非零负载基准为跨拍计算，实际控制算法应自行安排目标生效时隙。程序退出后恢复调频、延迟及 IRQ 设置。原同步测试入口 `./build/test-io read:6:2:0:1:100` 仍可用。
+- 以 C++17 和 -pthread 编译 host/pdb.cpp、host/periodic.cpp 和 host/uart.cpp，使用 E902 时加 e902/loader.cpp。保留上级 imu.h 与 e902/shared.h。开机服务仅绑定驱动，不启动测试、周期访问或上力。
 
 ### 在同版本系统复现
 
@@ -110,4 +127,4 @@ dtc -@ -I dts -O dtb -o pdb-uart7.dtbo pdb-uart7.dts
 sudo install -D -m 644 pdb-uart7.dtbo /boot/overlay-user/pdb-uart7.dtbo
 ```
 
-在 /boot/orangepiEnv.txt 的 user_overlays 列表追加 pdb-uart7，如原来没有该行则加 `user_overlays=pdb-uart7`，重启。核对 /sys/kernel/debug/clk/r-apbs1/clk_rate、/sys/class/tty/ttyS7/device/status 和 ctrl_info。撤销时仅移除该列表项并重启。当前板保留原配置副本 /boot/orangepiEnv.txt.pdb-original。没有设置开机自动访问或自动上力。
+在 /boot/orangepiEnv.txt 的 user_overlays 列表追加 pdb-uart7，如原来没有该行则加 `user_overlays=pdb-uart7`，重启。先核对 /sys/kernel/debug/clk/r-apbs1/clk_rate，再按[驱动部署说明](host/driver/README.md)安装服务。正式后端使用 /dev/pdb-uart7，原 ttyS7 在驱动独占时不可用。撤销时先停用驱动服务，再移除覆盖层列表项并重启。当前板保留原配置副本 /boot/orangepiEnv.txt.pdb-original。没有设置开机自动访问或自动上力。

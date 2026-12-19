@@ -200,6 +200,14 @@ void pack() {
     finish();
 }
 
+// 事务进行中在非活动的 wire 缓冲逐包编码，收到错误时重建失败帧。
+bool start_feedback() {
+    if (!servo::sync_read_regs(read_ids, devices, 56, width)) return false;
+    reply(0);
+    state = State::servo;
+    return true;
+}
+
 bool exchange(const uint8_t *p, unsigned n) {
     // 读写掩码均按本次 ID 表索引，不绑定物理关节。
     if (n < 8 || p[0] & 0xe0 || !imu::get_axes() || !imu::get_fusion()) return false;
@@ -239,7 +247,7 @@ bool exchange(const uint8_t *p, unsigned n) {
         state = State::write_first;
         return servo::sync_write_regs(bytes == 1 ? 40 : bytes == 7 ? 41 : 42, bytes, bus::tx + 7, nw);
     }
-    return servo::sync_read_regs(read_ids, devices, 56, width);
+    return start_feedback();
 }
 
 bool submit(const uint8_t *p, unsigned n) {
@@ -333,22 +341,28 @@ void process() {
         return;
     }
     servo::process();
+    if (op == Exchange && state == State::servo && index < servo::consumed()) {
+        put(servo::received_us(index));
+        append(servo::raw(index) + 5, width);
+        ++index;
+    }
     if (servo::busy()) {
         if (servo::pending()) bus::notified = true;
         return;
     }
     auto &r = servo::reply();
+    // 无 ACK 同步写只有 USART TC 或超时会结束。即使回显出错也保留已发送的事实。
+    if (state == State::write_first && r.result != servo::Result::timeout) written = cycle.writes;
     if (r.result != servo::Result::ok) {
         reply(uint8_t(r.result), r.error);
         return;
     }
     if (state == State::write_first && devices) {
         state = State::servo;
-        written = cycle.writes;
-        if (!servo::sync_read_regs(read_ids, devices, 56, width)) reply(1);
+        if (!start_feedback()) reply(1);
         return;
     }
-    if (first || (op == Exchange && cycle.secondary))
+    if (first || op == Exchange)
         state = State::pack;
     else
         reply(0);

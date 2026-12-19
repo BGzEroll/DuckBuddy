@@ -1,7 +1,7 @@
 #include "uart.h"
 #include <fcntl.h>
 #include <unistd.h>
-#include <termios.h>
+#include <sys/ioctl.h>
 #include <sys/file.h>
 #include <poll.h>
 #include <time.h>
@@ -11,11 +11,10 @@ namespace pdb {
 bool Uart::open_port(const char *name) {
     fd = open(name, O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB)) return false;
-    termios t{};
-    t.c_cflag = CS8 | CLOCAL | CREAD;
-    t.c_cc[VMIN] = 1;
-    cfsetspeed(&t, B1000000);
-    return !tcsetattr(fd, TCSANOW, &t) && !tcflush(fd, TCIOFLUSH);
+    return true;
+}
+bool Uart::counters(uint64_t (&data)[4]) const {
+    return ioctl(fd, _IOR('P', 7, uint64_t[4]), data) == 0;
 }
 Uart::~Uart() {
     if (fd >= 0) close(fd);
@@ -29,13 +28,7 @@ unsigned Uart::transfer(void *arg, const uint8_t *p, unsigned n, Command op, uin
                         uint8_t *reply) {
     auto &u = *static_cast<Uart *>(arg);
     auto &x = u.input;
-    // 6.6 BSP 的 xmit 是 4096 B 环。仅下一帧将跨尾时归零。
-    if (u.tail + n > 4096) {
-        if (tcflush(u.fd, TCOFLUSH)) return 0;
-        u.tail = 0;
-    }
     if (write(u.fd, p, n) != ssize_t(n)) return 0;
-    u.tail = (u.tail + n) & 4095;
     pollfd event = {u.fd, POLLIN, 0};
     const auto end = ms() + 60;
     unsigned used = 0;
@@ -47,7 +40,7 @@ unsigned Uart::transfer(void *arg, const uint8_t *p, unsigned n, Command op, uin
         used += got;
         // 只搜索以当前末尾结束的 PDB 完成帧，旁听内容整体跳过。
         auto cursor = x + (used > max_frame ? used - max_frame : 0);
-        while (cursor + 26 <= x + used) {
+        while (x + used - cursor >= 26) {
             auto h = static_cast<uint8_t *>(memchr(cursor, 0xd5, x + used - 25 - cursor));
             if (!h) break;
             cursor = h + 1;

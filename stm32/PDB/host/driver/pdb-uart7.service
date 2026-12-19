@@ -1,0 +1,12 @@
+[Unit]
+Description=DuckBuddy PDB UART7
+After=systemd-udev-trigger.service
+ConditionPathExists=/sys/bus/platform/devices/7080000.uart
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/select-uart7 arm
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
