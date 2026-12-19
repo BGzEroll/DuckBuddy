@@ -59,15 +59,15 @@
 
 [查看舵机位置图（头部俯视、颈部与双腿正视）](previews/DuckBuddy-servo-ids.png)
 
-[空载台架](../../docs/measurements/pdb/README.md)已验证 100 至 86 这 15 个 ID 的通信，装机位置待逐个核对。图中左右以机器人自身为准。建议沿用 [MuJoCo 执行器](../mjcf/robot.xml)的顺序，按下表从左到右对应。编号递减是为了沿用台架工具的列表，已装机可直接保留各舵机原 ID。
+建议按 [MuJoCo 执行器](../mjcf/robot.xml)的顺序从 10 连续编号到 24，即 `建议 ID = 10 + ctrl 下标`。图中左右以机器人自身为准。下表各行的关节名与 ID 从左到右一一对应。
 
 | 部位与建议 PDB 接口 | `ctrl` 下标 | 关节名 | 建议总线 ID |
 |---|---|---|---|
-| 左腿 J4 | 0–4 | `left_yaw`、`left_roll`、`left_pitch`、`left_knee`、`left_ankle` | 100、99、98、97、96 |
-| 右腿 J6 | 5–9 | `right_yaw`、`right_roll`、`right_pitch`、`right_knee`、`right_ankle` | 95、94、93、92、91 |
-| 颈、头、嘴 J7 | 10–14 | `neck`、`nod`、`pan`、`tilt`、`beak` | 90、89、88、87、86 |
+| 左腿 J4 | 0–4 | `left_yaw`、`left_roll`、`left_pitch`、`left_knee`、`left_ankle` | 10、11、12、13、14 |
+| 右腿 J6 | 5–9 | `right_yaw`、`right_roll`、`right_pitch`、`right_knee`、`right_ankle` | 15、16、17、18、19 |
+| 颈、头、嘴 J7 | 10–14 | `neck`、`nod`、`pan`、`tilt`、`beak` | 20、21、22、23、24 |
 
-三个接口[共用一条总线](../../docs/PDB.md)，15 个 ID 必须互不重复。接线顺序不决定关节顺序。建议由香橙派按表中关节顺序排列实际 ID，再传给 [`Hardware::init(ids, count)`](../../code/orangepi/io/pdb.cpp)。反馈和写掩码按列表下标对应。例如左膝实际为 93，就让 `ids[3] = 93`，左膝仍对应 `ctrl[3]`。其余位置也按实机填写，不能在右髋俯仰处重复使用 93。
+[空载台架](../../docs/measurements/pdb/README.md)验证过的 ID 为 100 至 86，装机位置待逐个核对。三个接口[共用一条总线](../../docs/PDB.md)，15 个 ID 必须互不重复。若保留原 ID，香橙派按表中关节顺序排列实际 ID，再传给 [`Hardware::init(ids, count)`](../../code/orangepi/io/pdb.cpp)。反馈和写掩码按列表下标对应。例如左膝建议 ID 为 13，若实机读到 93，则填 `ids[3] = 93`，左膝仍对应 `ctrl[3]`。
 
 核对时支撑整机，确认舵机扭矩已关闭，只读位置反馈。每次轻动一个关节，往返确认同步变化的 ID，遇到阻力就停。不要用台架的 `hold` 或 `move` 识别装机关节。
 
