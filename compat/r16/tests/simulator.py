@@ -231,3 +231,54 @@ for mode_name in ('crc', 'seq', 'short', 'timeout'):
     mark.write_bytes(b'')  # simulated cold reset
     mode = ''
 print("Invalid CRC, sequence, length, missing completion: no regrant across reopen OK")
+
+# The unmodified release executable, with a test-only build of the shared
+# library that opens our PTY. No --fake, no systemd and no physical devices.
+if len(sys.argv) > 3:
+    import json
+    import signal
+    import socket
+
+    client = work / 'daemon.sock'
+    cycle = 100
+    writes.clear()
+    calls.clear()
+
+    def rpc(method):
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(2)
+            sock.connect(str(client))
+            sock.sendall(json.dumps(dict(method=method, jsonrpc='2.0', id=1, params={})).encode()+b'\n')
+            return json.loads(sock.makefile().readline())['result']
+
+    proc = subprocess.Popen(['qemu-aarch64', '-L', '/usr/aarch64-linux-gnu',
+                             '-E', 'LD_LIBRARY_PATH='+str(work/'arm'), sys.argv[3],
+                             '--params', sys.argv[4], '--socket', str(client)])
+    try:
+        for _ in range(100):
+            if cycle > 155:
+                break
+            time.sleep(.05)
+        assert cycle > 155 and not any(a == 42 for a, _ in writes)
+        assert not any(a[40] for a in regs.values())
+        assert [regs[i][50] for i in (1, 4, 6, 7, 8)] == [8, 10, 10, 8, 5]
+        time.sleep(2.4)
+        assert rpc("robot.health")["imu"]["ready"]
+        assert rpc("robot.init")["accepted"]
+        time.sleep(2.5)
+        assert len([r for a, r in writes if a == 42]) > 75
+        assert regs[1][40]
+        assert rpc("robot.relax")["accepted"]
+        time.sleep(.2)
+        assert not any(a[40] for a in regs.values())
+        mode = "timeout"
+        time.sleep(.15)
+        n = len(calls)
+        time.sleep(.25)
+        assert len(calls) == n and mark.stat().st_size == 1
+        print("ARM64 Gateway startup, r16 gains, init, relax and loss of handover OK")
+    finally:
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=5)
+
+port.unlink()

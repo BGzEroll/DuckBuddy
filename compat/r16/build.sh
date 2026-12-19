@@ -44,7 +44,6 @@ g++ -O2 -std=c++17 -Wall -Wextra -Werror tests/frames.cpp ../../code/orangepi/io
     export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/src --remap-path-prefix=$HOME=/builder"
     GATEWAY_LIB=$w/arm cargo build -j4 --locked --release -p robotd --target aarch64-unknown-linux-gnu
 )
-./tests/run.sh "$src" "$w/sim"
 ruff check --select F,E9 tools tests install.py "$src"/tools/{bringup,servo/bam_record.py,servo/latency_test.py}
 shellcheck ./*.sh tools/duck-* tests/*.sh
 (
@@ -60,7 +59,7 @@ cp -r "$src/tools/joint_align" "$kit/tools/"
 find "$kit/tools" -type d -name __pycache__ -exec rm -r {} +
 cp -r "$src/hardware/rev-a/mjcf/assets" "$kit/hardware/original/mjcf/"
 cp "$out/pdb.elf" "$src"/{LICENSE,NOTICE,UPSTREAM-CHANGES.md} README.md "$kit/"
-cp README.md provision.sh "$out/"
+cp README.md VALIDATION.md provision.sh "$out/"
 cp "$src"/{LICENSE,NOTICE,UPSTREAM-CHANGES.md} "$out/"
 {
     echo "EXPERIMENTAL / 未经实机验证"
@@ -109,12 +108,15 @@ cp upgrade/files/etc/duck-gateway-release bringup/
 tar czf "dist/$name-upgrade.tar.gz" upgrade
 tar czf "dist/$name-bringup.tar.gz" bringup
 sudo "$here/finalize.sh" "$w"
+"$here/tests/run.sh" "$src" "$w/sim" "$r/duck.toml"
 sudo umount root
-sudo e2fsck -fn "$loop"
-sudo zerofree "$loop"
-sudo e2fsck -fn "$loop"
+"$here/seal.sh" "$loop"
 cleanup
 trap - EXIT
+if LC_ALL=C grep -aFq "$HOME/" "$name.img"; then
+    echo 'Host path in image' >&2
+    exit 1
+fi
 sha256sum "$name.img" >"dist/$name.img.sha256"
 7z a -bso0 -mx=1 -mmt=4 "dist/$name.img.7z" "$name.img"
 7z x -so "dist/$name.img.7z" | sha256sum | cmp - <(cut -d' ' -f1 "dist/$name.img.sha256" | sed 's/$/  -/')
