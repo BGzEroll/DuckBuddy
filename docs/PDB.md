@@ -10,16 +10,16 @@ PDB 是共享半双工总线上的硬件网关。STM32G031F8P6 持续采集 LSM6
 
 ## 构建、烧录与只读检查
 
-在 `pdb` 执行。需要 GNU Make、Arm GNU Toolchain（含 newlib-nano、objcopy 和 size）、curl、OpenOCD 和已接入的 CMSIS-DAP 探针。实测 GCC 14.2.1、OpenOCD 0.12.0。PA13/PA14 保持 SWD 功能，烧录前让上层停止访问总线，并确保没有其他进程占用探针。
+在 `code/pdb` 执行。需要 GNU Make、Arm GNU Toolchain（含 newlib-nano、objcopy 和 size）、curl、OpenOCD 和已接入的 CMSIS-DAP 探针。实测 GCC 14.2.1、OpenOCD 0.12.0。PA13/PA14 保持 SWD 功能，烧录前让上层停止访问总线，并确保没有其他进程占用探针。
 
 ```sh
 make -j4
 make flash
 ```
 
-[Makefile](../pdb/Makefile) 首次构建下载 CMSIS Core 5.9.0 和 ST G0 设备头文件 1.4.4 至 build/include。`make` 生成同一镜像的 `build/pdb.elf` 和 `build/pdb.bin`，`make flash` 使用 SWD 4 MHz 编程、校验并复位。需要从头构建时先运行 `make clean`。手动使用二进制时起始地址为 0x08000000。ELF 中的符号供检查，不占芯片 Flash。
+[Makefile](../code/pdb/Makefile) 首次构建下载 CMSIS Core 5.9.0 和 ST G0 设备头文件 1.4.4 至 build/include。`make` 生成同一镜像的 `build/pdb.elf` 和 `build/pdb.bin`，`make flash` 使用 SWD 4 MHz 编程、校验并复位。需要从头构建时先运行 `make clean`。手动使用二进制时起始地址为 0x08000000。ELF 中的符号供检查，不占芯片 Flash。
 
-编译固定为 Cortex-M0+ Thumb、C++17、`-O3 -flto`，禁用异常和 RTTI，保留正常 float32 语义。使用启动向量、[链接脚本](../pdb/flash.ld)、CMSIS 寄存器和内存屏障，无 RTOS、HAL、动态分配或调试输出通道。运行状态通过 INFO、HEALTH、IMU 和 EXCHANGE 查询。
+编译固定为 Cortex-M0+ Thumb、C++17、`-O3 -flto`，禁用异常和 RTTI，保留正常 float32 语义。使用启动向量、[链接脚本](../code/pdb/flash.ld)、CMSIS 寄存器和内存屏障，无 RTOS、HAL、动态分配或调试输出通道。运行状态通过 INFO、HEALTH、IMU 和 EXCHANGE 查询。
 
 烧录后通过[香橙派只读检查](ORANGEPI.md#arm-用户态接口)核对设备、更新掩码和 IMU 发布序号。
 
@@ -54,18 +54,18 @@ NVIC 数值越小优先级越高，0 未占用。两个 IMU 中断同级，避�
 
 ## 运行流程
 
-1. [main.cpp](../pdb/main.cpp) 初始化 data、bss 和时钟。[imu.cpp](../pdb/imu.cpp) 核对 WHO_AM_I=70h，软件上电复位后等待 30 ms，设置 BDU、地址自增、量程、时间戳、SFLP 和 HAODR。先启动陀螺仪，再启动加速度计。身份不符时进入故障等待。仅初始化期间同步等待寄存器。
-2. 启动 [bus.cpp](../pdb/bus.cpp) 与 [transport.cpp](../pdb/transport.cpp)，在授权接收态等待。主循环每轮推进一个网关事件并消费至多一个 IMU 批次。没有待处理事件时，在 PRIMASK 临界区复查两个 pending 条件，执行 DSB、WFI 后恢复中断。休眠检查期间到达的中断仍能唤醒内核。
+1. [main.cpp](../code/pdb/main.cpp) 初始化 data、bss 和时钟。[imu.cpp](../code/pdb/imu.cpp) 核对 WHO_AM_I=70h，软件上电复位后等待 30 ms，设置 BDU、地址自增、量程、时间戳、SFLP 和 HAODR。先启动陀螺仪，再启动加速度计。身份不符时进入故障等待。仅初始化期间同步等待寄存器。
+2. 启动 [bus.cpp](../code/pdb/bus.cpp) 与 [transport.cpp](../code/pdb/transport.cpp)，在授权接收态等待。主循环每轮推进一个网关事件并消费至多一个 IMU 批次。没有待处理事件时，在 PRIMASK 临界区复查两个 pending 条件，执行 DSB、WFI 后恢复中断。休眠检查期间到达的中断仍能唤醒内核。
 3. TIM2 保持绝对比较节拍。若下个比较点已过，按当前计数重新定相。SPI 正忙或两个缓冲区尚未归还时跳过本次启动。主路径每次发送 F8h 和 21 个空字节，从 FIFO_DATA_OUT_TAG 78h 开始，利用 7Eh 到 78h 的回绕取 3 个完整 FIFO 字。每字为 TAG + 6 B 载荷。
 4. RX DMA 中断只收尾和移交。两个原始缓冲按生产与消费序号交替，解析完成后再归还，DMA 错误批次不发布。每消费 64 批，在距下一比较点有余量时检查 FIFO_STATUS。积压至少 3 字且有空槽与时间时才补读。
-5. [stream.cpp](../pdb/stream.cpp) 提取 TAG_SENSOR 位 7…3 和 TAG_CNT 位 2…1，忽略空标签 0。04h 的原生时间戳开启时隙，同一时隙可跨批次。01h 陀螺仪和 02h 加速度齐备时发布六轴。13h 旋转向量、16h 零偏及 17h 重力齐备时发布融合。TAG_CNT 改变或新时间戳到来时丢弃未完成组合。六轴与融合分别写入各自非活动快照槽，DMB 后切换指针。此层双缓冲与原始 DMA 缓冲独立。
-6. [servo.cpp](../pdb/servo.cpp) 负责飞特协议、回显及设备应答校验、配置回读。总线按已知长度重装 RX DMA，前台每次只处理一包，在后续应答传输期间把已收数据编码进待发送的完成帧。任一包失败时重建错误回复，整组成功才发布。详细状态转换见 [Gateway](GATEWAY.md)。
+5. [stream.cpp](../code/pdb/stream.cpp) 提取 TAG_SENSOR 位 7…3 和 TAG_CNT 位 2…1，忽略空标签 0。04h 的原生时间戳开启时隙，同一时隙可跨批次。01h 陀螺仪和 02h 加速度齐备时发布六轴。13h 旋转向量、16h 零偏及 17h 重力齐备时发布融合。TAG_CNT 改变或新时间戳到来时丢弃未完成组合。六轴与融合分别写入各自非活动快照槽，DMB 后切换指针。此层双缓冲与原始 DMA 缓冲独立。
+6. [servo.cpp](../code/pdb/servo.cpp) 负责飞特协议、回显及设备应答校验、配置回读。总线按已知长度重装 RX DMA，前台每次只处理一包，在后续应答传输期间把已收数据编码进待发送的完成帧。任一包失败时重建错误回复，整组成功才发布。详细状态转换见 [Gateway](GATEWAY.md)。
 
 ## IMU 数据与时间
 
 加速度和陀螺仪均为高精度 ODR 模式，量程 ±8 g 和 ±1000 °/s。FIFO 为 Continuous，无压缩，不采集温度，每时隙写入原生时间戳。六轴实测约 997 Hz，SFLP 约 498.5 Hz。网关在舵机读取结束后取得两个独立的最新完整快照。若主机读取慢会跳过中间样本，若序号未变则该路没有新观测。
 
-下表从 IMU 载荷第一个字节计，均为小端。f32 是 IEEE 754 binary32。发送顺序为 4 B 刻度、44 B SixAxis、60 B Fusion。[公共类型](../protocol/imu.h)与 [PDB 驱动接口](../pdb/imu.h)分开定义。两个结构都只复制到 sequence 末尾，不能把 C++ 结构体的尾部对齐填充发到线上。
+下表从 IMU 载荷第一个字节计，均为小端。f32 是 IEEE 754 binary32。发送顺序为 4 B 刻度、44 B SixAxis、60 B Fusion。[公共类型](../code/protocol/imu.h)与 [PDB 驱动接口](../code/pdb/imu.h)分开定义。两个结构都只复制到 sequence 末尾，不能把 C++ 结构体的尾部对齐填充发到线上。
 
 |绝对偏移 B|结构内偏移 B|类型|字段与单位|
 |---|---|---|---|
@@ -85,7 +85,7 @@ NVIC 数值越小优先级越高，0 未占用。两个 IMU 中断同级，避�
 |104|56|u32|融合 sequence|
 
 - ticks 的低 32 位为 IMU 原值。以相邻原值的 uint32 差累加到 64 位，跨越自然回绕。启动时读取有符号 INTERNAL_FREQ_FINE，缓存 `tick_us = 1e6 / (46080 × (1 + 0.0013 × fine))` 及秒/刻度。本板 fine 为 −3，约 21.78636 µs/tick。六轴和融合的相邻间隔分别为 46 和 92 tick，各自计算 dt_s，首帧为 0。序号从 1 开始，各自递增。
-- [timebase.h](../pdb/timebase.h) 在 TIM2 CC1 更新微秒基准。原始计数每 67.109 秒回绕，转换后的 MCU 微秒时间每约 71.58 分钟回绕。published_us 为数据处理完成、快照指针切换前的本地时间。与舵机接收时间同源，用 `uint32_t(new_us - old_us)` 求差。IMU tick 和 MCU 微秒属于两个时钟域，不能直接相减。复位后重新起算。
-- [units.cpp](../pdb/units.cpp) 按二进制浮点尾数乘积及一次最近偶数舍入换算。加速度 0.244 mg/count、重力 0.061 mg/count，乘 0.001 × 9.80665 转成 m/s²。角速度 35 mdps/count、零偏 4.375 mdps/count，再从 °/s 转为 rad/s。
+- [timebase.h](../code/pdb/timebase.h) 在 TIM2 CC1 更新微秒基准。原始计数每 67.109 秒回绕，转换后的 MCU 微秒时间每约 71.58 分钟回绕。published_us 为数据处理完成、快照指针切换前的本地时间。与舵机接收时间同源，用 `uint32_t(new_us - old_us)` 求差。IMU tick 和 MCU 微秒属于两个时钟域，不能直接相减。复位后重新起算。
+- [units.cpp](../code/pdb/units.cpp) 按二进制浮点尾数乘积及一次最近偶数舍入换算。加速度 0.244 mg/count、重力 0.061 mg/count，乘 0.001 × 9.80665 转成 m/s²。角速度 35 mdps/count、零偏 4.375 mdps/count，再从 °/s 转为 rad/s。
 - 保留芯片原生右手坐标系。SFLP 输出 binary16 的 XYZ，扩展到 float32 后恢复 W。若舍入使 XYZ 平方和大于 1，归一化 XYZ 并取 W=0，否则 W 为剩余量的平方根。与上一帧点积为负时整体反号。采用 Hamilton 四元数，约定 `v_ref = q ⊗ v_sensor ⊗ q*`。参考系 Z 向上，偏航无绝对北向。重力字段是静止比力参考，理想方向为 `R(q)ᵀ·[0,0,1]`，与物理重力加速度方向相反。零偏为硬件估计。两者独立输出，不从原始六轴扣除。
 - 本板有已知 Z 轴约 +0.6 g 的静态偏移，见[六面记录](measurements/pdb/six-faces.csv)。固件未引入补偿、人工标定、机身变换、附加滤波或软件融合。偏移会影响姿态估计，使用数据闭环前需评估。

@@ -1,6 +1,6 @@
 # Orange Pi A733 硬件访问
 
-仅用于 Orange Pi Zero 3W 的 6.6.98-sun60iw2 BSP 和已验证的 [UART7 设备树覆盖层](../orangepi/driver/pdb-uart7.dts)。Linux 内核模块使用内核 C API，ARM 应用、E902 和 PDB 仍为 C++。
+仅用于 Orange Pi Zero 3W 的 6.6.98-sun60iw2 BSP 和已验证的 [UART7 设备树覆盖层](../code/orangepi/driver/pdb-uart7.dts)。Linux 内核模块使用内核 C API，ARM 应用、E902 和 PDB 仍为 C++。
 
 ## 所有权
 
@@ -16,22 +16,22 @@
 开发机使用匹配板上内核的 headers-current-sun60iw2 1.0.2 包及 AArch64 交叉 GCC。板上 /opt 的头文件包内 fixdep 和 modpost 是 x86-64 程序，解包到开发机编译。KDIR 指向解包后的目录。
 
 ```sh
-make -C orangepi/driver ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KDIR=/path/to/linux-headers-6.6.98-sun60iw2
-dtc -@ -I dts -O dtb -o orangepi/driver/pdb-uart7.dtbo orangepi/driver/pdb-uart7.dts
+make -C code/orangepi/driver ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KDIR=/path/to/linux-headers-6.6.98-sun60iw2
+dtc -@ -I dts -O dtb -o code/orangepi/driver/pdb-uart7.dtbo code/orangepi/driver/pdb-uart7.dts
 ```
 
-将两个产物连同 [select-uart7](../orangepi/tools/select-uart7) 和 [pdb-uart7.service](../orangepi/driver/pdb-uart7.service) 按相同相对路径放到板上。在板上仓库根目录执行以下命令。先核实 `uname -r` 与 `modinfo -F vermagic orangepi/driver/pdb_uart.ko` 匹配，确认 UART7 空闲。
+将两个产物连同 [select-uart7](../code/orangepi/tools/select-uart7) 和 [pdb-uart7.service](../code/orangepi/driver/pdb-uart7.service) 按相同相对路径放到板上。在板上仓库根目录执行以下命令。先核实 `uname -r` 与 `modinfo -F vermagic code/orangepi/driver/pdb_uart.ko` 匹配，确认 UART7 空闲。
 
 ```sh
-sudo install -D -m644 orangepi/driver/pdb-uart7.dtbo /boot/overlay-user/pdb-uart7.dtbo
+sudo install -D -m644 code/orangepi/driver/pdb-uart7.dtbo /boot/overlay-user/pdb-uart7.dtbo
 ```
 
 在 `/boot/orangepiEnv.txt` 保留其他配置，确认 `overlays` 包含 `uart7`，`user_overlays` 包含 `pdb-uart7`。首次启用或更新覆盖层后重启。已使用相同覆盖层时无需重复操作。
 
 ```sh
-sudo install -D -m644 orangepi/driver/pdb_uart.ko /lib/modules/$(uname -r)/extra/pdb_uart.ko
-sudo install -m755 orangepi/tools/select-uart7 /usr/local/sbin/select-uart7
-sudo install -m644 orangepi/driver/pdb-uart7.service /etc/systemd/system/
+sudo install -D -m644 code/orangepi/driver/pdb_uart.ko /lib/modules/$(uname -r)/extra/pdb_uart.ko
+sudo install -m755 code/orangepi/tools/select-uart7 /usr/local/sbin/select-uart7
+sudo install -m644 code/orangepi/driver/pdb-uart7.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now pdb-uart7.service
 ```
@@ -42,15 +42,15 @@ sudo systemctl enable --now pdb-uart7.service
 
 Zero 3W 通过 HAT 连接 PDB，Linux 端口为 `/dev/pdb-uart7`。已验证上层端实际约 1.042 Mbps，PDB 和舵机保持 1 Mbps。两端偏差约 4.17%，接收容差有限，不应据此推断其他板卡或线束也可稳定运行。
 
-C++ [Hardware](../orangepi/io/pdb.h) 通过 info、health、read_imu、exchange 和 access 访问设备。周期中由 [Periodic](../orangepi/io/periodic.h) 独占链路，submit 只对下一拍有效，latest 非阻塞取得新周期结果，wait 可等待通知。检查 outcome.returned、outcome.result 和 outcome.transmitted 后再使用最新完整快照。没有新目标时上层仍可发起只读授权，PDB 不重放旧目标。先停止周期再单独配置或卸力。链路对象须比使用它的 Hardware 和 Periodic 存活更久。
+C++ [Hardware](../code/orangepi/io/pdb.h) 通过 info、health、read_imu、exchange 和 access 访问设备。周期中由 [Periodic](../code/orangepi/io/periodic.h) 独占链路，submit 只对下一拍有效，latest 非阻塞取得新周期结果，wait 可等待通知。检查 outcome.returned、outcome.result 和 outcome.transmitted 后再使用最新完整快照。没有新目标时上层仍可发起只读授权，PDB 不重放旧目标。先停止周期再单独配置或卸力。链路对象须比使用它的 Hardware 和 Periodic 存活更久。
 
-[Uart](../orangepi/io/uart.h) 打开设备，构造 `Hardware hw(port.link())`，调用 `hw.init(ids, count)` 检查 INFO 与 ID 列表。只有台架工具采用 100 至 86 的固定 ID，每支 5 台，分别接 J4、J6、J7。独立读取 IMU 可用 `hw.read_imu()` 和 `hw.latest()`。各类反馈的时间和序号分别更新，见 [Gateway](GATEWAY.md#exchange)。
+[Uart](../code/orangepi/io/uart.h) 打开设备，构造 `Hardware hw(port.link())`，调用 `hw.init(ids, count)` 检查 INFO 与 ID 列表。只有台架工具采用 100 至 86 的固定 ID，每支 5 台，分别接 J4、J6、J7。独立读取 IMU 可用 `hw.read_imu()` 和 `hw.latest()`。各类反馈的时间和序号分别更新，见 [Gateway](GATEWAY.md#exchange)。
 
-在板上仓库根目录运行。也可以在开发机指定 `make -C orangepi CXX=aarch64-linux-gnu-g++`，将生成的工具连同脚本按原目录结构复制到板上。构建时保留仓库内的 `protocol/` 与 `orangepi/` 相对位置。
+在板上仓库根目录运行。也可以在开发机指定 `make -C code/orangepi CXX=aarch64-linux-gnu-g++`，将生成的工具连同脚本按原目录结构复制到板上。构建时保留仓库内的 `code/protocol/` 与 `code/orangepi/` 相对位置。
 
 ```sh
-make -C orangepi -j2
-cd orangepi/tools
+make -C code/orangepi -j2
+cd code/orangepi/tools
 ./build/test-io read:6:2:0:1:100
 sudo ./run-io.sh arm read 200 0 2
 ```

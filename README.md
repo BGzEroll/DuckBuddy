@@ -8,11 +8,11 @@ PDB 只提供传感器数据、舵机寄存器访问和时间戳。机械零点�
 
 |目录|内容|详细说明|
 |---|---|---|
-|[pdb/](pdb/)|唯一 STM32 裸机固件，C++17、64 MHz、DMA 与 WFI|[引脚、执行流程与烧录](docs/PDB.md) · [IMU 数据与时间](docs/PDB.md#imu-数据与时间)|
-|[protocol/](protocol/)|跨处理器的 Gateway 定义、IMU 类型与主机编解码|[通信协议](docs/GATEWAY.md) · [舵机寄存器](docs/GATEWAY.md#hd-1910-寄存器)|
-|[orangepi/driver/](orangepi/driver/)|BSP 内核模块、设备树覆盖层与 systemd 服务|[安装与设备所有权](docs/ORANGEPI.md)|
-|[orangepi/io/](orangepi/io/) · [tools/](orangepi/tools/)|ARM C++ 硬件访问库、周期线程、验证与部署工具|[用户态接口和只读检查](docs/ORANGEPI.md#arm-用户态接口)|
-|[orangepi/e902/](orangepi/e902/) · [firmware/](orangepi/e902/firmware/)|ARM 加载接口与共享内存，裸机 RISC-V 程序单独构建|[E902 能力与限制](docs/E902.md)|
+|[code/pdb/](code/pdb/)|唯一 STM32 裸机固件，C++17、64 MHz、DMA 与 WFI|[引脚、执行流程与烧录](docs/PDB.md) · [IMU 数据与时间](docs/PDB.md#imu-数据与时间)|
+|[code/protocol/](code/protocol/)|跨处理器的 Gateway 定义、IMU 类型与主机编解码|[通信协议](docs/GATEWAY.md) · [舵机寄存器](docs/GATEWAY.md#hd-1910-寄存器)|
+|[code/orangepi/driver/](code/orangepi/driver/)|BSP 内核模块、设备树覆盖层与 systemd 服务|[安装与设备所有权](docs/ORANGEPI.md)|
+|[code/orangepi/io/](code/orangepi/io/) · [tools/](code/orangepi/tools/)|ARM C++ 硬件访问库、周期线程、验证与部署工具|[用户态接口和只读检查](docs/ORANGEPI.md#arm-用户态接口)|
+|[code/orangepi/e902/](code/orangepi/e902/) · [firmware/](code/orangepi/e902/firmware/)|ARM 加载接口与共享内存，裸机 RISC-V 程序单独构建|[E902 能力与限制](docs/E902.md)|
 |[model/cad/](model/cad/)|机械装配模型|[FreeCAD 文件](model/cad/DuckBuddy.FCStd) · [预览图](model/cad/DuckBuddy.png)|
 |[docs/measurements/](docs/measurements/)|实机记录和原始数据|[PDB 验收](docs/measurements/pdb/README.md) · [异步调度](docs/measurements/orangepi/README.md)|
 
@@ -21,15 +21,15 @@ PDB 只提供传感器数据、舵机寄存器访问和时间戳。机械零点�
 在仓库根目录运行。首次编译需联网获取 CMSIS 头文件。烧录前停止主机总线访问并接入 CMSIS-DAP。
 
 ```sh
-make -C pdb -j4
-make -C pdb flash
+make -C code/pdb -j4
+make -C code/pdb flash
 ```
 
 在已安装专用驱动的香橙派上，使用同一提交构建 ARM 程序。以下命令适用于 100 至 86 号舵机全接入的台架，只读取反馈。
 
 ```sh
-make -C orangepi -j2
-orangepi/tools/build/test-io read:6:2:0:1:20
+make -C code/orangepi -j2
+code/orangepi/tools/build/test-io read:6:2:0:1:20
 ```
 
 **写目标位置可能使舵机上力。** 操作前阅读[总线授权与事务边界](docs/GATEWAY.md#授权与事务边界)。本板加速度 Z 轴存在已测静态偏移，固件保留原始观测，详见[测量记录](docs/measurements/pdb/README.md)。

@@ -18,4 +18,4 @@
 
 ## 只读接口核对
 
-在 Zero 3W 上用同一份 ARM 原生构建做短时核对。直接运行 `./build/async-io arm read 20 0 2` 收到 20 组，拍号出现一次不连续。使用 `orangepi/tools/` 下的 `sudo ./run-io.sh arm read 30 0 2` 收到 30 组，gaps 和 missing 均为 0。两次均无 UART 溢出或线路错误。两组的调度条件不同，短窗口不能归因或推断长期性能。
+在 Zero 3W 上用同一份 ARM 原生构建做短时核对。直接运行 `./build/async-io arm read 20 0 2` 收到 20 组，拍号出现一次不连续。使用 `code/orangepi/tools/` 下的 `sudo ./run-io.sh arm read 30 0 2` 收到 30 组，gaps 和 missing 均为 0。两次均无 UART 溢出或线路错误。两组的调度条件不同，短窗口不能归因或推断长期性能。
