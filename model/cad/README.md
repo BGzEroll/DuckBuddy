@@ -55,6 +55,24 @@
 
 15 台舵机采用[飞特 HD-1910-C001 资料页](https://ftservo.github.io/ftservo-wiki/en/products/models/hd-1910-c001/main/)提供的 [STEP](https://ftservo.github.io/ftservo-wiki/en/products/models/hd-1910-c001/images/HD-1910-C001-20260902.stp) 外形。文件内部装配名含 `HL-2915-C002`，已对照[安装图](https://ftservo.github.io/ftservo-wiki/en/products/models/hd-1910-c001/images/drawing.webp)核对 34 × 20 × 23 mm 壳体、30 × 16 mm 安装孔距、约 Ø16 mm 舵盘及 Ø12 mm 孔分布圆。模型按颈部两台双盘、其余单盘布置，未核实实物批次、插座及内部结构。
 
+### 舵机位置与建议 ID
+
+[查看舵机位置图（头部俯视、颈部与双腿正视）](previews/DuckBuddy-servo-ids.png)
+
+[空载台架](../../docs/measurements/pdb/README.md)已验证 100 至 86 这 15 个 ID 的通信，装机位置待逐个核对。图中左右以机器人自身为准。建议沿用 [MuJoCo 执行器](../mjcf/robot.xml)的顺序，按下表从左到右对应。编号递减是为了沿用台架工具的列表，已装机可直接保留各舵机原 ID。
+
+| 部位与建议 PDB 接口 | `ctrl` 下标 | 关节名 | 建议总线 ID |
+|---|---|---|---|
+| 左腿 J4 | 0–4 | `left_yaw`、`left_roll`、`left_pitch`、`left_knee`、`left_ankle` | 100、99、98、97、96 |
+| 右腿 J6 | 5–9 | `right_yaw`、`right_roll`、`right_pitch`、`right_knee`、`right_ankle` | 95、94、93、92、91 |
+| 颈、头、嘴 J7 | 10–14 | `neck`、`nod`、`pan`、`tilt`、`beak` | 90、89、88、87、86 |
+
+三个接口[共用一条总线](../../docs/PDB.md)，15 个 ID 必须互不重复。接线顺序不决定关节顺序。建议由香橙派按表中关节顺序排列实际 ID，再传给 [`Hardware::init(ids, count)`](../../code/orangepi/io/pdb.cpp)。反馈和写掩码按列表下标对应。例如左膝实际为 93，就让 `ids[3] = 93`，左膝仍对应 `ctrl[3]`。其余位置也按实机填写，不能在右髋俯仰处重复使用 93。
+
+核对时支撑整机，确认舵机扭矩已关闭，只读位置反馈。每次轻动一个关节，往返确认同步变化的 ID，遇到阻力就停。不要用台架的 `hold` 或 `move` 识别装机关节。
+
+后续每个关节分别记录实际 ID、正方向、零位和可用范围。以 CAD 站姿和闭嘴为零，方向按模型正轴核对。使用已换算为弧度的 `position` 时，跨圈读数先展开到与零位连续的区间，再计算 `q = sign × (position − zero)`，其中 `sign` 为 +1 或 −1。模型中的暂用行程仍需实机复核。
+
 ## 校核范围
 
 在 FreeCAD 26.3 中重新打开后，已核对网格面数、全局位姿及五组板卡的实体有效性和外廓。静态检查覆盖板卡、安装柱和邻近零件，未包含排线弯折和动态间隙。脚掌与脚踝、头部下壳与舵机等处仍有局部交叠。头部上壳和两件大腿支架的源网格存在开放边，未做实体修补。加工或改孔前需对照实物复核。
