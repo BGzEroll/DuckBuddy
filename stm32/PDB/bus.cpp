@@ -6,17 +6,10 @@ uint8_t tx[MaxFrame];
 alignas(4) uint8_t rx[MaxRx];
 uint32_t stamps[MaxServos];
 namespace {
-unsigned part, count, offset, bit_divider;
-volatile bool same_rate;
-#if GATEWAY
+unsigned part, count, offset;
 volatile bool listening, replying;
-#if PROFILE
-__attribute__((used)) volatile uint32_t grant_times[3];
-#endif
-#endif
 volatile unsigned packets;
-volatile bool active, ready, tick, write_tick;
-volatile uint16_t period, write_period;
+volatile bool active, ready;
 Completion result;
 constexpr unsigned rx_flags = DMA_CCR_MINC | DMA_CCR_PL_0 | DMA_CCR_EN;
 
@@ -40,22 +33,8 @@ void complete(uint32_t stamp, unsigned received, bool timeout) {
     notified = true;
 }
 } // namespace
-#if PROFILE
-Metrics metrics;
-RxMetrics rx_metrics;
-#if BENCH
-uint32_t de_high, de_low;
-#endif
-#endif
 
-void set_baud(unsigned baud) {
-    USART2->CR1 = 0;
-    bit_divider = (64000000u + baud / 2) / baud;
-    USART2->BRR = bit_divider;
-    USART2->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
-}
-
-void init(unsigned baud) {
+void init() {
     RCC->IOPENR |= RCC_IOPENR_GPIOAEN;
     RCC->AHBENR |= RCC_AHBENR_DMA1EN;
     RCC->APBENR1 |= RCC_APBENR1_USART2EN;
@@ -71,7 +50,8 @@ void init(unsigned baud) {
     NVIC_EnableIRQ(DMA1_Channel2_3_IRQn);
     USART2->CR3 = USART_CR3_DEM | USART_CR3_DMAR | USART_CR3_DMAT;
 
-    set_baud(baud);
+    USART2->BRR = 64; // APB 64 MHz，1 Mbps，8N1
+    USART2->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
     RCC->APBENR1 |= RCC_APBENR1_TIM3EN;
     TIM3->PSC = 63;
     TIM3->ARR = 0xffff;
@@ -82,10 +62,6 @@ void init(unsigned baud) {
     NVIC_SetPriority(TIM3_IRQn, 2);
     NVIC_EnableIRQ(USART2_IRQn);
     NVIC_EnableIRQ(TIM3_IRQn);
-#if PROFILE
-    NVIC_SetPriority(DMA1_Ch4_5_DMAMUX1_OVR_IRQn, 2);
-    NVIC_EnableIRQ(DMA1_Ch4_5_DMAMUX1_OVR_IRQn);
-#endif
 }
 
 void start(const uint8_t *packet, unsigned size, unsigned reply_size, unsigned devices) {
@@ -105,28 +81,14 @@ void start(const uint8_t *packet, unsigned size, unsigned reply_size, unsigned d
     DMA1_Channel3->CMAR = uint32_t(rx);
     DMA1_Channel3->CNDTR = offset;
     unsigned receive = rx_flags | (devices ? DMA_CCR_TCIE : 0);
-#if GATEWAY && !PROFILE
     // 上行长回复的回显无需保留，固定写入同一字节，直到最后一个停止位。
     if (replying && size > sizeof rx) receive &= ~DMA_CCR_MINC;
-#endif
     DMA1_Channel3->CCR = receive;
-#if GATEWAY
-    if (!replying)
-#endif
-        deadline(((size + part * count) * 10 * bit_divider >> 6) + 500 + 500 * devices);
-    unsigned flags = DMA_CCR_DIR | DMA_CCR_MINC | DMA_CCR_EN;
-#if PROFILE
-    flags |= DMA_CCR_TCIE;
-    metrics.start = TIM2->CNT;
-#endif
-    DMA1_Channel4->CCR = flags; // PL=00，TX 最低优先级
-#if !PROFILE
-    if (!devices)
-#endif
-        USART2->CR1 |= USART_CR1_TCIE;
+    if (!replying) deadline((size + part * count) * 10 + 500 + 500 * devices);
+    DMA1_Channel4->CCR = DMA_CCR_DIR | DMA_CCR_MINC | DMA_CCR_EN; // PL=00，TX 最低优先级
+    if (!devices) USART2->CR1 |= USART_CR1_TCIE;
 }
 
-#if GATEWAY
 // 上位机授权帧，4 字节前缀含 14 位长度。IDLE 只用来检查 DMA 已接收的字节。
 // Linux 分段发送时允许中间停顿，超时只丢弃截断请求。
 void listen() {
@@ -146,7 +108,6 @@ void respond(const uint8_t *packet, unsigned length) {
     replying = true;
     start(packet, length, 0, 0);
 }
-#endif
 
 void wait_us(unsigned us) {
     active = true;
@@ -182,21 +143,11 @@ void rx_irq() {
     if (i + 1 == count) {
         result.line_error = USART2->ISR & (USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE);
         complete(now, offset, false);
-#if PROFILE
-        metrics.end = now;
-#endif
     }
-#if PROFILE
-    uint32_t dt = TIM2->CNT - now;
-    ++rx_metrics.calls;
-    rx_metrics.cycles += dt;
-    if (dt > rx_metrics.peak) rx_metrics.peak = dt;
-#endif
 }
 
 void uart_irq() {
     const uint32_t now = TIM2->CNT;
-#if GATEWAY
     if (listening) {
         const unsigned status = USART2->ISR;
         USART2->ICR = USART_ICR_IDLECF;
@@ -211,136 +162,33 @@ void uart_irq() {
             USART2->CR1 &= ~USART_CR1_IDLEIE;
             listening = false;
             result.line_error = false;
-#if PROFILE
-            grant_times[0] = now;
-#endif
             complete(now, n, false);
         }
         return;
     }
-#endif
     USART2->ICR = USART_ICR_TCCF;
     USART2->CR1 &= ~USART_CR1_TCIE;
-#if PROFILE
-    metrics.tx_end = now;
-#if BENCH
-    if (!(GPIOA->IDR & (1u << 1))) ++de_low;
-#endif
-#endif
-#if GATEWAY
     if (replying) {
         TIM3->DIER &= ~TIM_DIER_CC1IE;
-#if PROFILE
-        grant_times[1] = metrics.start;
-        grant_times[2] = now;
-#endif
         replying = active = false;
         listen();
         return;
     }
-#endif
     if (active && !count) {
         // 无应答事务要等最后一个停止位，RX DMA 只负责收回显。
         result.line_error = USART2->ISR & (USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE);
         complete(now, offset - DMA1_Channel3->CNDTR, false);
-#if PROFILE
-        metrics.end = now;
-#endif
     }
-#if PROFILE
-    uint32_t dt = TIM2->CNT - now;
-    ++metrics.uart_count;
-    metrics.uart_cycles += dt;
-    if (dt > metrics.uart_peak) metrics.uart_peak = dt;
-#endif
-}
-
-#if PROFILE
-void dma_irq() {
-    uint32_t now = TIM2->CNT;
-    DMA1->IFCR = DMA_IFCR_CGIF4;
-    metrics.dma_end = now;
-#if BENCH
-    if (GPIOA->IDR & (1u << 1)) ++de_high;
-#endif
-    uint32_t dt = TIM2->CNT - now;
-    ++metrics.dma_count;
-    metrics.dma_cycles += dt;
-    if (dt > metrics.dma_peak) metrics.dma_peak = dt;
-}
-#endif
-
-void periodic(unsigned hz) {
-    TIM3->DIER &= ~TIM_DIER_CC2IE;
-    tick = false;
-    if (!hz) return;
-    period = 1000000u / hz;
-    TIM3->CCR2 = TIM3->CNT + period;
-    TIM3->SR = ~TIM_SR_CC2IF;
-    TIM3->DIER |= TIM_DIER_CC2IE;
-}
-void write_periodic(unsigned hz) {
-    TIM3->DIER &= ~TIM_DIER_CC3IE;
-    write_tick = same_rate = false;
-    if (!hz) return;
-    write_period = 1000000u / hz;
-    if ((TIM3->DIER & TIM_DIER_CC2IE) && period == write_period) {
-        same_rate = true;
-        return;
-    }
-    // 写频率为读的整数分频时在同一比较时刻到期，先读后写。
-    if ((TIM3->DIER & TIM_DIER_CC2IE) && write_period % period == 0)
-        TIM3->CCR3 = TIM3->CCR2 + (write_period - period);
-    else
-        TIM3->CCR3 = TIM3->CNT + write_period;
-    TIM3->SR = ~TIM_SR_CC3IF;
-    TIM3->DIER |= TIM_DIER_CC3IE;
-}
-bool tick_pending() { return tick || write_tick; }
-bool take_write() {
-    if (!write_tick) return false;
-    write_tick = false;
-    return true;
-}
-bool take_tick() {
-    if (!tick) return false;
-    tick = false;
-    return true;
 }
 
 void timer_irq() {
-    uint32_t now = TIM2->CNT;
-    notified = true;
-    unsigned flags = TIM3->SR & TIM3->DIER;
-    TIM3->SR = ~flags;
-    if (flags & TIM_SR_CC2IF) {
-        uint16_t next = TIM3->CCR2 + period;
-        if (int16_t(next - TIM3->CNT) <= 0) next = TIM3->CNT + period;
-        TIM3->CCR2 = next;
-        tick = true;
-        if (same_rate) write_tick = true;
+    if (!(TIM3->SR & TIM3->DIER & TIM_SR_CC1IF)) return;
+    TIM3->SR = ~TIM_SR_CC1IF;
+    if (listening) {
+        TIM3->DIER &= ~TIM_DIER_CC1IE;
+        listen();
+    } else if (active) {
+        complete(TIM2->CNT, offset ? offset - DMA1_Channel3->CNDTR : 0, true);
     }
-    if (flags & TIM_SR_CC3IF) {
-        uint16_t next = TIM3->CCR3 + write_period;
-        if (int16_t(next - TIM3->CNT) <= 0) next = TIM3->CNT + write_period;
-        TIM3->CCR3 = next;
-        write_tick = true;
-    }
-    if (flags & TIM_SR_CC1IF) {
-#if GATEWAY
-        if (listening) {
-            TIM3->DIER &= ~TIM_DIER_CC1IE;
-            listen();
-        } else
-#endif
-            if (active)
-            complete(now, offset ? offset - DMA1_Channel3->CNDTR : 0, true);
-    }
-#if PROFILE
-    uint32_t dt = TIM2->CNT - now;
-    ++metrics.timer_count;
-    metrics.timer_cycles += dt;
-    if (dt > metrics.timer_peak) metrics.timer_peak = dt;
-#endif
 }
 } // namespace bus

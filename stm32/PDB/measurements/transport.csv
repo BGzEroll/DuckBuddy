@@ -1,5 +1,0 @@
-reader,swd_khz,poll_ms,seconds,host_bytes,bytes_per_s,notes
-OpenOCD,4000,5,5.08194,25600,5037,early ungrouped packets
-OpenOCD,8000,1,4.09672,17408,4249,early ungrouped packets
-OpenOCD,10000,10,4.12956,19456,4711,early ungrouped packets
-CMSIS-DAP,8000,,26,749336,28814,release grouped packets

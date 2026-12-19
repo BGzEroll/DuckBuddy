@@ -12,6 +12,8 @@ const SixAxis *get_axes() { return latest_axes; }
 const Fusion *get_fusion() { return latest_fusion; }
 
 namespace {
+struct Raw3 { int16_t x, y, z; };
+
 struct Slot {
     uint8_t cnt, mask;
     uint16_t xyz[3];
@@ -88,9 +90,6 @@ void publish_axes() {
     static SixAxis buffers[2];
     const auto *previous = latest_axes;
     auto &a = buffers[previous == buffers];
-#if TELEMETRY
-    if (previous && slot.ticks - previous->ticks != slot_ticks) stats->gaps++;
-#endif
     a.sequence = previous ? previous->sequence + 1 : 1;
     a.ticks = slot.ticks;
     a.accel = scale(slot.accel, 0.000244f * g);
@@ -100,19 +99,12 @@ void publish_axes() {
     a.published_us = clock64::microseconds(cycles);
     __DMB();
     latest_axes = &a;
-#if TELEMETRY
-    stats->axes++;
-    trace(cycles, a, slot.accel, slot.gyro);
-#endif
 }
 
 void publish_fusion() {
     static Fusion buffers[2];
     const auto *previous = latest_fusion;
     auto &f = buffers[previous == buffers];
-#if TELEMETRY
-    if (previous && slot.ticks - previous->ticks != 2 * slot_ticks) stats->gaps++;
-#endif
     f.sequence = previous ? previous->sequence + 1 : 1;
     f.ticks = slot.ticks;
     f.q = rotation(slot.xyz, previous);
@@ -123,10 +115,6 @@ void publish_fusion() {
     f.published_us = clock64::microseconds(cycles);
     __DMB();
     latest_fusion = &f;
-#if TELEMETRY
-    stats->fusion++;
-    trace(cycles, f, slot.xyz, slot.gravity, slot.bias);
-#endif
 }
 
 uint16_t le16(const uint8_t *p) { return p[0] | uint16_t(p[1] << 8); }
@@ -135,10 +123,6 @@ Raw3 vector(const uint8_t *p) { return {int16_t(le16(p)), int16_t(le16(p + 2)), 
 void timestamp(const uint8_t *p) {
     uint32_t raw = le16(p) | (uint32_t(le16(p + 2)) << 16);
     uint32_t delta = raw - uint32_t(slot.ticks);
-#if TELEMETRY
-    if (slot.ticks && delta != slot_ticks) stats->gaps++;
-    stats->timestamps++;
-#endif
     slot.ticks += delta;
     slot.mask |= Time;
 }
@@ -147,32 +131,13 @@ void timestamp(const uint8_t *p) {
 void parse_fifo(const uint8_t *p) {
     // 编译期确定的 TAG 偏移。空字的低三位及载荷不保证为零。
     unsigned tags = 0;
-    for (unsigned i = 0; i < FIFO_WORDS; ++i) tags |= p[7 * i];
-    if (tags < 8) {
-#if TELEMETRY
-        stats->empty += FIFO_WORDS;
-#endif
-        return;
-    }
-#if PROFILE
-    bool carried = slot.mask & Time;
-#endif
-    for (unsigned i = 0; i < FIFO_WORDS; i++, p += 7) {
+    for (unsigned i = 0; i < fifo_words; ++i) tags |= p[7 * i];
+    if (tags < 8) return;
+    for (unsigned i = 0; i < fifo_words; i++, p += 7) {
         unsigned tag = p[0] >> 3;
-        if (!tag) {
-#if TELEMETRY
-            stats->empty++;
-#endif
-            continue;
-        }
+        if (!tag) continue;
         unsigned cnt = (p[0] >> 1) & 3;
         if (cnt != slot.cnt || tag == 0x04) {
-#if PROFILE
-            carried = false;
-#endif
-#if TELEMETRY
-            if (slot.mask & (axes | sflp)) stats->incomplete++;
-#endif
             slot.cnt = cnt;
             slot.mask = 0;
         }
@@ -201,24 +166,15 @@ void parse_fifo(const uint8_t *p) {
             slot.mask |= Gravity;
             break;
         default:
-#if TELEMETRY
-            stats->errors++;
-#endif
             continue;
         }
         if (!(slot.mask & Time)) continue;
         if ((slot.mask & axes) == axes) {
             slot.mask &= ~axes;
-#if PROFILE
-            if (carried) stats->split_axes++;
-#endif
             publish_axes();
         }
         if ((slot.mask & sflp) == sflp) {
             slot.mask &= ~sflp;
-#if PROFILE
-            if (carried) stats->split_fusion++;
-#endif
             publish_fusion();
         }
     }

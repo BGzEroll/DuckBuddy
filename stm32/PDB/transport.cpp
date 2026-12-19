@@ -5,13 +5,12 @@
 #include "imu.h"
 #include <stddef.h>
 #include <string.h>
-#if TELEMETRY && !BENCH
-#include "diagnostics.h"
-#endif
 
 namespace transport {
 namespace {
 constexpr uint8_t address = 200;
+static_assert(offsetof(imu::SixAxis, sequence) + sizeof(uint32_t) == 44);
+static_assert(offsetof(imu::Fusion, sequence) + sizeof(uint32_t) == 60);
 constexpr uint8_t include_imu = 1;
 enum Command : uint8_t {
     Ping = 1,
@@ -35,7 +34,7 @@ uint16_t sequence;
 bool feedback;
 struct Cycle {
     uint16_t writes, slow;
-    uint8_t count, total, slow_width, slow_ids[servo::max_count];
+    uint8_t count, slow_width, slow_ids[servo::max_count];
     bool secondary;
 };
 Cycle cycle;
@@ -110,10 +109,6 @@ void finish() {
     wire[2] = used & 127;
     wire[3] = used >> 7;
     state = State::listen;
-#if TELEMETRY && !BENCH
-    if (devices && feedback) diagnostics::update();
-    if (op == Exchange && flags) diagnostics::cycle(wire, used, sequence, read_ids, cycle.total);
-#endif
     bus::respond(wire, used);
 }
 
@@ -134,7 +129,7 @@ void reply(uint8_t result, uint8_t error = 0) {
     put(result);
     put(error);
     put(granted);
-    put(op == Exchange ? completed + (result == 0) : group ? servo::group()->sequence : 0u);
+    put(op == Exchange ? completed + (result == 0) : group ? servo::feedback_sequence() : 0u);
     put(uint16_t(width ? (1u << devices) - 1 : 0));
     put(devices);
     put(width);
@@ -147,7 +142,7 @@ void reply(uint8_t result, uint8_t error = 0) {
     index = 0;
     state = State::pack;
 }
-// 长应答的末端时隙在台架上出现重叠。限制一组的应答总线时长，15 × 21 B 仍一次完成。
+// 长应答的末端时隙可能重叠。限制一组的应答总线时长，15 × 21 B 仍一次完成。
 bool read_batch() {
     unsigned count = devices - first;
     if (count > batch) count = batch;
@@ -155,7 +150,7 @@ bool read_batch() {
 }
 void pack() {
     if (op == Info) {
-        put(uint8_t(2));
+        put(uint8_t(2)); // INFO 固定标识，主机初始化时校验
         put(uint8_t(servo::max_count));
         put(uint16_t(bus::MaxResponse));
         put(uint32_t(1000000));
@@ -166,7 +161,7 @@ void pack() {
         put(imu::get_axes() ? imu::get_axes()->sequence : 0u);
         put(imu::get_fusion() ? imu::get_fusion()->sequence : 0u);
     }
-    if (index < devices && width) {
+    if (op != Exchange && index < devices && width) {
         if (op == SyncRead && index - first == batch) {
             first = index;
             state = State::servo;
@@ -174,7 +169,7 @@ void pack() {
             return;
         }
         auto p = servo::raw(index - first);
-        if (op != Exchange) put(p[2]);
+        put(p[2]); // EXCHANGE 已在逐包处理时完成封装，此处只处理通用读取。
         put(servo::received_us(index - first));
         append(p + 5, width);
         ++index;
@@ -200,7 +195,7 @@ void pack() {
     finish();
 }
 
-// 事务进行中在非活动的 wire 缓冲逐包编码，收到错误时重建失败帧。
+// 事务进行中在待发送缓冲逐包编码，收到错误时重建失败帧。
 bool start_feedback() {
     if (!servo::sync_read_regs(read_ids, devices, 56, width)) return false;
     reply(0);
@@ -225,14 +220,12 @@ bool exchange(const uint8_t *p, unsigned n) {
         ((cycle.writes | cycle.slow) >> num) || (width == 15 && cycle.slow))
         return false;
     if (nw && bytes != 1 && bytes != 2 && bytes != 6 && bytes != 7) return false;
-    cycle.total = devices = num;
+    devices = num;
     flags = include_imu;
     // 在发起任何写事务前检查整个列表。
-    {
-        for (unsigned i = 0; i < num; ++i)
-            if (p[7 + i] >= servo::broadcast || memchr(p + 7, p[7 + i], i)) return false;
-        memcpy(read_ids, p + 7, num);
-    }
+    for (unsigned i = 0; i < num; ++i)
+        if (p[7 + i] >= servo::broadcast || memchr(p + 7, p[7 + i], i)) return false;
+    memcpy(read_ids, p + 7, num);
     const uint8_t *values = p + 7 + num;
     uint8_t *out = bus::tx + 7;
     for (unsigned i = 0; i < num; ++i) {
