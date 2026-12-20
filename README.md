@@ -6,6 +6,8 @@ PDB 只提供传感器数据、舵机寄存器访问和时间戳。机械零点�
 
 ## 工程入口
 
+平台选型与性能边界见 [Orange Pi Zero 3W / A733 能力报告](docs/ORANGEPI_CAPABILITIES.md)，其中区分主线实现、台架实测和仅在实验分支验证的方案。
+
 |目录|内容|详细说明|
 |---|---|---|
 |[code/pdb/](code/pdb/)|唯一 STM32 裸机固件，C++17、64 MHz、DMA 与 WFI|[引脚、执行流程与烧录](docs/PDB.md) · [IMU 数据与时间](docs/PDB.md#imu-数据与时间)|

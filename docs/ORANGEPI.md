@@ -2,6 +2,8 @@
 
 仅用于 Orange Pi Zero 3W 的 6.6.98-sun60iw2 BSP 和已验证的 [UART7 设备树覆盖层](../code/orangepi/driver/pdb-uart7.dts)。Linux 内核模块使用内核 C API，ARM 应用、E902 和 PDB 仍为 C++。
 
+有关调频与中断延迟、UART 接收方案、异构计算和整机并发基线，见 [A733 平台能力报告](ORANGEPI_CAPABILITIES.md)。本文描述主线的安装和使用方法。
+
 ## 所有权
 
 - 正式模式由 pdb-uart7.service 在启动时将 7080000.uart 从 uart-ng 移交给 pdb-uart7。BSP 的设备目录为 7080000.uart，绑定操作使用驱动设置的 init_name，即 uart-ng7。此时 ttyS7 不存在。服务只绑定设备，不产生总线流量。
