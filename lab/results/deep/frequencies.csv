@@ -1,0 +1,2 @@
+test,phase,n,miss,wake_us_avg,wake_us_median,wake_us_p95,wake_us_p99,wake_us_p999,wake_us_max,end_us_avg,end_us_median,end_us_p95,end_us_p99,end_us_p999,end_us_max,jitter_us,fps,gaps,video_ms_avg,video_ms_median,video_ms_p95,video_ms_p99,video_ms_p999,video_ms_max,post_us,rgb_us,uart_p99_us,peak_c
+steady,1014/1196,1859345,0,5.204715,5.315,6.254,7.177,13.770312,124.258,116.399455,110.95,151.782,192.38012,300.200808,514.682,0.945129,29.954604,0,40.201674,40.16,40.367,41.61741,44.303987,47.022,1368.303294,1310.760652,1662.506,80.358

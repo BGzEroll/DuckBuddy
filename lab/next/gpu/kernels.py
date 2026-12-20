@@ -70,7 +70,27 @@ def code(op, api):
         if cl:
             return (
                 "",
-                "half2 z=as_half2(a[i]);for(int j=0;j<256;j++)z=fma(z,(half2)(0.998046875h),(half2)(0.00390625h)); b[i]=as_uint(z);",
+                """
+                #ifdef BITS_RTE
+                // 仅用于本组数据。每一步的 FMA 结果都是正的 binary16 正规数范围内的 FP32 值。
+                float2 z=convert_float2(as_half2(a[i]));
+                for(int j=0;j<256;j++){
+                    uint2 bits=as_uint2(fma(z,0.998046875f,0.00390625f));
+                    z=as_float2((bits+0xfffu+((bits>>13)&1u))&0xffffe000u);
+                }
+                b[i]=as_uint(convert_ushort2((as_uint2(z)-0x38000000u)>>13));
+                #else
+                half2 z=as_half2(a[i]);
+                for(int j=0;j<256;j++){
+                #ifdef EXPLICIT_RTE
+                    z=convert_half2_rte(fma(convert_float2(z),0.998046875f,0.00390625f));
+                #else
+                    z=fma(z,(half2)(0.998046875h),(half2)(0.00390625h));
+                #endif
+                }
+                b[i]=as_uint(z);
+                #endif
+                """,
             )
         return (
             "",

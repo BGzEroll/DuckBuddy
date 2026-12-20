@@ -1,0 +1,2 @@
+available,expected,miss_in_saved,saved_us_avg,saved_us_median,saved_us_p95,saved_us_p99,saved_us_p999,saved_us_max,frames,gaps,uart,tof,tof_hz,tof_gaps,overlap_s,sampled_max_c
+860103,1860000,0,115.929826,109.026,157.796,251.88372,345.866082,596.78,55757,0,186119,28050,15.066652,0,1860.797827,80.653

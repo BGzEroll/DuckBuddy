@@ -57,8 +57,15 @@ def stats(prefix, x):
     }
 
 
-def fields(k):
+def complete(k):
     text = get(k)
+    if k.startswith("soak/") and not text.endswith("\n"):
+        return text[: text.rfind("\n") + 1]
+    return text
+
+
+def fields(k):
+    text = complete(k)
     header = next(x for x in text.splitlines() if not x.startswith("#"))
     a = np.loadtxt(
         io.StringIO(text[text.index(header) + len(header) :]), delimiter=",", ndmin=2
@@ -67,7 +74,7 @@ def fields(k):
 
 
 def uart(name, k):
-    txt = get(k)
+    txt = complete(k)
     head = txt.partition("\n")[0].split(",")
     count = len(head)
     use = [
@@ -124,11 +131,11 @@ def uart(name, k):
         "accepted": valid,
         "failure": bad,
         "failed_bytes": fault.get("received", ""),
-        "hw": sum(u["hw"]),
-        "sw": sum(u["sw"]),
-        "framing": sum(u["fe"]),
-        "parity": sum(u["pe"]),
-        "breaks": sum(u["brk"]),
+        "hw": int(u["hw"].sum()),
+        "sw": int(u["sw"].sum()),
+        "framing": int(u["fe"].sum()),
+        "parity": int(u["pe"].sum()),
+        "breaks": int(u["brk"].sum()),
         "crc_errors": int(bad == "crc"),
         "timeout": len(failures) if u["rtt_ns"][-1] >= 59000000 else 0,
         "fifo_or_dma_max": np.max(u["high"]),
@@ -142,6 +149,8 @@ def uart(name, k):
         "cpu_pct": 100 * int(cost[2]) / int(cost[1]) if cost else "",
         "reads": np.mean(u["reads"][ok]) if valid > 1 else "",
         "irq_per_reply": np.mean(u["irq"][ok]) if valid > 1 else "",
+        "rate_hz": 1e9 / np.diff(u["issue_ns"][ok]).mean() if valid > 2 else "",
+        "interval_max_us": np.diff(u["issue_ns"][ok]).max() / 1e3 if valid > 2 else "",
         **stats("rtt_us", rtts if valid > 1 else [np.nan]),
     }
     return row, u
@@ -177,7 +186,10 @@ def integrated(filename):
     assert (irq["pvrsrvkm"] > 0) == ("vk" in meta["mode"])
     assert row["accepted"] == (seconds + 6) * 100 + 1 and not row["failure"]
     assert len(period["wake_ns"]) == seconds * 1000 and min(cam["cycles"]) > 0
-    assert len(t["ready_ns"]) == (seconds + 10) * 15
+    assert len(t["ready_ns"]) == meta.get("tof_count", (seconds + 10) * 15)
+    assert frames == (seconds + 6) * 30
+    assert len(sd["ns"]) == (seconds + 7) * 10
+    assert not meta.get("early", {})
     assert "# decode_error=0" in get(tag + "/frames")
     errors = [
         int(n) for n in re.findall(r"planar_max_error=(\d+)", get(tag + "/frames"))
@@ -204,7 +216,7 @@ def integrated(filename):
             "test": tag,
             "phase": label,
             "n": len(period_end),
-            "miss": sum(period_end >= 1000),
+            "miss": np.count_nonzero(period_end >= 1000),
             **stats("wake_us", wakes[sel]),
             **stats("end_us", period_end),
             "jitter_us": np.std(np.diff(wakes[sel])),
@@ -224,6 +236,12 @@ def integrated(filename):
         {
             **agg,
             "camera_cpu_pct": cpu * 100 / wall,
+            "board_busy_pct": np.ptp(thermal["busy"]) * 100 / np.ptp(thermal["total"]),
+            "video_mbps": np.sum(cam["avc_bytes"]) * 8 * agg["fps"] / frames / 1e6,
+            "buffer_errors": np.count_nonzero(cam["flags"].astype(int) & 64),
+            "zero_uv_max_pct": cam["zero_uv"].max(),
+            "planar_checks": len(errors),
+            "planar_max_err": max(errors),
             "frames": frames,
             "nms_in": sum(cam["proposed"]),
             "nms_out": sum(cam["kept"]),
@@ -231,14 +249,29 @@ def integrated(filename):
             "enc_us": np.mean(cam["enc_us"]),
             "xrun": len(re.findall(r"(?:underrun|overrun)!!!", log)),
             "tof_hz": 1e9 / np.diff(t["ready_ns"]).mean(),
+            "tof_count": len(t["seq"]),
+            "tof_read_p99_ms": np.percentile(t["read_ns"], 99) / 1e6,
+            "tof_interval_max_ms": np.diff(t["ready_ns"]).max() / 1e6,
+            "tof_status5_pct": 100
+            * np.mean([v == 5 for k, v in t.items() if k.startswith("status")]),
             "tof_seq_gaps": sum(np.diff(t["seq"]) % 128 != 4),
             "net_sent": (seconds + 7) * 100,
             "net_unique": len(np.unique(udp["seq"])),
+            "net_out_of_order": np.count_nonzero(np.diff(udp["seq"]) < 0),
+            "net_p50_ms": np.median(udp["rtt_ns"]) / 1e6,
             "net_p99_ms": np.percentile(udp["rtt_ns"], 99) / 1e6,
             "net_max_ms": max(udp["rtt_ns"]) / 1e6,
+            "net_p999_ms": np.percentile(udp["rtt_ns"], 99.9) / 1e6,
+            "net_over_25ms": np.count_nonzero(udp["rtt_ns"] > 25e6),
+            "net_max_seq": int(udp["seq"][np.argmax(udp["rtt_ns"])]),
+            "nonzero_uv_zero_ratio_frames": np.count_nonzero(cam["zero_uv"]),
+            "uv_zero_max_after_12_pct": max(cam["zero_uv"][12:]),
             "read_p99_us": np.percentile(sd["read_us"], 99),
             "read_max_us": max(sd["read_us"]),
+            "sync_p99_us": np.percentile(sd["write_sync_us"][::30], 99),
             "sync_max_us": max(sd["write_sync_us"]),
+            "sdio_events": log.count("SDIO retune warning"),
+            "total_p99_MBps": np.percentile(pmu["total"], 99) * 0.01024,
             **{
                 k + "_MBps": np.median(pmu[k]) * 0.01024
                 for k in ("total", "npu", "gpu", "ve2", "g2d", "csi", "isp")
@@ -264,7 +297,9 @@ def integrated(filename):
         ft = (cam["driver_us"] - start) / 1e6
         ut = (u["issue_ns"] / 1e3 - start) / 1e6
         times = thermal["elapsed"]
-        limits = [(-1, 1794000, 2002000)] + sorted(transitions)
+        limits = [
+            (-1, 1014000, 1196000) if meta["tuned"] == 2 else (-1, 1794000, 2002000)
+        ] + sorted(transitions)
         for i, (ts, l, b) in enumerate(limits):
             when = (ts - start) / 1e6 if i else 0
             until = (limits[i + 1][0] - start) / 1e6 if i + 1 < len(limits) else ft[-1]
@@ -297,6 +332,277 @@ def integrated(filename):
 for filename in sorted(names):
     if filename.endswith("/done.json"):
         integrated(filename)
+
+# 首次长测被监督进程打断。只统计写到换行的记录，不将缺失后半段的周期拼接到复测。
+if "soak/failed.txt" in names:
+    cam = fields("soak/frames")
+    period = fields("soak/period")
+    tof = fields("soak/tof")
+    thermal = fields("soak/temp.csv")
+    row, u = uart("soak_partial", "soak/uart")
+    serial.append(row)
+    vt = cam["driver_us"] / 1e6
+    ut = u["issue_ns"] / 1e9
+    dt = tof["ready_ns"] / 1e9
+    finish = period["finish_ns"] / 1e3
+    seq = cam["seq"]
+    rt = np.max(
+        [x for name, x in thermal.items() if name.endswith("_thermal_zone")], axis=0
+    )
+    print(
+        "soak: retained common camera/UART/ToF window",
+        min(vt[-1], ut[-1], dt[-1]) - max(vt[0], ut[0], dt[0]),
+    )
+    partial = []
+    cuts = [(vt[0], 1794000, 2002000)]
+    for name in ["thermal-step.txt", "third-step.txt"]:
+        for line in get("soak/" + name).splitlines():
+            at, temp, little, big = line.split()
+            if temp != "restore":
+                cuts.append((int(at) / 1e9, int(little), int(big)))
+    for i, (start, little, big) in enumerate(cuts):
+        end = cuts[i + 1][0] if i + 1 < len(cuts) else vt[-1] + 0.000001
+        selected = (vt >= start) & (vt < end)
+        window = seq[selected]
+        partial.append(
+            {
+                "limits_mhz": f"{little // 1000}/{big // 1000}",
+                "seconds": end - start,
+                "frames": len(window),
+                "gaps": int(np.ptp(window) + 1 - len(window)),
+                "fps": 1 / np.diff(vt[selected]).mean(),
+                "npu_mean_us": cam["hw_us"][selected].mean(),
+                "video_p99_ms": np.percentile(
+                    (cam["finish_us"] - cam["driver_us"])[selected], 99
+                )
+                / 1000,
+                "uart_p99_us": np.percentile(
+                    u["rtt_ns"][(ut >= start) & (ut < end)], 99
+                )
+                / 1000,
+            }
+        )
+    save("interrupted", partial)
+    save(
+        "partial",
+        [
+            {
+                "available": len(finish),
+                "expected": 1860000,
+                "miss_in_saved": np.count_nonzero(finish >= 1000),
+                **stats("saved_us", finish),
+                "frames": len(vt),
+                "gaps": int(np.ptp(seq) + 1 - len(seq)),
+                "uart": len(ut),
+                "tof": len(dt),
+                "tof_hz": 1 / np.diff(dt).mean(),
+                "tof_gaps": np.count_nonzero(np.diff(tof["seq"]) % 128 != 4),
+                "overlap_s": min(vt[-1], ut[-1], dt[-1]) - max(vt[0], ut[0], dt[0]),
+                "sampled_max_c": rt.max() / 1000,
+            }
+        ],
+    )
+
+storage = []
+for name in sorted(names):
+    if not (name.startswith("disk-") and name.endswith(".rt")):
+        continue
+    period = fields(name)
+    finish = period["finish_ns"] / 1e3
+    assert np.all(period["cpu"] == 7) and len(finish) == 15000
+    io_log = name[:-3] + ".io.txt"
+    io_rows = (
+        re.findall(
+            r"test=(\d+) ([.\d]+) MiB/s ([.\d]+) IOPS max_ms=([.\d]+)", get(io_log)
+        )
+        if io_log in names
+        else []
+    )
+    storage.append(
+        {
+            "case": name[:-3],
+            "n": len(finish),
+            "miss": np.count_nonzero(finish >= 1000),
+            **stats("finish_us", finish),
+            "seq_MiBs": np.mean([float(v) for k, v, _, _ in io_rows if k == "1"])
+            if io_rows
+            else "",
+            "random_iops": np.mean([float(v) for k, _, v, _ in io_rows if k == "2"])
+            if io_rows
+            else "",
+            "max_read_ms": max((float(v) for _, _, _, v in io_rows), default=""),
+        }
+    )
+save("disk", storage)
+
+video = []
+for name in sorted(names):
+    if not name.endswith(".frames"):
+        continue
+    tag = name[:-7]
+    cam = fields(name)
+    txt = get(name)
+    seq = cam["seq"]
+    wall, cpu = map(int, re.search(r"wall_ns=(\d+) cpu_ns=(\d+)", txt).groups())
+    irq = json.loads(get(tag + ".irq"))
+    assert irq["vipcore_0"] == irq["5440000.g2d"] == irq["cedar_dev_ve2"] == len(seq)
+    assert (irq["pvrsrvkm"] > 0) == ("+vk" in txt)
+    assert np.min(cam["cycles"]) > 0 and np.min(cam["avc_bytes"]) > 0
+    assert "# decode_error=0" in txt
+    check = [int(n) for n in re.findall(r"planar_max_error=(\d+)", txt)]
+    assert max(check) <= 1
+    age = []
+    mae = peak = ""
+    if tag.startswith("grid-"):
+        sync = "sync" in tag
+        rows = re.findall(
+            r"# (?:sync|overlay) frame=(\d+) depth=(\d+) age_us=(-?\d+)", txt
+        )
+        age = [int(v) for _, _, v in rows]
+        if sync:
+            times = fields(tag + ".tof")
+            rows = re.findall(r"# sync frame=(\d+) depth=(\d+) age_us=(-?\d+)", txt)
+            age = [int(v) for _, _, v in rows]
+            assert len(rows) == len(seq)
+            ready = (times["ready_ns"] + times["read_ns"]) // 1000
+            stamps = cam["driver_us"]
+            for frame, depth, latency in rows:
+                assert (
+                    stamps[int(frame) - 1] - ready[int(depth) - 1] == int(latency) >= 0
+                )
+        assert re.findall(r"bad=(\d+)", txt) == ["0"] * (len(seq) // 30)
+        mae, peak = re.search(r"decoded_grid_mae=([.\d]+) peak=(\d+)", txt).groups()
+    video.append(
+        {
+            "test": tag,
+            "frames": len(seq),
+            "gaps": int(np.ptp(seq) + 1 - len(seq)),
+            "fps": 1e6 / np.diff(cam["driver_us"]).mean(),
+            "cpu_pct": 100 * cpu / wall,
+            "post_us": cam["post_us"].mean() if "post_us" in cam else "",
+            "proposed": int(np.sum(cam["proposed"])) if "proposed" in cam else "",
+            "kept": int(np.sum(cam["kept"])) if "kept" in cam else "",
+            "rgb_us": cam["rgb_us"].mean(),
+            "vip_us": cam["vip_us"].mean(),
+            "scale_us": cam["scale_us"].mean(),
+            **stats("video_ms", (cam["finish_us"] - cam["driver_us"]) / 1000),
+            "depth_checks": len(age),
+            "depth_max_us": max(age, default=""),
+            "decoded_mae": mae,
+            "decoded_peak": peak,
+        }
+    )
+save("video", video)
+audio = []
+for name in ["echo128.txt", "echo256.txt"]:
+    if name not in names:
+        continue
+    for line in get(name).splitlines():
+        if line.startswith("result "):
+            _, mic, algorithm, taps, _, db, _, cpu, _, p99 = line.split()
+            audio.append(
+                {
+                    "period": name[4:7],
+                    "mic": mic,
+                    "method": algorithm,
+                    "taps": taps,
+                    "attenuation_db": db,
+                    "cpu_pct": cpu,
+                    "p99_us": p99 if algorithm == "speex" else "",
+                }
+            )
+save("audio", audio)
+
+
+# 同一 policy 的通知窗口串行，在内核和周期程序中都用 CLOCK_MONOTONIC。
+dvfs = []
+radio = []
+matches = []
+for name in sorted(names):
+    if name.startswith("opp-") and name.endswith(".rt"):
+        tag = name[:-3]
+        evt = fields(tag + ".events.csv")
+        period = fields(name)
+        latency = period["finish_ns"] / 1000
+        first = int(re.search(r"first_due_ns=(\d+)", get(name))[1])
+        due = first + np.arange(len(latency)) * 1_000_000
+        assert len(due) == 15000 and len(evt["begin_ns"]) < 16384
+        late = latency >= 1000
+        tail = latency >= 500
+        overlap = np.zeros(len(due), dtype=bool)
+        core7 = np.zeros(len(due), dtype=bool)
+        for a, b, c in zip(evt["begin_ns"], evt["end_ns"], evt["enter_cpu"]):
+            i, j = due.searchsorted([a, b])
+            overlap[i:j] = True
+            if c == 7:
+                core7[i:j] = True
+        dvfs.append(
+            {
+                "test": tag,
+                "n": len(due),
+                "transitions": len(evt["begin_ns"]),
+                "entered_on_7": int(np.sum(evt["enter_cpu"] == 7)),
+                "cpu_changed": int(np.sum(evt["enter_cpu"] != evt["leave_cpu"])),
+                "due_in_transition": int(overlap.sum()),
+                "due_in_cpu7_transition": int(core7.sum()),
+                "tail_500us": int(tail.sum()),
+                "tail_500us_in_transition": int(np.sum(tail & overlap)),
+                "tail_500us_on7": int(np.sum(tail & core7)),
+                "miss": int(late.sum()),
+                "miss_in_transition": int(np.sum(late & overlap)),
+                "miss_on7": int(np.sum(late & core7)),
+                **stats("finish_us", latency),
+            }
+        )
+    if name.startswith("radio-") and name.endswith(".net.csv"):
+        data = fields(name)
+        n = len(np.unique(data["seq"]))
+        tag = name[:-8]
+        radio.append(
+            {
+                "test": tag,
+                "unique": n,
+                "lost": 2000 - n,
+                "reports": int(re.search(r"reports=(\d+)", get(tag + ".txt"))[1])
+                if tag + ".txt" in names
+                else "",
+                **stats("rtt_ms", data["rtt_ns"] / 1e6),
+            }
+        )
+    if (
+        re.match(r"(?:match|packed)[56]\.result$", name)
+        and get(name[:-7] + ".code").strip() == "0"
+    ):
+        data = fields(name)
+        assert not any(
+            data[k].max() for k in ["bad_matrix", "bad_indices", "bad_labels"]
+        )
+        assert json.loads(get(name[:-7] + ".irq"))["pvrsrvkm"] > 0
+        for size in np.unique(data["n"]):
+            selected = data["n"] == size
+
+            def us(col, sel=selected, data=data):
+                return data[col + "_ns"][sel] / 1e3
+
+            gpu = us("upload") + us("compute") + us("read")
+            matches.append(
+                {
+                    "core": int(data["core"][0]),
+                    "layout": "packed" if name.startswith("packed") else "base",
+                    "n": int(size),
+                    "samples": len(gpu),
+                    "neon_us": np.median(us("neon")),
+                    "upload_us": np.median(us("upload")),
+                    "compute_us": np.median(us("compute")),
+                    "read_us": np.median(us("read")),
+                    "speedup": np.median(us("neon")) / np.median(gpu),
+                    **stats("gpu_total_us", gpu),
+                }
+            )
+save("switching", dvfs)
+save("radio", radio)
+save("matching", matches)
+
 save("serial", serial)
 save("rig", runs)
 save("frequencies", phases)
@@ -323,9 +629,10 @@ for file in sorted(names):
         upload = timing("upload_ns")
         download = timing("read_ns")
         valid = max(float(r["maxerr"]) for r in rows)
+        passed = valid <= (0.001 if op == "f16" else 1e-5)
         rate = (
             size * 512 * (2 if op == "f16" else 1) / np.median(compute) / 1000
-            if op.startswith("f")
+            if op.startswith("f") and passed
             else ""
         )
         bench.append(
@@ -339,11 +646,20 @@ for file in sorted(names):
                 "batch": batch,
                 "samples": len(rows),
                 "error": valid,
+                "passed": int(passed),
+                "rounding": "rtz"
+                if file == "bench-cl-rtz.result"
+                else "rte"
+                if op == "f16"
+                else "",
                 "GFLOPS": rate,
                 "upload_us": np.median(upload),
                 "download_us": np.median(download),
                 "end_to_end_per_op_us": np.median(
                     compute + (upload + download) / int(batch)
+                ),
+                "end_to_end_p99_us": np.percentile(
+                    compute + (upload + download) / int(batch), 99
                 ),
                 **stats("resident_us", compute),
             }
@@ -387,58 +703,6 @@ for file in sorted(names):
     )
 save("edges", nets)
 if plots:
-    import matplotlib
+    from plot import timeline
 
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from matplotlib import font_manager
-
-    for f in (
-        Path("build/NotoSansCJKsc-Regular.otf"),
-        Path.home() / ".local/share/fonts/NotoSansCJKsc-Regular.otf",
-    ):
-        if f.exists():
-            font_manager.fontManager.addfont(f)
-            break
-    plt.rcParams.update(
-        {
-            "font.family": "Noto Sans CJK SC",
-            "axes.spines.top": False,
-            "axes.spines.right": False,
-            "axes.titlelocation": "left",
-            "font.size": 10,
-        }
-    )
-    blue, green, red, purple = "#375197", "#067067", "#c15a30", "#822c63"
-    fig, ax = plt.subplots(2, 2, figsize=(13, 7.8), layout="constrained")
-    fig.suptitle("DuckBuddy  /  A733 长时联合负载", fontsize=17)
-    p = ax[0, 0]
-    p.plot(plots["t"] / 60, plots["temp"], lw=0.8, color=red, label="最高温区")
-    p.axhline(82, ls=":", color="black")
-    p.set(title="01  温度和调频阶段", xlabel="分钟", ylabel="°C")
-    q = p.twinx()
-    q.step(plots["t"] / 60, plots["big"], label="A76", color=blue)
-    q.step(plots["t"] / 60, plots["little"], label="A55", color=green)
-    q.set(ylabel="MHz", ylim=(800, 2600))
-    q.legend(loc="lower left", ncol=2)
-    p = ax[0, 1]
-    x = plots["rt"].reshape(-1, 1000)
-    for z, c, label in [
-        (x.max(axis=1), red, "每秒最慢"),
-        (np.percentile(x, 99, axis=1), blue, "每秒 P99"),
-    ]:
-        p.plot(np.arange(len(z)) / 60, z, lw=0.8, label=label, color=c)
-    p.axhline(1000, ls=":", color="black")
-    p.set(title="02  1 kHz 离线策略完成时间", xlabel="分钟", ylabel="µs")
-    p.legend()
-    p = ax[1, 0]
-    p.plot(plots["ft"] / 60, plots["cam"], color=green, lw=0.6)
-    p.set(
-        title="03  1080p 驱动时间戳至编码与推理后处理完成", xlabel="分钟", ylabel="ms"
-    )
-    p = ax[1, 1]
-    p.plot(plots["ut"][1:] / 60, plots["uart"][1:] / 1000, color=purple, lw=0.5)
-    p.set(title="04  100 Hz 只读 UART7 往返", xlabel="分钟", ylabel="ms")
-    for p in ax.flat:
-        p.grid(alpha=0.15)
-    fig.savefig(out / "timeline.png", dpi=145)
+    timeline(plots)

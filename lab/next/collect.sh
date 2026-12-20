@@ -9,6 +9,6 @@ for dir in next/data/*; do
         if [[ -e next/data/$tag.thermal.txt ]]; then cp next/data/"$tag".thermal.txt "$dir/thermal-step.txt"; fi
     fi
 done
-for f in data/{uart-*,bench-*,parallel*,dma-*,display-*,vk-*,grid-*,real-*,cache5.*,cache6.*,neon5.*,neon6.*,contend.*,split-*,edges-*,vklive.*,audio2*,disk-*,qos-*}; do
+for f in data/{uart-*,bench-*,match[56].*,packed[56].*,parallel*,dma-*,display-*,vk-*,grid-*,real-*,cache5.*,cache6.*,neon5.*,neon6.*,contend.*,split-*,edges-*,vklive.*,audio2*,disk-*,opp-*,radio-*,qos-*}; do
     if [[ -f "$f" ]]; then cp "$f" next/data/; fi
 done

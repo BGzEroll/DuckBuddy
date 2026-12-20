@@ -1,5 +1,7 @@
 # DuckBuddy · Orange Pi Zero 3W 底层实测
 
+**最新一轮**　[长时并发与分工建议](next/README.md)、[UART7、RT 和 E902](next/PLATFORM.md)、[GPU 计算和共享缓冲](next/VISION.md)及[复现与恢复](next/REPRODUCE.md)。本页下文保留前两轮基准。
+
 **合装后更新**　[CAM2 实拍与整机并发](live/README.md)已验证 IMX219、ISP、G2D、H.264 硬编码、YOLOv5、双麦、ToF、只读 IMU 和 UDP 同时运行。1080p 实测 29.95 FPS，另加读盘和 1 kHz 离线策略的 60,000 拍没有完成超期。原采集程序的底部绿边已修复。下文保留早期合成源和未接通相机时的对照数据。
 
 2026-12-20，分支从主线 `88ee2c0` 建立。保留作者镜像、现有 PDB 和启动链。**建议把策略和总线访问留在 A76，视觉网络独占 VIP9000，正式系统继续保留原厂 SCP。** 这三项决策来自同一块板的实测。

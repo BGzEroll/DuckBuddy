@@ -5,6 +5,7 @@
 #include <math.h>
 #include <sched.h>
 #include <CL/cl.h>
+#include <CL/cl_ext.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl31.h>
@@ -59,6 +60,11 @@ static void init(const char *api) {
         char id[128];
         CHECK(clGetDeviceInfo(dev, CL_DEVICE_NAME, sizeof id, id, NULL));
         printf("# %s\n", id);
+        cl_device_fp_config fp;
+        CHECK(clGetDeviceInfo(dev, CL_DEVICE_HALF_FP_CONFIG, sizeof fp, &fp, NULL));
+        printf("# half_config=%llx rte=%d rtz=%d fma=%d reference=%s\n", (unsigned long long)fp,
+               !!(fp & CL_FP_ROUND_TO_NEAREST), !!(fp & CL_FP_ROUND_TO_ZERO), !!(fp & CL_FP_FMA),
+               getenv("CHECK_RTZ") ? "rtz" : "rte");
         ctx = clCreateContext(NULL, 1, &dev, NULL, NULL, &e);
         CHECK(e);
         q = clCreateCommandQueueWithProperties(ctx, dev, NULL, &e);
@@ -150,7 +156,7 @@ static void program(const char *api) {
         }
         cp = clCreateProgramWithSource(ctx, 1, &s, NULL, &e);
         CHECK(e);
-        if (clBuildProgram(cp, 1, &dev, "", NULL, NULL)) {
+        if (clBuildProgram(cp, 1, &dev, getenv("CLFLAGS") ?: "", NULL, NULL)) {
             char log[4096];
             clGetProgramBuildInfo(cp, dev, CL_PROGRAM_BUILD_LOG, sizeof log, log, NULL);
             fprintf(stderr, "%s %s\n", path, log);
@@ -334,14 +340,24 @@ static double verify(void) {
             float z = i / 256.f;
             for (int j = 0; j < 256; j++) {
                 z = fmaf(z, .998046875f, .00390625f);
-                if (half)
-                    z = (__fp16)z;
+                if (half) {
+                    // 本组输入和每个中间结果均为正数。对向上取整的值退回一个 binary16 表示。
+                    union {
+                        __fp16 value;
+                        uint16_t bits;
+                    } h = {.value = (__fp16)z};
+                    if (backend == 3 && getenv("CHECK_RTZ") && h.value > z)
+                        h.bits--;
+                    z = h.value;
+                }
             }
             ref[i] = z;
         }
         for (int i = 0; i < width * width * (1 + half); i++) {
             float x = half ? ((__fp16 *)src)[i] : ((float *)src)[i],
                   y = half ? ((__fp16 *)dst)[i] : ((float *)dst)[i];
+            if (i < 3 && half && width == 64)
+                fprintf(stderr, "f16 input=%g ref=%g got=%g\n", x, ref[(int)(x * 256)], y);
             if (!isfinite(y))
                 return INFINITY;
             worst = fmax(worst, fabsf(y - ref[(int)(x * 256)]));
@@ -368,6 +384,7 @@ int main(int argc, char **v) {
     REQUIRE(argc >= 2);
     setbuf(stdout, NULL);
     init(v[1]);
+    int failed = 0;
     int sizes[] = {64, 256, 512};
     const char *ops[] = {"copy", "f1",    "f4",   "f4",     "f4",     "f16",
                          "mul",  "sobel", "tile", "column", "denoise"};
@@ -406,7 +423,7 @@ int main(int argc, char **v) {
                     printf("%s,%d,%s,%d,%d,%d,%d,%ld,%ld,%ld,%g\n", v[1], sched_getcpu(), name, width,
                            wg, batch, j, mid - start, end - mid, done - end, err);
                     if (err > (same("f16") ? .001 : 1e-5))
-                        return 3;
+                        failed = 3;
                 }
             }
         }
@@ -414,5 +431,5 @@ int main(int argc, char **v) {
     }
     if (backend == 1)
         vk_end(&vk);
-    return 0;
+    return failed;
 }

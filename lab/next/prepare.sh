@@ -4,4 +4,4 @@ set -eu
 ./next/build.sh
 ./next/shaders.sh
 ./next/scp/build.sh
-make build/tof
+make build/tof build/period build/store

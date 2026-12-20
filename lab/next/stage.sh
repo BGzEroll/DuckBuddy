@@ -3,8 +3,8 @@
 set -euo pipefail
 ./next/build.sh
 ./next/shaders.sh
-make -s build/tof
-tar cf - next/{*.py,*.sh,*.h,gpu} live/{*.c,*.h,*.sh,*.py} build/next/{pdb_uart.ko,serial,kernels,*.spv} build/tof \
+make -s build/tof build/period build/store
+tar cf - next/{*.py,*.sh,*.h,gpu} live/{*.c,*.h,*.sh,*.py} build/next/{pdb_uart.ko,serial,dvfs/duck_freq.ko,kernels,*.spv} build/{tof,period,store} \
     vin.c vip.cpp infer.h suite.py pcm.sh | ssh "$BOARD" '
     set -e
     cd /tmp/db-lab

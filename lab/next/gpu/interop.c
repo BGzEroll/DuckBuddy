@@ -47,8 +47,9 @@ static void cl_probe(const char *mode, int fd) {
     }
     CHECK(e);
     puts("import=0");
-    const char *src =
-        "kernel void f(global uint *a){int i=get_global_id(0); a[i]=(a[i]^0x501201deu)+i;}";
+    const char *src = "kernel void f(global uint *a){int i=get_global_id(0); a[i]=(a[i]^0x501201deu)+i;}"
+                      "kernel void observe(global const uint *a, global uint *b, uint offset){"
+                      "uint i=get_global_id(0);b[offset+i]=a[i];}";
     cl_program pr = clCreateProgramWithSource(ctx, 1, &src, NULL, &e);
     CHECK(e);
     CHECK(clBuildProgram(pr, 1, &dev, "", NULL, NULL));
@@ -59,7 +60,35 @@ static void cl_probe(const char *mode, int fd) {
         CHECK(take(q, 1, &mem, 0, NULL, NULL));
     size_t n = BYTES / 4;
     cl_event event;
+    cl_kernel observe = NULL;
+    cl_mem mirror = NULL;
+    if (getenv("CL_MIRROR")) {
+        observe = clCreateKernel(pr, "observe", &e);
+        CHECK(e);
+        mirror = clCreateBuffer(ctx, CL_MEM_WRITE_ONLY, BYTES * 2, NULL, &e);
+        CHECK(e);
+        CHECK(clSetKernelArg(observe, 0, sizeof mem, &mem));
+        CHECK(clSetKernelArg(observe, 1, sizeof mirror, &mirror));
+        CHECK(clSetKernelArg(observe, 2, sizeof(cl_uint), &(cl_uint){0}));
+        CHECK(clEnqueueNDRangeKernel(q, observe, 1, NULL, &n, NULL, 0, NULL, NULL));
+    }
     CHECK(clEnqueueNDRangeKernel(q, k, 1, NULL, &n, NULL, 0, NULL, &event));
+    if (observe) {
+        CHECK(clSetKernelArg(observe, 2, sizeof(cl_uint), &(cl_uint){n}));
+        CHECK(clEnqueueNDRangeKernel(q, observe, 1, NULL, &n, NULL, 0, NULL, NULL));
+        unsigned *x = malloc(2 * BYTES);
+        CHECK(clEnqueueReadBuffer(q, mirror, CL_TRUE, 0, 2 * BYTES, x, 0, NULL, NULL));
+        unsigned in = 0, out = 0, changed = 0;
+        for (unsigned i = 0; i < n; ++i) {
+            in += x[i] != (0xff000000u | i);
+            out += x[i + n] != (((0xff000000u | i) ^ 0x501201deu) + i);
+            changed += x[i + n] != ((x[i] ^ 0x501201deu) + i);
+        }
+        printf("gpu_read_bad=%u gpu_result_bad=%u transform_bad=%u\n", in, out, changed);
+        free(x);
+        clReleaseKernel(observe);
+        clReleaseMemObject(mirror);
+    }
     if (drop)
         CHECK(drop(q, 1, &mem, 0, NULL, NULL));
     CHECK(clFinish(q));

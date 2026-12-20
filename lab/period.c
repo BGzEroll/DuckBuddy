@@ -53,6 +53,7 @@ int main(int argc, char **v) {
     printf("# hz=%d policy=%d lock=%d work=%d minor=%ld major=%ld voluntary=%ld involuntary=%ld\n", hz,
            policy, lock, work, b.ru_minflt - a.ru_minflt, b.ru_majflt - a.ru_majflt,
            b.ru_nvcsw - a.ru_nvcsw, b.ru_nivcsw - a.ru_nivcsw);
+    printf("# first_due_ns=%ld\n", due - count * step);
     puts("wake_ns,finish_ns,cpu");
     for (int i = 0; i < count; i++)
         printf("%ld,%ld,%d\n", s[i].wake, s[i].finish, s[i].cpu);

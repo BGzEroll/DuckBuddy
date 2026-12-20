@@ -1,5 +1,7 @@
 # A733 实验复现手册
 
+[新一轮复现与回退](next/REPRODUCE.md)另列 UART7 试验模块、Vulkan、NPU、整机长测和可观测 RT 构建。
+
 从仓库的 `lab/` 目录执行。读归档无需板卡、原作者资料或供应商二进制。所有原始测试在同一块板的 6.6.98-sun60iw2 上运行。实验内核只在开发机编译。
 
 **相机恢复后的新增实验**见 [CAM2 复现步骤](live/README.md#复现)。新版 vin 还需要板上 CedarC、libavcodec、libavutil、OpenCL 和 VIPLite 的头文件与库。

@@ -44,3 +44,23 @@ if __name__ == "__main__":
             ]
             for p in jobs:
                 wait(p, 45)
+    if "match" in sys.argv:
+        for core in [6, 5]:
+            execute(f"match{core}", f"taskset -c {core} next/match", 60)
+    if "mirror" in sys.argv:
+        for mode in ["arm", "khr"]:
+            for heap in ["system", "reserved"]:
+                execute(
+                    f"dma-mirror-{mode}-{heap}",
+                    f"env CL_MIRROR=1 next/interop {mode} {heap}",
+                    8,
+                )
+    if "packed" in sys.argv:
+        for core in [6, 5]:
+            execute(
+                f"packed{core}", f"env MATCH_PACKED=1 taskset -c {core} next/match", 60
+            )
+    if "bits" in sys.argv:
+        execute(
+            "bench-cl-bits", "env CLFLAGS=-DBITS_RTE taskset -c 6 next/bench cl f16", 90
+        )
