@@ -33,6 +33,10 @@ def placement(tuned):
                 change(Path("/proc/irq") / irq / "smp_affinity_list", "1")
         if tuned:
             change(Path("/sys/devices/virtual/workqueue/cpumask"), "3f")
+        if tuned == 2:
+            base = Path("/sys/devices/system/cpu/cpufreq")
+            change(base / "policy0/scaling_max_freq", "1014000")
+            change(base / "policy6/scaling_max_freq", "1196000")
         yield
     finally:
         for path, value in reversed(saved.items()):
@@ -48,7 +52,7 @@ def run(tag, seconds, core, codec, algo, tuned, peer):
     with (
         settings(tuned, tuned),
         placement(tuned),
-        monitor(tag) as (start, wait),
+        monitor(tag, observe_retune=True) as (start, wait),
         open("/dev/cpu_dma_latency", "wb", buffering=0) as pm,
     ):
         if tuned:
@@ -69,7 +73,9 @@ def run(tag, seconds, core, codec, algo, tuned, peer):
             10,
         )
         irq0 = irq_counts()
-        launch("tof", f"taskset -c 3 build/tof 64 15 1 {15 * (seconds + 10)}")
+        # 传感器自由运行实测约 15.08 Hz，按上界留出启动、结果写盘余量。
+        tof_count = (seconds * 153 + 9) // 10 + 150
+        launch("tof", f"taskset -c 3 build/tof 64 15 1 {tof_count}")
         audio = f"-D hw:1,0 -r48000 -fS16_LE -c2 -t raw --period-size=512 --buffer-size=4096 -d{seconds + 12}"
         launch("mic", f"taskset -c 4 arecord {audio}")
         launch("speaker", f"taskset -c 4 aplay {audio} /dev/zero")
@@ -115,17 +121,20 @@ def run(tag, seconds, core, codec, algo, tuned, peer):
             f"taskset -c 7 build/ort build/models/stand.onnx build/models/stand 1 {seconds * 1000} 1000",
         )
         t0 = time.monotonic()
+        early = {}
         try:
             with (d / "nsi").open("w", buffering=1) as f:
                 print("elapsed", *read(pmu / "available_pmu").split(), sep=",", file=f)
                 while jobs["period"].poll() is None:
                     start.check()
                     dt = time.monotonic() - t0
-                    if dt > seconds + 15:
+                    if dt > seconds + 20:
                         raise TimeoutError("ORT")
                     for name, p in jobs.items():
                         if name != "period" and p.poll() is not None:
-                            raise RuntimeError(name, p.returncode, dt)
+                            if p.returncode:
+                                raise RuntimeError(name, p.returncode, dt)
+                            early.setdefault(name, dt)
                     timer.write_text("100000")
                     time.sleep(0.12)
                     print(
@@ -150,6 +159,8 @@ def run(tag, seconds, core, codec, algo, tuned, peer):
                 {
                     "seconds": seconds,
                     "elapsed": elapsed,
+                    "early": early,
+                    "tof_count": tof_count,
                     "core": core,
                     "mode": codec + algo,
                     "tuned": tuned,
@@ -159,6 +170,9 @@ def run(tag, seconds, core, codec, algo, tuned, peer):
             )
             + "\n"
         )
+
+        if early:
+            raise RuntimeError("finished before policy flush", early)
 
 
 if __name__ == "__main__":

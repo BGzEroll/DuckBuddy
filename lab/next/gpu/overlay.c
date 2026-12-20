@@ -30,9 +30,13 @@ int overlay_open(const int *fds, int count) {
 }
 void compose(int index, const unsigned char *src, long t, FILE *log) {
     struct depth incoming;
-    while (recv(sock, &incoming, sizeof incoming, 0) == sizeof incoming)
-        if (incoming.read_ns <= (uint64_t)t * 1000)
-            snapshot = incoming;
+    // 不丢掉比当前帧稍晚的样本，保留给下一帧。
+    while (recv(sock, &incoming, sizeof incoming, MSG_PEEK) == sizeof incoming &&
+           incoming.read_ns <= (uint64_t)t * 1000)
+        REQUIRE(recv(sock, &snapshot, sizeof snapshot, 0) == sizeof snapshot);
+    if (snapshot.seq)
+        fprintf(log, "# sync frame=%d depth=%u age_us=%ld\n", frames + 1, snapshot.seq,
+                t - (long)(snapshot.read_ns / 1000));
     memcpy(vk.push, snapshot.luma, 64);
     vk.record_push = 1;
     vk_record(&vk, &input[index], &out, 15, 405, 1);

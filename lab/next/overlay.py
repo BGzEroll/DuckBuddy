@@ -3,7 +3,7 @@ import time
 from live.bench import camera, measure
 
 for codec in ("avc", "hevc"):
-    tag = "grid-" + codec
+    tag = "grid-sync-" + codec
     with measure(tag, True, True) as (launch, wait):
         tof = launch("taskset -c 3 build/tof 64 15 1 160 overlay", tag + ".tof")
         time.sleep(2.6)

@@ -81,7 +81,7 @@ def settings(perf=False, move=False, cap=False):
 
 
 @contextlib.contextmanager
-def monitor(tag):
+def monitor(tag, observe_retune=False):
     t0 = time.monotonic()
     jobs = []
     log = open(D / (tag + ".log"), "w")  # noqa: SIM115 关闭前须等待子进程退出
@@ -98,8 +98,10 @@ def monitor(tag):
     faults = sp.Popen(["dmesg", "-W", "-l", "emerg,alert,crit,err"], stdout=sp.PIPE)
     os.set_blocking(faults.stdout.fileno(), False)
 
+    retuned = False
+
     def check():
-        nonlocal stamp
+        nonlocal stamp, retuned
         t = time.monotonic()
         if t < stamp:
             return
@@ -120,6 +122,20 @@ def monitor(tag):
             flush=True,
         )
         error = faults.stdout.read()
+        # 4021000 是 Wi-Fi SDIO。仅记录一次已知的重调谐提示；重复、掉线或其他错误仍触发停止。
+        if (
+            error
+            and observe_retune
+            and not retuned
+            and len(error.splitlines()) == 1
+            and b"4021000.sdmmc" in error
+            and b"wait dma hold bit clear timeout" in error
+        ):
+            print("SDIO retune warning", error.decode().strip(), file=log, flush=True)
+            retuned = True
+            error = None
+        if retuned and read(Path("/sys/class/net/wlan0/operstate")) != "up":
+            raise RuntimeError("Wi-Fi link down after retune")
         if error or max(temp) >= 82000:
             raise RuntimeError((temp, error))
 

@@ -18,7 +18,7 @@ def clean(p):
             x
             for x in s.splitlines()
             if re.match(
-                r"^(?:\d+\.\d+ |seq=|\[ISP_ERR|\[ISP_WARN|# |[A-Za-z]*[uo]verrun|underrun|Recording raw|Playing raw|.*rc=|.*error:|.* failed|.*Error:)",
+                r"^(?:\d+\.\d+ |seq=|SDIO retune warning|\[ISP_ERR|\[ISP_WARN|# |[A-Za-z]*[uo]verrun|underrun|Recording raw|Playing raw|.*rc=|.*error:|.* failed|.*Error:)",
                 x,
             )
         )
