@@ -12,7 +12,7 @@ case $1 in
    make cache-module KDIR="$PWD/build/headers/usr/src/linux-headers-6.6.98-sun60iw2"
    make -j4;;
  send)
-   tar czf - *.py *.sh gpu.c vin.c render.c g2d.c vip.cpp ort.cpp infer.h build/sunxi-g2d.h \
+   tar czf - *.py *.sh live/*.c live/*.h live/*.sh live/*.py live/*.patch gpu.c vin.c render.c g2d.c vip.cpp ort.cpp infer.h build/sunxi-g2d.h \
      build/net/usr/include/{EGL,GLES3,KHR,vulkan,vk_video} cache/duck_cache.ko \
      build/{bench,period,store,tof,ipc,lab.bin,imu,ipc-driver/pdb_uart.ko,imx219.ko} \
      build/models/*.{in,ref,onnx,nb} build/{lenet,resnet50}.{nb,txt,dat} |

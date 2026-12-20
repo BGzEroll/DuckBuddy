@@ -1,0 +1,15 @@
+--- duckcam.c
++++ duckcam.c
+@@ -20,3 +20 @@
+- * width*height/2 interleaved chroma), for a photo Jev looks at. The driver's chroma plane starts
+- * after the luma plane's 16-aligned height (1088) and its last rows are not written (memory:
+- * opi-zero3w-camera) — crop the bottom 16 rows after conversion.
++ * width*height/2 interleaved chroma). On A733 the UV offset uses the active height.
+@@ -141,3 +139 @@
+-    /* The luma rows are `w` apart (the plane is w x 1088, the height aligned to 16). The driver's
+-     * bytesperline is not that: 2880 one run, 5760 after a RGB3 capture — trusting it overran the
+-     * buffer (segfault, 2026-10-17). */
++    /* A733 VIN aligns the allocation, not the start of the UV plane. */
+@@ -191 +187 @@
+-    size_t luma_rows = ((size_t)h + 15) & ~(size_t)15;          /* the chroma plane starts here */
++    size_t luma_rows = h;
