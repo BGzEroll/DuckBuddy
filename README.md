@@ -1,6 +1,6 @@
 # DuckBuddy
 
-本分支的 [A733 硬件实测](lab/README.md)和[复现手册](lab/REPRODUCE.md)涵盖实时性、推理、音视频和传感器。实验无需运行下方的机器人程序。
+本分支的 [A733 硬件实测](lab/README.md)、[合装实拍与并发测试](lab/live/README.md)和[复现手册](lab/REPRODUCE.md)涵盖实时性、推理、音视频和传感器。实验无需运行下方的机器人程序。
 
 DuckBuddy 的硬件接口由 Orange Pi Zero 3W（A733）、HAT、STM32G031F8P6 PDB、LSM6DSV16X 和 15 台 HD-1910 组成。ARM Linux 负责发起访问，在独立 I/O 线程中按 100 Hz 交换数据。PDB 接到一次授权后才操作共享单线总线，以完整回复交还总线。IMU 采集和片上姿态融合独立运行，分别约 997 Hz 和 498.5 Hz。
 
