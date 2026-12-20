@@ -147,6 +147,7 @@ def monitor(tag):
             raise RuntimeError((p.args, p.returncode))
 
     try:
+        launch.check = check
         yield launch, wait
     finally:
         for p in jobs:
@@ -177,6 +178,8 @@ def rt():
 
 def loads(tags):
     for tag in tags:
+        if tag not in ("idle", "idle2", "perf", "capped", "reserve", "io", "io2"):
+            raise ValueError(tag)
         while max(int(read(z / "temp")) for z in zones) > 57000:
             time.sleep(2)
         with (
@@ -189,7 +192,7 @@ def loads(tags):
                     launch(f"taskset -c {i} build/bench load")
                     for i in range(8 if tag == "capped" else 7)
                 ]
-            if tag == "io":
+            if tag in ("io", "io2"):
                 load = [launch("build/store read")]
             if tag == "idle":
                 for core, policy, lock in [
@@ -202,7 +205,7 @@ def loads(tags):
                     period(run, tag, core, 1000, 6, policy, lock)
             for hz in [50, 100, 200, 500, 1000, 2000, 5000]:
                 period(run, tag, 7, hz, 6 if hz != 1000 else 15)
-                if tag in ("capped", "reserve", "io"):
+                if tag in ("capped", "reserve", "io", "io2"):
                     assert all(p.poll() is None for p in load)
 
 

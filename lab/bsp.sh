@@ -8,7 +8,9 @@ if ! test -d "$bsp/.git"; then
 fi
 if ! git -C "$bsp" cat-file -e "$rev"; then git -C "$bsp" fetch --depth=1 origin "$rev"; fi
 git -C "$bsp" checkout --detach "$rev"
-git -C "$bsp" sparse-checkout set bsp/include bsp/drivers/g2d bsp/drivers/vin bsp/drivers/uart arch/arm64/boot/dts/allwinner
+if test "$(git -C "$bsp" config core.sparseCheckout || :)" = true; then
+ git -C "$bsp" sparse-checkout set bsp/include bsp/drivers/g2d bsp/drivers/vin bsp/drivers/uart arch/arm64/boot/dts/allwinner
+fi
 cp "$bsp/bsp/include/uapi/linux/sunxi-g2d.h" build/
 kernel=$base/headers/usr/src/linux-headers-6.6.98-sun60iw2
 if ! test -d "$kernel"; then

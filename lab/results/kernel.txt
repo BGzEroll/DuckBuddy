@@ -1,0 +1,23 @@
+5a24f9bb98b8d8bf71e3b1acf5eacfa676cb2da03f2511f245befd2aee8494fc  bsp/arch/arm64/boot/Image
+116f9c900d75bfae64fc24653c03108dc1cff56bbe3fdbbb9b291bbd25a49fc6  bsp/arch/arm64/boot/dts/allwinner/sun60i-a733-orangepi-zero3w.dtb
+2aad558ac173cc0a8d119501af93db2b79d065deee17a5cc045eeb88e98599bc  bsp/.config
+ef964c9c5af33b7877771369b3ed0fea3da909ba4ae47257a958c3ca700bb0fa  rt.patch
+d0b9b052c6afcd64d1ac8e41c03b7dca11b007d62b72f0b6fb9b2b042fe78c1d  overlay/dtb/allwinner/sun60i-a733-orangepi-zero3w.dtb
+636dea7556f0110d3fb861873ce79bde8be7936646ac47a97374c8b7b8709658  overlay/dtb/allwinner/overlay/sun60i-a733-i2c2.dtbo
+c5e9ed3aafb018dafb8d3fdfc1ca9a5332264868ce000f02f267f40981351b5a  overlay/dtb/allwinner/overlay/sun60i-a733-microduck-aic3104.dtbo
+ee6dc7cb5ee06fe77723eafea7b1592f82567b30d0569d672d9075ef61c7c2e0  overlay/dtb/allwinner/overlay/sun60i-a733-uart7.dtbo
+3a6a94395056a0b9d803b1d4173d440e874dfc8f58fcc2f13ae48a323042be7a  overlay/overlay-user/pdb-uart7.dtbo
+overlay/dtb/allwinner /soc@3000000/uart@7080000 okay tx fake_rx 16666667
+bsp/arch/arm64/boot/dts/allwinner /soc@3000000/uart@7080000 okay tx fake_rx 16666667
+release 6.6.98-rt58-duck-lab+
+322
+    322 6.6.98-rt58-duck-lab+ SMP preempt_rt mod_unload aarch64
+@@ -8924,7 +8924,7 @@
+		};
+
+		uart@7081000 {
+-			clocks = <0x27 0x0f>;
++			clocks = <0x27 0x0e>;
+			compatible = "allwinner,uart-v100";
+			device_type = "uart8";
+			dma-names = "fake_tx", "fake_rx";

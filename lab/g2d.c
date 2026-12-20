@@ -1,11 +1,11 @@
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "sunxi-g2d.h"
 #include "vip_lite.h"
 #include <fcntl.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-heap.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

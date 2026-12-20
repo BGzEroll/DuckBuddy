@@ -1,0 +1,6 @@
+diff --git a/bsp/modules/gpu/img-bxm/linux/rogue_km/build/linux/kbuild/Makefile.template b/bsp/modules/gpu/img-bxm/linux/rogue_km/build/linux/kbuild/Makefile.template
+index 9435c15a0..6b2b44eaa 100644
+--- a/bsp/modules/gpu/img-bxm/linux/rogue_km/build/linux/kbuild/Makefile.template
++++ b/bsp/modules/gpu/img-bxm/linux/rogue_km/build/linux/kbuild/Makefile.template
+@@ -57 +56,0 @@ include $(OUT)/config_kernel.mk
+-.SECONDARY:

@@ -33,7 +33,7 @@ def mixed(tag, fast, core, seconds, compute):
             f"taskset -c 4 arecord -D hw:1,0 -r48000 -c2 -fS16_LE --period-size=256 --buffer-size=1024 -d{seconds + 7} -t raw",
         )
         time.sleep(2.6)
-        drain = " 0.15" if tag == "sustain" else ""
+        drain = " 0.15" if tag in ("sustain", "policy") else ""
         add(
             "video",
             f"taskset -c 0-5 python3 video.py avc 1280 720 30 {30 * (seconds + 3)} 0{drain}",
@@ -52,7 +52,18 @@ def mixed(tag, fast, core, seconds, compute):
         time.sleep(0.8)
         if tag == "sustain":
             launch("taskset -c 6 build/bench", tag + "-memory.txt")
-        period(run, tag, core, 1000, seconds)
+        if tag == "policy":
+            launch("taskset -c 3 build/store read", "policy-store.txt")
+            for hz in (100, 1000):
+                wait(
+                    launch(
+                        f"taskset -c 7 build/ort build/models/stand.onnx build/models/stand 1 {hz * seconds // 2} {hz}",
+                        f"rt-policy-7-{hz}-1-1.csv",
+                    ),
+                    seconds // 2 + 3,
+                )
+        else:
+            period(run, tag, core, 1000, seconds)
         running = {k: v.poll() is None for k, v in jobs.items()}
         with open(D / (tag + "-status.txt"), "w") as f:
             for name, p in jobs.items():
@@ -72,6 +83,7 @@ for tag, fast, core, duration, compute in [
     ("mixlittle", True, 4, 15, False),
     ("mixfull", True, 7, 30, True),
     ("sustain", True, 7, 120, True),
+    ("policy", True, 7, 60, True),
 ]:
     if len(sys.argv) == 2 or tag in sys.argv[2:]:
         mixed(tag, fast, core, duration, compute)

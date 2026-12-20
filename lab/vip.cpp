@@ -84,7 +84,7 @@ struct Tensor {
     }
 };
 int main(int argc, char **v) {
-    if (argc != 5)
+    if (argc != 5 && argc != 6)
         return 2;
     vip_network net;
     OK(vip_init());
@@ -112,7 +112,14 @@ int main(int argc, char **v) {
         Report report;
         int count = atoi(v[4]);
         long end = ns() - 1000000000L * count;
+        long release = ns();
+        long step = argc == 6 ? 1000000000L / atoi(v[5]) : 0;
         for (int i = 0; count < 0 ? ns() < end : i < count; i++) {
+            if (step) {
+                timespec t{release / 1000000000L, release % 1000000000L};
+                clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, nullptr);
+                release += step;
+            }
             long a = ns();
             if (!synthetic) {
                 in.set(&samples.x[i % 64 * n]);

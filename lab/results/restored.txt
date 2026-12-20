@@ -1,0 +1,49 @@
+default governors and maxima
+ondemand
+schedutil
+1794000
+2002000
+irq affinities
+111 0-7
+115 0-7
+122 0-7
+148 0-7
+149 0-7
+152 0-7
+155 0-7
+NSI period
+0
+temperature
+50158
+49972
+48794
+51212
+49352
+                      r-apbs1        4       4        0        16666667    0          0     50000      Y                        deviceless                      no_connection_id
+                         r-uart0     1       1        0        16666667    0          0     50000      Y                           uart-ng7                        no_connection_id
+b25949156cba1aad7d8666d5cb056cc1938b3f8ce77b41f7cc49f4f178e5d62e  /lib/firmware/duckbuddy-e902.bin
+8c5d87ece6e1575c7f44bcd94f240ba40ffbe0e951f689f38e2e5dd4c53384b6  /lib/modules/6.6.98-sun60iw2/extra/pdb_uart.ko
+N
+N
+0
+robotd-dev
+ActiveState=inactive
+UnitFileState=disabled
+lifed-dev
+ActiveState=inactive
+UnitFileState=disabled
+padd-dev
+ActiveState=inactive
+UnitFileState=disabled
+duck-wifi-setup
+ActiveState=active
+UnitFileState=enabled
+pdb_uart               16384  0
+vin_v4l2              282624  0
+imx219                 20480  0
+pvrsrvkm             1310720  0
+vipcore               245760  0
+vin_io                 61440  2 imx219,vin_v4l2
+[   18.368726] systemd-journald[549]: File journal/user-1000.journal corrupted or uncleanly shut down, renaming and replacing.
+[ 1736.477565] systemd-journald[549]: journal/system.journal: Journal file corrupted, rotating.
+PASS: journal/system.journal

@@ -103,3 +103,39 @@ print(
     "diff_rms",
     round(np.std(y[:, 0] - y[:, 1]), 2),
 )
+
+
+# 以已知回放为参考。去直流后带通，前段拟合 96 抽头 FIR，后段验证并估计到达时间差。
+def band(z):
+    spec = np.fft.rfft(z)
+    hz = np.fft.rfftfreq(len(z), 1 / rate)
+    spec[(hz < 450) | (hz > 6000)] = 0
+    return np.fft.irfft(spec)
+
+
+x = band(tone)
+taps = 96
+mat = np.lib.stride_tricks.sliding_window_view(np.pad(x, (taps - 1, 0)), taps)
+train = slice(8000, 18000)
+test = slice(18000, 27000)
+channels = []
+for i, k in enumerate(peaks):
+    yy = band(y[:, i])[k + 12 : k + 12 + len(x)]
+    if len(yy) != len(x):
+        break
+    A = mat[train].copy()
+    gram = A.T @ A
+    h = np.linalg.solve(
+        gram + np.eye(taps) * np.mean(np.diag(gram)) * 0.003, A.T @ yy[train]
+    )
+    expected = mat[test] @ h
+    actual = yy[test]
+    reduction = 20 * np.log10(
+        np.linalg.norm(actual) / np.linalg.norm(actual - expected)
+    )
+    print("ch", i, "held_out_dB", round(reduction, 2))
+    channels.append(actual)
+if len(channels) == 2:
+    mono = np.mean(channels, axis=0)
+    diff = (channels[0] - channels[1]) * 0.5
+    print("delay_sum_rms", round(np.std(mono), 2), "null_rms", round(np.std(diff), 2))

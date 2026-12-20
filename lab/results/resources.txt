@@ -1,0 +1,224 @@
+6.6.98-sun60iw2 #1.0.2 SMP PREEMPT Fri Jul 31 16:44:03 UTC 2026
+clock:		50000000 Hz
+vdd:		21 (3.3 ~ 3.4 V)
+bus mode:	2 (push-pull)
+chip select:	0 (don't care)
+power mode:	2 (on)
+bus width:	2 (4 bits)
+timing spec:	2 (sd high-speed)
+signal voltage:	0 (3.30 V)
+driver type:	0 (driver type B)
+domain                          status          children                           performance
+    /device                                             runtime status
+----------------------------------------------------------------------------------------------
+pd_vo1                          on                                                 0
+    /devices/platform/soc@3000000/5510000.vo1           active                     0
+    /devices/platform/soc@3000000/5520000.hdmi0         active                     0
+    /devices/platform/soc@3000000/5740000.edp0          active                     0
+pd_vo                           on                                                 0
+    /devices/platform/soc@3000000/5500000.vo0           suspended                  0
+pd_de_sys                       off-0                                              0
+    /devices/platform/3900000.iommu/iommu_master/de0_iommu  suspended                  0
+    /devices/platform/3900000.iommu/iommu_master/di_iommu  suspended                  0
+    /devices/platform/3900000.iommu/iommu_master/g2d_iommu  suspended                  0
+    /devices/platform/3900000.iommu/iommu_master/eink_iommu  suspended                  0
+    /devices/platform/soc@3000000/2020000.nsi-controller/nsi_master/de  suspended                  0
+    /devices/platform/soc@3000000/2020000.nsi-controller/nsi_master/eink  suspended                  0
+    /devices/platform/soc@3000000/2020000.nsi-controller/nsi_master/di  suspended                  0
+    /devices/platform/soc@3000000/2020000.nsi-controller/nsi_master/g2d  suspended                  0
+    /devices/platform/soc@3000000/5000000.de            suspended                  0
+    /devices/platform/soc@3000000/5400000.deinterlace   suspended                  0
+    /devices/platform/soc@3000000/5440000.g2d           suspended                  0
+pd_usb2                         on                                                 0
+    /devices/platform/soc@3000000/12.usbc2/6a00000.xhci2-controller  active                     0
+pd_npu                          on                                                 0
+    /devices/platform/soc@3000000/2020000.nsi-controller/nsi_master/npu  suspended                  0
+    /devices/platform/soc@3000000/3600000.npu           unsupported                0
+pd_pcie                         on                                                 0
+    /devices/platform/soc@3000000/2020000.nsi-controller/nsi_master/usb_pcie  suspended                  0
+    /devices/platform/soc@3000000/6000000.pcie          active                     0
+pd_gpu_top                      off-0                                              0
+    /devices/platform/soc@3000000/2020000.nsi-controller/nsi_master/gpu  suspended                  0
+    /devices/platform/soc@3000000/1800000.gpu           suspended                  0
+pd_ve_enc                       off-0                                              0
+    /devices/platform/3900000.iommu/iommu_master/ve_enc_iommu  suspended                  0
+    /devices/platform/soc@3000000/2020000.nsi-controller/nsi_master/ve2  suspended                  0
+    /devices/platform/soc@3000000/1c10000.ve2           suspended                  0
+pd_ve_dec                       off-0                                              0
+    /devices/platform/3900000.iommu/iommu_master/ve_dec0_iommu  suspended                  0
+    /devices/platform/3900000.iommu/iommu_master/ve_dec1_iommu  suspended                  0
+    /devices/platform/soc@3000000/2020000.nsi-controller/nsi_master/ve0  suspended                  0
+    /devices/platform/soc@3000000/2020000.nsi-controller/nsi_master/ve1  suspended                  0
+    /devices/platform/soc@3000000/1c0e000.ve            suspended                  0
+pd_vi                           off-0                                              0
+    /devices/platform/3900000.iommu/iommu_master/csi_iommu  suspended                  0
+    /devices/platform/3900000.iommu/iommu_master/isp_iommu  suspended                  0
+    /devices/platform/soc@3000000/2020000.nsi-controller/nsi_master/isp  suspended                  0
+    /devices/platform/soc@3000000/2020000.nsi-controller/nsi_master/csi  suspended                  0
+    /devices/platform/soc@3000000/5800800.vind          suspended                  0
+pwmchip0 10 channels
+pwmchip10 10 channels
+pwmchip20 10 channels
+/dev/gpiochip0
+/dev/gpiochip1
+cpu0 WFI 1 0
+cpu0 cpu-sleep-0 105 0
+cpu0 cluster-sleep-0 121 0
+cpu7 WFI 1 0
+cpu7 cpu-sleep-0 105 0
+cpu7 cluster-sleep-0 121 0
+0-7
+vin_v4l2 6.6.98-sun60iw2 SMP preempt mod_unload aarch64 1.0.11 /lib/modules/6.6.98-sun60iw2/kernel/bsp/drivers/vin/vin_v4l2.ko
+imx219 6.6.98-sun60iw2 SMP preempt mod_unload aarch64  /lib/modules/6.6.98-sun60iw2/kernel/bsp/drivers/vin/modules/sensor/imx219.ko
+pvrsrvkm 6.6.98-sun60iw2 SMP preempt mod_unload aarch64  /lib/modules/6.6.98-sun60iw2/extra/pvrsrvkm.ko
+vipcore 6.6.98-sun60iw2 SMP preempt mod_unload aarch64 1.13.0 /lib/modules/6.6.98-sun60iw2/kernel/bsp/drivers/npu/aw_nna_vip/vip2/vipcore.ko
+sunxi_ve 6.6.98-sun60iw2 SMP preempt mod_unload aarch64 1.0.0 /lib/modules/6.6.98-sun60iw2/kernel/bsp/drivers/ve/cedar-ve/sunxi-ve.ko
+g2d_sunxi 6.6.98-sun60iw2 SMP preempt mod_unload aarch64 1.0.2 /lib/modules/6.6.98-sun60iw2/kernel/bsp/drivers/g2d/g2d_sunxi.ko
+aic8800_fdrv 6.6.98-sun60iw2 SMP preempt mod_unload aarch64 20250923-019-6.4.3.0 /lib/modules/6.6.98-sun60iw2/kernel/bsp/drivers/net/wireless/aic8800/aic8800_fdrv/aic8800_fdrv.ko
+uhid 6.6.98-sun60iw2 SMP preempt mod_unload aarch64  /lib/modules/6.6.98-sun60iw2/extra/uhid.ko
+/lib/modules/6.6.98-sun60iw2/extra/pdb_uart.ko 6.6.98-sun60iw2 SMP preempt mod_unload aarch64  /lib/modules/6.6.98-sun60iw2/extra/pdb_uart.ko
+3004000.msgbox unsupported
+reg  00 00 00 00 03 00 40 00 00 00 00 00 00 00 10 00
+ 00 00 00 00 07 09 40 00 00 00 00 00 00 00 10 00
+status  6f 6b 61 79 00
+7080000.uart unsupported ../../../../bus/platform/drivers/pdb-uart7
+dma-names  74 78 00 66 61 6b 65 5f 72 78 00
+reg  00 00 00 00 07 08 00 00 00 00 00 00 00 00 04 00
+status  6f 6b 61 79 00
+5812000.sensor unsupported ../../../../../bus/platform/drivers/vin_sensor_helper
+sensor0_pwdn  00 00 00 36 00 00 00 04 00 00 00 06 00 00 00 00
+sensor0_twi_addr  00 00 00 20
+sensor0_twi_cci_id  00 00 00 0b
+sensor0_mclk_id  00 00 00 01
+sensor0_mname  69 6d 78 32 31 39 00
+reg  00 00 00 00 05 81 20 00 00 00 00 00 00 00 00 10
+status  6f 6b 61 79 00
+5812020.sensor unsupported ../../../../../bus/platform/drivers/vin_sensor_helper
+sensor2_pwdn  00 00 00 36 00 00 00 04 00 00 00 0a 00 00 00 00
+sensor2_twi_addr  00 00 00 20
+sensor2_twi_cci_id  00 00 00 09
+sensor2_mclk_id  00 00 00 02
+sensor2_mname  69 6d 78 32 31 39 5f 32 00
+reg  00 00 00 00 05 81 20 20 00 00 00 00 00 00 00 10
+status  6f 6b 61 79 00
+2512000.twi active ../../../../bus/platform/drivers/sunxi-twi
+twi_drv_used  00 00 00 01
+clock-frequency  00 06 1a 80
+dma-names  74 78 00 72 78 00
+reg  00 00 00 00 02 51 20 00 00 00 00 00 00 00 04 00
+status  6f 6b 61 79 00
+2519000.twi suspended ../../../../bus/platform/drivers/sunxi-twi
+twi_drv_used  00 00 00 01
+clock-frequency  00 01 86 a0
+dma-names  74 78 00 72 78 00
+reg  00 00 00 00 02 51 90 00 00 00 00 00 00 00 04 00
+status  6f 6b 61 79 00
+251b000.twi suspended ../../../../bus/platform/drivers/sunxi-twi
+twi_drv_used  00 00 00 01
+clock-frequency  00 06 1a 80
+dma-names  74 78 00 72 78 00
+reg  00 00 00 00 02 51 b0 00 00 00 00 00 00 00 04 00
+status  6f 6b 61 79 00
+1800000.gpu suspended ../../../../bus/platform/drivers/pvrsrvkm
+reg  00 00 00 00 01 80 00 00 00 00 00 00 00 08 ff ff
+3600000.npu unsupported ../../../../bus/platform/drivers/vipcore
+reg  00 00 00 00 03 60 00 00 00 00 00 00 00 00 10 00
+status  6f 6b 61 79 00
+cpub_thermal_zone
+passive 55000
+passive 90000
+critical 110000
+ddr_thermal_zone
+critical 110000
+npu_thermal_zone
+critical 110000
+cpul_thermal_zone
+passive 55000
+passive 90000
+critical 110000
+gpu_thermal_zone
+passive 60000
+passive 90000
+critical 110000
+version 13 manufacturer 2875 class 0x6c0000
+	supported settings: powered connectable fast-connectable discoverable bondable link-security ssp br/edr le advertising secure-conn debug-keys privacy static-addr phy-configuration cis-central cis-peripheral
+	current settings: powered ssp br/edr le secure-conn cis-central cis-peripheral iso-broadcaster sync-receiver
+H: Handlers=kbd event0
+Power save: off
+	freq: 5200.0
+	signal: -52 dBm
+	rx bitrate: 432.4 MBit/s 80MHz HE-MCS 8 HE-NSS 1 HE-GI 0 HE-DCM 0
+	tx bitrate: 288.2 MBit/s 80MHz HE-MCS 5 HE-NSS 1 HE-GI 0 HE-DCM 0
+gst-inspect-1.0 version 1.26.2
+omx:  omxavsvideodec: OpenMAX AVS Video Decoder
+omx:  omxh263videodec: OpenMAX H.263 Video Decoder
+omx:  omxh264dec: OpenMAX H.264 Video Decoder
+omx:  omxh264videoenc: OpenMAX H.264 Video Encoder
+omx:  omxhevcvideodec: OpenMAX H.265 Video Decoder
+omx:  omxhevcvideoenc: OpenMAX H.265 Video Encoder
+omx:  omxmjpegvideodec: OpenMAX MJPEG Video Decoder
+omx:  omxmjpegvideoenc: OpenMAX Mjpeg Video Encoder
+omx:  omxmpeg1videodec: OpenMAX MPEG1 Video Decoder
+omx:  omxmpeg2videodec: OpenMAX MPEG2 Video Decoder
+omx:  omxmpeg4videodec: OpenMAX MPEG4 Video Decoder
+omx:  omxvp8videodec: OpenMAX VP8 Video Decoder
+omx:  omxvp9videodec: OpenMAX VP9 Video Decoder
+Simple mixer control 'PCM',0
+Simple mixer control 'Line DAC',0
+Simple mixer control 'ADC HPF Cut-off',0
+Simple mixer control 'AGC',0
+Simple mixer control 'Left AGC Attack time',0
+Simple mixer control 'Left AGC Decay time',0
+Simple mixer control 'Left AGC Target level',0
+Simple mixer control 'Left HP Mixer DACL1',0
+Simple mixer control 'Left HP Mixer DACR1',0
+Simple mixer control 'Left HP Mixer PGAL Bypass',0
+Simple mixer control 'Left HP Mixer PGAR Bypass',0
+Simple mixer control 'Left HPCOM Mixer DACL1',0
+Simple mixer control 'Left HPCOM Mixer DACR1',0
+Simple mixer control 'Left HPCOM Mixer PGAL Bypass',0
+Simple mixer control 'Left HPCOM Mixer PGAR Bypass',0
+Simple mixer control 'Left Line Mixer DACL1',0
+Simple mixer control 'Left Line Mixer DACR1',0
+Simple mixer control 'Left Line Mixer PGAL Bypass',0
+Simple mixer control 'Left Line Mixer PGAR Bypass',0
+Simple mixer control 'Left PGA Mixer Line1L',0
+Simple mixer control 'Left PGA Mixer Line1R',0
+Simple mixer control 'Left PGA Mixer Mic2L',0
+Simple mixer control 'Left PGA Mixer Mic2R',0
+  Limits: Capture 0 - 119
+  Front Left: Capture 72 [61%] [36.00dB] [on]
+  Front Right: Capture 72 [61%] [36.00dB] [on]
+Simple mixer control 'Right AGC Attack time',0
+Simple mixer control 'Right AGC Decay time',0
+Simple mixer control 'Right AGC Target level',0
+Simple mixer control 'Right HP Mixer DACL1',0
+Simple mixer control 'Right HP Mixer DACR1',0
+Simple mixer control 'Right HP Mixer PGAL Bypass',0
+Simple mixer control 'Right HP Mixer PGAR Bypass',0
+Simple mixer control 'Right HPCOM Mixer DACL1',0
+Simple mixer control 'Right HPCOM Mixer DACR1',0
+Simple mixer control 'Right HPCOM Mixer PGAL Bypass',0
+Simple mixer control 'Right HPCOM Mixer PGAR Bypass',0
+Simple mixer control 'Right Line Mixer DACL1',0
+Simple mixer control 'Right Line Mixer DACR1',0
+Simple mixer control 'Right Line Mixer PGAL Bypass',0
+Simple mixer control 'Right Line Mixer PGAR Bypass',0
+Simple mixer control 'Right PGA Mixer Line1L',0
+Simple mixer control 'Right PGA Mixer Line1R',0
+Simple mixer control 'Right PGA Mixer Mic2L',0
+Simple mixer control 'Right PGA Mixer Mic2R',0
+ae50f80a9f46cf06adfd79aa5c754809fc9c5f59d3ded9863ebe0dc783b1e3dc  /boot/config-6.6.98-sun60iw2
+de93bb4a7d86af67bc4ca597d12228b9b21b062601b18f33ca30393a2af4a842  /usr/lib/libNBGlinker.so
+d0b9b052c6afcd64d1ac8e41c03b7dca11b007d62b72f0b6fb9b2b042fe78c1d  /boot/dtb/allwinner/sun60i-a733-orangepi-zero3w.dtb
+robotd-dev inactive disabled
+padd-dev inactive disabled
+lifed-dev inactive disabled
+voiced-dev inactive disabled
+visiond-dev inactive disabled
+tofd-dev inactive disabled
+duck-wifi-setup active enabled
+duckbrain-openrouter active enabled
+duckweb-dev active enabled
+active
+crw-rw---- 1 root dialout 10, 121 Dec 20 08:58 /dev/pdb-uart7

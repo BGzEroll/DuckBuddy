@@ -1,0 +1,801 @@
+=== BSP ===
+Linux 6.6.98-sun60iw2 #1.0.2 SMP PREEMPT Fri Jul 31 16:44:03 UTC 2026 aarch64 GNU/Linux
+BOARD=orangepizero3w
+BOARD_NAME="Orange Pi Zero 3W"
+BOARDFAMILY=sun60iw2
+VERSION=1.0.2
+LINUXFAMILY=sun60iw2
+BOARD_TYPE=conf
+BRANCH=current
+PRETTY_NAME="Orange Pi 1.0.2 Trixie"
+xunlong,orangepi-4-pro arm,sun60iw2p1
+overlay_prefix=sun60i-a733
+overlays=i2c2 uart7 microduck-aic3104
+user_overlays=pdb-uart7
+b671774774da27e9fa5196d5351c18d3fa15633d3b95d72cb0da16684e3175c8  /opt/linux-headers-current-sun60iw2_1.0.2_arm64.deb
+8c5d87ece6e1575c7f44bcd94f240ba40ffbe0e951f689f38e2e5dd4c53384b6  /lib/modules/6.6.98-sun60iw2/extra/pdb_uart.ko
+b25949156cba1aad7d8666d5cb056cc1938b3f8ce77b41f7cc49f4f178e5d62e  /lib/firmware/duckbuddy-e902.bin
+648444a26a1aeaec0182c0ba348b7a453134b8ccdf8282a211ce4c0f5e5e51a0  /usr/lib/libVIPhal.so
+6c6cb261f41fcc774134b90d0e1f2a17675cd6da1e8f1c6d2b61460cfd584158  /opt/yolov5/model/yolov5.nb
+fc0d50bdc863e4dfc74eef6dad9d34655c560e759a2f426979a01c505fa9b95f  /opt/vpm_run/network_binary.nb
+=== cpu ===
+Architecture:                            aarch64
+CPU op-mode(s):                          32-bit, 64-bit
+Byte Order:                              Little Endian
+CPU(s):                                  8
+On-line CPU(s) list:                     0-7
+Vendor ID:                               ARM
+Model name:                              Cortex-A55
+Model:                                   0
+Thread(s) per core:                      1
+Core(s) per socket:                      6
+Socket(s):                               1
+Stepping:                                r2p0
+CPU(s) scaling MHz:                      57%
+CPU max MHz:                             1794.0000
+CPU min MHz:                             416.0000
+BogoMIPS:                                48.00
+Flags:                                   fp asimd aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp
+Model name:                              Cortex-A76
+Model:                                   1
+Thread(s) per core:                      1
+Core(s) per socket:                      2
+Socket(s):                               1
+Stepping:                                r4p1
+CPU(s) scaling MHz:                      86%
+CPU max MHz:                             2002.0000
+CPU min MHz:                             416.0000
+BogoMIPS:                                48.00
+Flags:                                   fp asimd aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp
+Vulnerability Gather data sampling:      Not affected
+Vulnerability Indirect target selection: Not affected
+Vulnerability Itlb multihit:             Not affected
+Vulnerability L1tf:                      Not affected
+Vulnerability Mds:                       Not affected
+Vulnerability Meltdown:                  Not affected
+Vulnerability Mmio stale data:           Not affected
+Vulnerability Reg file data sampling:    Not affected
+Vulnerability Retbleed:                  Not affected
+Vulnerability Spec rstack overflow:      Not affected
+Vulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl
+Vulnerability Spectre v1:                Mitigation; __user pointer sanitization
+Vulnerability Spectre v2:                Vulnerable: Unprivileged eBPF enabled
+Vulnerability Srbds:                     Not affected
+Vulnerability Tsa:                       Not affected
+Vulnerability Tsx async abort:           Not affected
+CPU CORE SOCKET CLUSTER L1d:L1i:L2:L3    MAXMHZ   MINMHZ
+  0    0      0       - 0:0:0:0       1794.0000 416.0000
+  1    1      0       - 1:1:0:0       1794.0000 416.0000
+  2    2      0       - 2:2:0:0       1794.0000 416.0000
+  3    3      0       - 3:3:0:0       1794.0000 416.0000
+  4    4      0       - 4:4:0:0       1794.0000 416.0000
+  5    5      0       - 5:5:0:0       1794.0000 416.0000
+  6    0      0       - 6:6:0:0       2002.0000 416.0000
+  7    1      0       - 7:7:0:0       2002.0000 416.0000
+/sys/devices/system/cpu/cpu0/cache/index0 1 Data 0
+/sys/devices/system/cpu/cpu0/cache/index1 1 Instruction 0
+/sys/devices/system/cpu/cpu0/cache/index2 2 Unified 0-7
+/sys/devices/system/cpu/cpu0/cache/index3 3 Unified 0-7
+/sys/devices/system/cpu/cpu6/cache/index0 1 Data 6
+/sys/devices/system/cpu/cpu6/cache/index1 1 Instruction 6
+/sys/devices/system/cpu/cpu6/cache/index2 2 Unified 0-7
+/sys/devices/system/cpu/cpu6/cache/index3 3 Unified 0-7
+/sys/devices/system/cpu/cpufreq/policy0
+affected_cpus 0 1 2 3 4 5
+scaling_available_frequencies 416000 780000 1014000 1196000 1404000 1508000 1612000 1716000 1794000
+scaling_governor ondemand
+scaling_driver cpufreq-dt
+scaling_min_freq 416000
+scaling_max_freq 1794000
+/sys/devices/system/cpu/cpufreq/policy6
+affected_cpus 6 7
+scaling_available_frequencies 416000 780000 1014000 1196000 1404000 1508000 1612000 1716000 1794000 1898000 1950000 2002000
+scaling_governor schedutil
+scaling_driver cpufreq-dt
+scaling_min_freq 416000
+scaling_max_freq 2002000
+/sys/class/devfreq/1800000.gpu
+available_frequencies 400000000 600000000 800000000 1008000000
+governor simple_ondemand
+/sys/class/devfreq/3600000.npu
+available_frequencies 492000000 852000000
+governor performance
+cpub_thermal_zone 55000 90000 110000
+ddr_thermal_zone 110000
+npu_thermal_zone 110000
+cpul_thermal_zone 55000 90000 110000
+gpu_thermal_zone 60000 90000 110000
+
+arch_sys_counter
+950000
+ TS      -   0 kworker/R-rcu_g
+ TS      -   0 kworker/R-rcu_p
+ TS      -   0 kworker/R-slub_
+ TS      -   0 kworker/R-netns
+ TS      -   0 kworker/0:0-events
+ TS      -   4 kworker/u16:0-devfreq_wq
+ TS      -   0 kworker/R-mm_pe
+ TS      -   2 kworker/2:0-events
+ TS      -   7 kworker/7:0-mm_percpu_wq
+ TS      -   3 kworker/R-inet_
+ FF     50   0 irq/27-7083000.twi
+ FF     50   0 irq/28-7084000.twi
+ FF     50   0 irq/29-7085000.twi
+ TS      -   0 kworker/R-write
+ TS      -   3 kworker/R-kbloc
+ TS      -   5 kworker/R-blkcg
+ TS      -   7 kworker/R-devfr
+ FF     50   0 irq/33-axp8191_irq_chip
+ TS      -   5 kworker/5:1-events
+ TS      -   6 kworker/6:1H-kblockd
+ TS      -   3 kworker/R-cfg80
+ TS      -   2 kworker/R-kthro
+ TS      -   6 kworker/u16:8-devfreq_wq
+ TS      -   5 kworker/R-nvme-
+ TS      -   2 kworker/R-nvme-
+ TS      -   1 kworker/R-nvme-
+ TS      -   5 kworker/R-uas
+ TS      -   2 kworker/R-mld
+ TS      -   1 kworker/R-ipv6_
+ FF     50   0 irq/112-mmc2
+ TS      -   1 kworker/1:1-events
+ TS      -   3 kworker/3:1-events
+ FF     50   0 irq/113-mmc0
+ TS      -   7 kworker/7:2-events
+ FF     50   0 irq/114-4020000.sdmmc cd
+ FF     50   0 irq/115-mmc1
+ TS      -   0 kworker/R-mmc_c
+ TS      -   7 kworker/7:1H-kblockd
+ TS      -   4 kworker/R-scsi_
+ TS      -   5 kworker/R-ufs_e
+ FF     50   0 irq/122-2512000.twi
+ FF     50   0 irq/123-2519000.twi
+ FF     50   0 irq/124-251b000.twi
+ FF     50   0 irq/125-251c000.twi
+ TS      -   1 kworker/R-14-00
+ FF     50   0 irq/126-sunxi-cec
+ TS      -   1 kworker/R-hdcp2
+ TS      -   5 kworker/5:1H-kblockd
+ TS      -   2 kworker/2:1H-kblockd
+ TS      -   3 kworker/3:1H-kblockd
+# CONFIG_AW_UART is not set
+CONFIG_AW_UART_NG=y
+CONFIG_AW_UART_DYNAMIC_DEBUG=y
+CONFIG_AW_SERIAL_NR_UARTS=9
+# CONFIG_AW_SOFT_UART is not set
+CONFIG_AW_DMA=y
+# CONFIG_AW_DMABUF_HEAPS_SYSTEM_UNCACHED is not set
+CONFIG_AW_G2D=m
+CONFIG_AW_VIDEO_SUNXI_VIN=m
+CONFIG_AW_TWI=y
+# CONFIG_AW_TWI_DELAYINIT is not set
+# CONFIG_AW_TWI_DVFS is not set
+# CONFIG_AW_TWI_DYNAMIC_DEBUG is not set
+# CONFIG_AW_INPUT_SENSORINIT is not set
+# CONFIG_AW_INPUT_CTP is not set
+# CONFIG_AW_INPUT_SENSOR is not set
+# CONFIG_AW_INPUT_MISC is not set
+CONFIG_AW_INPUT_AXP2101_PEK=y
+# CONFIG_AW_REMOTEPROC is not set
+# CONFIG_AW_RPMSG_CTRL is not set
+# CONFIG_AW_RPMSG_NOTIFY is not set
+# CONFIG_AW_RPMSG_HEARTBEAT is not set
+# CONFIG_AW_RPMSG_VIRTIO is not set
+# CONFIG_AW_RPBUF_SERVICE_RPMSG is not set
+# CONFIG_AW_ANDES_DMA_ADAPT is not set
+# CONFIG_NO_HZ_FULL is not set
+CONFIG_NO_HZ=y
+CONFIG_HIGH_RES_TIMERS=y
+CONFIG_PREEMPT_BUILD=y
+# CONFIG_PREEMPT_NONE is not set
+# CONFIG_PREEMPT_VOLUNTARY is not set
+CONFIG_PREEMPT=y
+CONFIG_PREEMPT_COUNT=y
+CONFIG_PREEMPTION=y
+# CONFIG_PREEMPT_DYNAMIC is not set
+CONFIG_CPU_ISOLATION=y
+CONFIG_PREEMPT_RCU=y
+CONFIG_HZ=250
+CONFIG_HAVE_PREEMPT_DYNAMIC=y
+CONFIG_HAVE_PREEMPT_DYNAMIC_KEY=y
+CONFIG_BT_HIDP=m
+# CONFIG_UHID is not set
+# CONFIG_HID_MICROSOFT is not set
+CONFIG_REMOTEPROC=y
+# CONFIG_REMOTEPROC_CDEV is not set
+# CONFIG_RPMSG_QCOM_GLINK_RPM is not set
+# CONFIG_RPMSG_VIRTIO is not set
+# CONFIG_DEBUG_PREEMPT is not set
+=== io ===
+NAME        MODEL TYPE  SIZE TRAN
+mmcblk1           disk 29.3G mmc
+└─mmcblk1p1       part   29G mmc
+zram0             disk  1.9G
+zram1             disk   50M
+/:  Bus 001.Port 001: Dev 001, Class=root_hub, Driver=xhci-hcd/1p, 480M
+/:  Bus 002.Port 001: Dev 001, Class=root_hub, Driver=xhci-hcd/1p, 10000M
+/:  Bus 003.Port 001: Dev 001, Class=root_hub, Driver=sunxi-ehci/1p, 480M
+/:  Bus 004.Port 001: Dev 001, Class=root_hub, Driver=sunxi-ohci/1p, 12M
+/:  Bus 005.Port 001: Dev 001, Class=root_hub, Driver=sunxi-ehci/1p, 480M
+/:  Bus 006.Port 001: Dev 001, Class=root_hub, Driver=sunxi-ohci/1p, 12M
+/sys/class/bluetooth:
+hci0
+
+/sys/class/pwm:
+pwmchip0
+pwmchip10
+pwmchip20
+
+/sys/class/remoteproc:
+
+/sys/class/spi_master:
+12-0014 gt9271
+13-0034 axp515
+13-0036 axp8191
+14-0022 fusb302
+15-0051 hym8563
+2-0018 tlv320aic3104
+i2c-11 SUNXI TWI(0x000000000251b000)
+i2c-12 SUNXI TWI(0x000000000251c000)
+i2c-13 SUNXI TWI(0x0000000007083000)
+i2c-14 SUNXI TWI(0x0000000007084000)
+i2c-15 SUNXI TWI(0x0000000007085000)
+i2c-2 SUNXI TWI(0x0000000002512000)
+i2c-20 SUNXI HDMI
+i2c-9 SUNXI TWI(0x0000000002519000)
+ 0 [allwinnerhdmi  ]: allwinner-hdmi - allwinner-hdmi
+                      allwinner-hdmi
+ 1 [aic3104        ]: aic3104 - aic3104
+                      aic3104
+Module                  Size  Used by
+pdb_uart               16384  0
+vin_v4l2              282624  0
+imx219                 20480  0
+g2d_sunxi              94208  0
+xt_conntrack           12288  1
+xt_MASQUERADE          12288  1
+nft_chain_nat          12288  5
+nf_nat                 45056  2 nft_chain_nat,xt_MASQUERADE
+nf_conntrack          139264  3 xt_conntrack,nf_nat,xt_MASQUERADE
+xt_addrtype            12288  4
+nft_compat             16384  6
+nf_tables             249856  57 nft_compat,nft_chain_nat
+rfcomm                 49152  6
+bnep                   24576  2
+hci_uart               24576  1
+uhid                   16384  0
+aic8800_btlpm          16384  0
+pvrsrvkm             1310720  0
+snd_soc_tlv320aic3x_i2c    12288  1
+vipcore               245760  0
+pwm_fan                12288  0
+snd_soc_tlv320aic3x    73728  1 snd_soc_tlv320aic3x_i2c
+deinterlace            98304  0
+goodix_ts              24576  0
+sunxi_ve               49152  0
+sun55iw3_devfreq       20480  0
+aic8800_fdrv          319488  0
+aic8800_bsp            86016  1 aic8800_fdrv
+hidp                   28672  0
+videobuf2_dma_contig    16384  1 vin_v4l2
+vin_io                 61440  2 imx219,vin_v4l2
+nfnetlink              20480  4 nft_compat,nf_tables
+           CPU0       CPU1       CPU2       CPU3       CPU4       CPU5       CPU6       CPU7
+ 11:     154278      86260      74647      62665      59883      53401     142467     618613     GICv3  27 Level     arch_timer
+ 13:     171844          0          0          0          0          0          0          0     GICv3 121 Level     timer@3009000
+ 27:      71442          0          0          0          0          0          0          0  wakeupgen 203 Level     7083000.twi
+ 28:        346          0          0          0          0          0          0          0  wakeupgen 204 Level     7084000.twi
+ 29:          1          0          0          0          0          0          0          0  wakeupgen 205 Level     7085000.twi
+ 30:     169308          0          0          0          0          0          0          0  wakeupgen 111 Level     4601000.dma-controller
+ 31:          0          0          0          0          0          0          0          0  wakeupgen 170 Level     3900000.iommu
+ 32:          0          0          0          0          0          0          0          0  wakeupgen 171 Level     3900000.iommu
+ 33:          0          0          0          0          0          0          0          0  sunxi-8i-nmi   0 Level     axp8191_irq_chip
+ 89:          0          0          0          0          0          0          0          0  axp8191_irq_chip   9 Edge      axp20x-pek-dbr
+ 90:          0          0          0          0          0          0          0          0  axp8191_irq_chip  10 Edge      axp20x-pek-dbf
+104:          0          0          0          0          0          0          0          0  wakeupgen  35 Level     pwm
+105:          0          0          0          0          0          0          0          0  wakeupgen  36 Level     pwm
+106:          0          0          0          0          0          0          0          0  wakeupgen 207 Level     pwm
+107:          1          0          0          0          0          0          0          0  sunxi_pio_level   9 Level     fsc_interrupt_int_n
+108:          0          0          0          0          0          0          0          0     GICv3  23 Level     arm-pmu
+109:         65          0          0          0          0          0          0          0  wakeupgen   2 Level     uart-ng0
+110:        188          0          0          0          0          0          0          0  wakeupgen   3 Level     uart-ng1
+111:       5160          0          0          0          0          0      53281          0  wakeupgen 201 Level     pdb-uart7
+112:         66          0          0          0          0          0          0          0  wakeupgen 163 Level     mmc2
+113:      72326          0          0          0          0          0          0          0  wakeupgen 161 Level     mmc0
+114:          0          0          0          0          0          0          0          0  sunxi_pio_edge 134 Edge      4020000.sdmmc cd
+115:      41661          0        112          0          0          0          0          0  wakeupgen 162 Level     mmc1
+116:        348          0          0          0          0          0          0          0  wakeupgen 165 Edge      ufshcd
+118:          0          0          0          0          0          0          0          0  wakeupgen  34 Level     5000000.de
+121:          0          0          0          0          0          0          0          0  wakeupgen 155 Level     xhci-hcd:usb1
+122:      18063          0          0          0          0          0          0          0  wakeupgen  13 Level     2512000.twi
+123:         12          0          0          0          0          0          0          0  wakeupgen  20 Level     2519000.twi
+124:         12          0          0          0          0          0          0          0  wakeupgen  22 Level     251b000.twi
+125:          2          0          0          0          0          0          0          0  wakeupgen  23 Level     251c000.twi
+126:          0          0          0          0          0          0          0          0  wakeupgen  61 Level     sunxi-cec
+127:          0          0          0          0          0          0          0          0  wakeupgen  62 Level     edp_irq
+128:          0          0          0          0          0          0          0          0  wakeupgen 152 Level     pcie-sii
+129:          0          0          0          0          0          0          0          0  wakeupgen 139 Level     pcie-dma-w3
+130:          0          0          0          0          0          0          0          0  wakeupgen 143 Level     pcie-dma-r3
+131:          0          0          0          0          0          0          0          0  wakeupgen 138 Level     pcie-dma-w2
+132:          0          0          0          0          0          0          0          0  wakeupgen 142 Level     pcie-dma-r2
+133:          0          0          0          0          0          0          0          0  wakeupgen 137 Level     pcie-dma-w1
+134:          0          0          0          0          0          0          0          0  wakeupgen 141 Level     pcie-dma-r1
+135:          0          0          0          0          0          0          0          0  wakeupgen 136 Level     pcie-dma-w0
+136:          0          0          0          0          0          0          0          0  wakeupgen 140 Level     pcie-dma-r0
+137:          0          0          0          0          0          0          0          0  wakeupgen 153 Level     pcie-msi
+138:          0          0          0          0          0          0          0          0  wakeupgen 157 Level     ehci_hcd:usb5
+139:          0          0          0          0          0          0          0          0  wakeupgen 159 Level     ehci_hcd:usb3
+140:          0          0          0          0          0          0          0          0  wakeupgen 158 Level     ohci_hcd:usb6
+141:          0          0          0          0          0          0          0          0  wakeupgen 160 Level     ohci_hcd:usb4
+142:          0          0          0          0          0          0          0          0  wakeupgen 134 Level     5908000.tdm
+143:          0          0          0          0          0          0          0          0  wakeupgen 121 Level     5910000.scaler
+144:          0          0          0          0          0          0          0          0  wakeupgen 123 Level     5910800.scaler
+145:          0          0          0          0          0          0          0          0  wakeupgen 129 Level     5900000.isp
+146:          0          0          0          0          0          0          0          0  wakeupgen 117 Level     5830000.vinc
+147:          0          0          0          0          0          0          0          0  wakeupgen 119 Level     5832000.vinc
+148:         88          0          0          0          0          0          0          0  wakeupgen  49 Level     cedar_dev
+149:         90          0          0          0          0          0          0          0  wakeupgen  48 Level     cedar_dev_ve2
+151:          0          0          0          0          0          0          0          0  wakeupgen  52 Level     5400000.deinterlace
+152:      37497          0          0          0          0          0          0          0  wakeupgen  65 Level     vipcore_0
+153:          0          0          0          0          0          0          0          0  sunxi_pio_level  32 Level     rwnx_hostwake_irq
+155:        228          0          0          0          0          0          0          0  wakeupgen  63 Level     pvrsrvkm
+156:        581          0          0          0          0          0          0          0  wakeupgen  51 Level     5440000.g2d
+157:       5000          0          0          0          0          0          0          0  wakeupgen   0 Level
+IPI0:      1710       3135       5982       3505       1620       3633      10567       8022       Rescheduling interrupts
+IPI1:    131203     127277     109916      65808      37208      44422     124579     151028       Function call interrupts
+IPI2:         0          0          0          0          0          0          0          0       CPU stop interrupts
+IPI3:         0          0          0          0          0          0          0          0       CPU stop (for crash dump) interrupts
+IPI4:         0      14554      28504      30762      28479      23957      18472      11164       Timer broadcast interrupts
+IPI5:     15549       9052       7761       5547       4822       4989       9143      31566       IRQ work interrupts
+IPI6:         0          0          0          0          0          0          0          0       CPU wake-up interrupts
+Err:          0
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 36 (PB4): device 2532000.i2s0_plat function i2s0_mclk group PB4
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 37 (PB5): device 2532000.i2s0_plat function i2s0_bclk group PB5
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 38 (PB6): device 2532000.i2s0_plat function i2s0_lrck group PB6
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 39 (PB7): device 2532000.i2s0_plat function i2s0_dout0 group PB7
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 40 (PB8): device 2532000.i2s0_plat function i2s0_din0 group PB8
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 64 (PC0): device 4022000.sdmmc function gpio_in group PC0
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 65 (PC1): device 4022000.sdmmc function gpio_in group PC1
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 69 (PC5): device 4022000.sdmmc function gpio_in group PC5
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 70 (PC6): device 4022000.sdmmc function gpio_in group PC6
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 72 (PC8): device 4022000.sdmmc function gpio_in group PC8
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 73 (PC9): device 4022000.sdmmc function gpio_in group PC9
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 74 (PC10): device 4022000.sdmmc function gpio_in group PC10
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 75 (PC11): device 4022000.sdmmc function gpio_in group PC11
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 77 (PC13): device 4022000.sdmmc function gpio_in group PC13
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 78 (PC14): device 4022000.sdmmc function gpio_in group PC14
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 79 (PC15): device 4022000.sdmmc function gpio_in group PC15
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 80 (PC16): device 4022000.sdmmc function gpio_in group PC16
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 129 (PE1): device 2512000.twi function twi2 group PE1
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 130 (PE2): device 2512000.twi function twi2 group PE2
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 135 (PE7): device 251b000.twi function gpio_in group PE7
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 136 (PE8): device 251b000.twi function gpio_in group PE8
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 142 (PE14): device 2519000.twi function gpio_in group PE14
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 143 (PE15): device 2519000.twi function gpio_in group PE15
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 160 (PF0): device 4020000.sdmmc function sdc0 group PF0
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 161 (PF1): device 4020000.sdmmc function sdc0 group PF1
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 162 (PF2): device 4020000.sdmmc function sdc0 group PF2
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 163 (PF3): device 4020000.sdmmc function sdc0 group PF3
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 164 (PF4): device 4020000.sdmmc function sdc0 group PF4
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 165 (PF5): device 4020000.sdmmc function sdc0 group PF5
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 192 (PG0): device 4021000.sdmmc function sdc1 group PG0
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 193 (PG1): device 4021000.sdmmc function sdc1 group PG1
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 194 (PG2): device 4021000.sdmmc function sdc1 group PG2
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 195 (PG3): device 4021000.sdmmc function sdc1 group PG3
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 196 (PG4): device 4021000.sdmmc function sdc1 group PG4
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 197 (PG5): device 4021000.sdmmc function sdc1 group PG5
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 198 (PG6): device 2501000.uart function uart1 group PG6
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 199 (PG7): device 2501000.uart function uart1 group PG7
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 200 (PG8): device 2501000.uart function uart1 group PG8
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 201 (PG9): device 2501000.uart function uart1 group PG9
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 344 (PK24): device 251c000.twi function gpio_in group PK24
+/sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins:pin 345 (PK25): device 251c000.twi function gpio_in group PK25
+/sys/kernel/debug/pinctrl/7025000.pinctrl/pinmux-pins:pin 352 (PL0): device 7083000.twi function s_twi0 group PL0
+/sys/kernel/debug/pinctrl/7025000.pinctrl/pinmux-pins:pin 353 (PL1): device 7083000.twi function s_twi0 group PL1
+/sys/kernel/debug/pinctrl/7025000.pinctrl/pinmux-pins:pin 354 (PL2): device uart-ng7 function s_uart0 group PL2
+/sys/kernel/debug/pinctrl/7025000.pinctrl/pinmux-pins:pin 355 (PL3): device uart-ng7 function s_uart0 group PL3
+/sys/kernel/debug/pinctrl/7025000.pinctrl/pinmux-pins:pin 362 (PL10): device 7085000.twi function s_twi2 group PL10
+/sys/kernel/debug/pinctrl/7025000.pinctrl/pinmux-pins:pin 363 (PL11): device 7085000.twi function s_twi2 group PL11
+/sys/kernel/debug/pinctrl/7025000.pinctrl/pinmux-pins:pin 364 (PL12): device 7084000.twi function s_twi1 group PL12
+/sys/kernel/debug/pinctrl/7025000.pinctrl/pinmux-pins:pin 365 (PL13): device 7084000.twi function s_twi1 group PL13
+    csi-master2                      0       1        0        24000000    0          0     50000      N      5800800.vind                    csi_mclk2
+    csi-master1                      0       1        0        24000000    0          0     50000      N      5800800.vind                    csi_mclk1
+    csi-master0                      0       1        0        24000000    0          0     50000      N      5800800.vind                    csi_mclk0
+       twi2                          1       1        0        24000000    0          0     50000      Y         2512000.twi                     bus
+          pll-npu                    1       2        0        852000000   0          0     50000      Y            npu@3600000                     clk_parent
+             npu                     1       2        0        852000000   0          0     50000      Y               3600000.npu                     no_connection_id
+                                                                                                                       npu@3600000                     clk_npu
+                                                                                                                       i2s0_plat@2532000               clk_pll_audio1_div5
+                                                                                                                    i2s0_plat@2532000               clk_pll_audio0_4x
+             i2spcm0                 1       1        0        22579200    0          0     50000      Y               i2s0_plat@2532000               clk_i2s
+          pll-ve1                    0       2        0        624000000   0          0     50000      N            1c10000.ve2                     pll_ve
+             ve-enc0                 0       1        0        624000000   0          0     50000      N               1c10000.ve2                     ve
+          pll-ve0                    0       2        0        624000000   0          0     50000      N            1c0e000.ve                      pll_ve
+             ve-dec                  0       1        0        624000000   0          0     50000      N               1c0e000.ve                      ve
+                isp                  0       1        0        324000000   0          0     50000      N                  5800800.vind                    csi_isp
+          pll-gpu                    0       1        0        1008000000  0          0     50000      N            1800000.gpu                     no_connection_id
+                      r-apbs1        4       4        0        16666667    0          0     50000      Y                        deviceless                      no_connection_id
+                         r-twi2      1       1        0        16666667    0          0     50000      Y                           7085000.twi                     bus
+                      g2d            0       1        0        300000000   0          0     50000      N                        5440000.g2d                     g2d
+       de-ahb-gate                   1       3        0        26000000    0          0     50000      N         5440000.g2d                     ahb_de
+       ve-ahb-gate                   1       2        0        26000000    0          0     50000      N         1c0e000.ve                      ahb_gate
+       ve-dec-mbus-gate              1       2        0        26000000    0          0     50000      N         1c0e000.ve                      mbus_gate
+       desys-mbus-gate               1       3        0        26000000    0          0     50000      N         5440000.g2d                     mbus_desys
+       ve-dec-mclk                   1       2        0        26000000    0          0     50000      N         1c0e000.ve                      mbus_ve
+       ve-mclk                       1       2        0        26000000    0          0     50000      N         1c10000.ve2                     mbus_ve
+       g2d-gate                      0       1        0        26000000    0          0     50000      N         5440000.g2d                     bus
+       ve-dec-gate                   0       1        0        26000000    0          0     50000      N         1c0e000.ve                      bus_ve
+       ve-enc0-bus                   0       1        0        26000000    0          0     50000      N         1c10000.ve2                     bus_ve
+       i2spcm0-bus                   1       1        0        26000000    0          0     50000      Y         i2s0_plat@2532000               clk_bus_i2s
+10.phy_switcher okay switcher
+10.usbc0 okay driver
+12.usbc2 okay sunxi-plat-dwc3
+2500000.uart okay uart-ng
+2501000.uart okay uart-ng
+2512000.twi okay sunxi-twi
+2519000.twi okay sunxi-twi
+251b000.twi okay sunxi-twi
+251c000.twi okay sunxi-twi
+2521000.gpadc okay driver
+2524000.lradc okay driver
+2527000.pwm okay sunxi_pwm
+2527015.pwm0 okay driver
+2528000.pwm okay sunxi_pwm
+2532000.i2s0_plat okay sunxi-snd-plat-i2s
+2535000.i2s3_plat okay sunxi-snd-plat-i2s
+3004000.msgbox okay driver
+3005000.hwspinlock okay driver
+3600000.npu okay vipcore
+4020000.sdmmc okay sunxi-mmc
+4021000.sdmmc okay sunxi-mmc
+4022000.sdmmc okay sunxi-mmc
+4100000.udc-controller okay sunxi_usb_udc
+4101000.ehci0-controller okay sunxi-ehci
+4101400.ohci0-controller okay sunxi-ohci
+4200000.ehci1-controller okay sunxi-ehci
+4200400.ohci1-controller okay sunxi-ohci
+4520000.ufs okay sunxi-ufs-pltfm
+4603000.ce okay driver
+5000000.de okay sunxi-display-engine
+5400000.deinterlace okay deinterlace
+5500000.vo0 okay tcon-top
+5510000.vo1 okay tcon-top
+5520000.hdmi0 okay allwinner,sunxi-hdmi
+5730000.tcon3 okay tcon
+5731000.tcon4 okay tcon
+5740000.edp0 okay drm_edp
+5800800.vind okay sunxi-vin-media
+5800800.vind:scaler@16 okay vin_scaler
+5810100.mipi okay vin_mipi
+5810200.mipi okay vin_mipi
+5810300.mipi okay vin_mipi
+5812000.sensor okay vin_sensor_helper
+5812020.sensor okay vin_sensor_helper
+5820000.csi okay vin_csi
+5821000.csi okay vin_csi
+5822000.csi okay vin_csi
+5830000.vinc okay sunxi-vin-core
+5832000.vinc okay sunxi-vin-core
+5900000.isp okay vin_isp
+5908000.tdm okay vin_tdm
+5910000.scaler okay vin_scaler
+5910800.scaler okay vin_scaler
+6000000.pcie okay sunxi-pcie
+6a00000.xhci2-controller okay dwc3
+6b00000.phy okay sunxi-plat-phy
+6c00000.serdes okay sunxi-cadence-combophy
+7023000.pwm okay sunxi_pwm
+7080000.uart okay pdb-uart7
+7083000.twi okay sunxi-twi
+7084000.twi okay sunxi-twi
+7085000.twi okay sunxi-twi
+axp2101-pek.0 okay axp2101-pek
+soc@3000000:addr_mgt okay sunxi-addr-mgt
+soc@3000000:btlpm okay sunxi-btlpm
+soc@3000000:hdmi_codec okay sunxi-snd-codec-hdmi
+soc@3000000:i2s0_mach okay sunxi-snd-mach
+soc@3000000:i2s3_mach okay sunxi-snd-mach
+soc@3000000:pd_de_sys_test@0 okay driver
+soc@3000000:pd_gpu_top_test@0 okay driver
+soc@3000000:pd_npu_test@0 okay driver
+soc@3000000:pd_pcie_test@0 okay driver
+soc@3000000:pd_usb2_test@0 okay driver
+soc@3000000:pd_ve_dec_test@0 okay driver
+soc@3000000:pd_ve_enc_test@0 okay driver
+soc@3000000:pd_vi_test@0 okay driver
+soc@3000000:pd_vo1_test@0 okay driver
+soc@3000000:pd_vo_test@0 okay driver
+soc@3000000:pwm-fan okay pwm-fan
+soc@3000000:rfkill okay sunxi-rfkill
+soc@3000000:sunxi-drm okay sunxi-drm
+=== runtime ===
+Driver Version: Rogue_DDK_Linux_WS rogueddk 24.2@6603887 (rogue) (release) build options: 0x00020810 sunxi_linux
+
+Device Name: sunxi
+Device ID: 0:128
+GPU variant BVNC: 36.56.104.183 (HW)
+Firmware Version: 24.2 @ 6603887 (release) build options: 0x80020810 sunxi_linux
+Driver Status:   OK
+
+Device ID: 0:128
+Firmware Status: OK
+Server Errors:   0
+HWR Event Count: 0
+CRR Event Count: 0
+SLR Event Count: 0
+WGP Error Count: 0
+TRP Error Count: 0
+FWF Event Count: 0
+APM Event Count: 48
+GPU Utilisation: 0%
+DM Utilisation:  VM0
+           2D:   0%
+         GEOM:   0%
+           3D:   0%
+          CDM:   0%
+          RAY:   0%
+        GEOM2:   0%
+dev0 hw0 info: pid=0x1000003b, date=0x20230518, ver1=0x9000, ver2=0x9202.
+supported frequencies:
+       492000000 (Hz)
+       852000000 (Hz) <---- current freq
+Platform #0: PowerVR
+ `-- Device #0: PowerVR B-Series BXM-4-64
+Vulkan Instance Version: 1.4.309
+	apiVersion         = 1.3.277
+	driverVersion      = 1.588.1135
+	deviceName         = PowerVR B-Series BXM-4-64 MC1
+	driverName         = PowerVR B-Series Vulkan Driver
+	conformanceVersion = 1.3.8.1
+GBM platform:
+OpenGL ES profile renderer: PowerVR B-Series BXM-4-64
+OpenGL ES profile version: OpenGL ES 3.2 build 24.2@6603887
+X11 platform:
+Surfaceless platform:
+OpenGL ES profile renderer: PowerVR B-Series BXM-4-64
+OpenGL ES profile version: OpenGL ES 3.2 build 24.2@6603887
+Device platform:
+Platform Device platform:
+OpenGL ES profile renderer: PowerVR B-Series BXM-4-64
+OpenGL ES profile version: OpenGL ES 3.2 build 24.2@6603887
+Platform Device platform:
+OpenGL ES profile renderer: softpipe
+OpenGL ES profile version: OpenGL ES 3.1 Mesa 24.0.1
+	libvulkan.so.1 (libc6,AArch64) => /lib/aarch64-linux-gnu/libvulkan.so.1
+	libvencoder.so (libc6,AArch64) => /lib/aarch64-linux-gnu/libvencoder.so
+	libvenc_codec.so (libc6,AArch64) => /lib/aarch64-linux-gnu/libvenc_codec.so
+	libvenc_base.so (libc6,AArch64) => /lib/aarch64-linux-gnu/libvenc_base.so
+	libvdecoder.so (libc6,AArch64) => /lib/aarch64-linux-gnu/libvdecoder.so
+	libvdecVcs.so (libc6,AArch64) => /lib/aarch64-linux-gnu/libvdecVcs.so
+	libonnxruntime_providers_shared.so (libc6,AArch64) => /lib/aarch64-linux-gnu/libonnxruntime_providers_shared.so
+	libonnxruntime_providers_dnnl.so (libc6,AArch64) => /lib/aarch64-linux-gnu/libonnxruntime_providers_dnnl.so
+	libonnxruntime.so.1.21 (libc6,AArch64) => /lib/aarch64-linux-gnu/libonnxruntime.so.1.21
+	libonnx_proto.so.1 (libc6,AArch64) => /lib/aarch64-linux-gnu/libonnx_proto.so.1
+	libonnx.so.1 (libc6,AArch64) => /lib/aarch64-linux-gnu/libonnx.so.1
+	libisp_ini.so (libc6,AArch64) => /lib/aarch64-linux-gnu/libisp_ini.so
+	libisp.so (libc6,AArch64) => /lib/aarch64-linux-gnu/libisp.so
+	libgstreamer-1.0.so.0 (libc6,AArch64) => /lib/aarch64-linux-gnu/libgstreamer-1.0.so.0
+	libavcodec.so.61 (libc6,AArch64) => /lib/aarch64-linux-gnu/libavcodec.so.61
+	libavcodec.so (libc6,AArch64) => /lib/aarch64-linux-gnu/libavcodec.so
+	libVIPhal.so (libc6,AArch64) => /usr/lib/libVIPhal.so
+	libOpenCL.so.1 (libc6,AArch64) => /lib/aarch64-linux-gnu/libOpenCL.so.1
+	libOpenCL.so (libc6,AArch64) => /lib/aarch64-linux-gnu/libOpenCL.so
+	libEGL_mesa.so.0 (libc6,AArch64) => /lib/aarch64-linux-gnu/libEGL_mesa.so.0
+	libEGL.so.1 (libc6,AArch64) => /usr/local/lib/libEGL.so.1
+	libEGL.so.1 (libc6,AArch64) => /lib/aarch64-linux-gnu/libEGL.so.1
+	libEGL.so (libc6,AArch64) => /usr/local/lib/libEGL.so
+/dev/cedar_dev
+/dev/cedar_dev_ve2
+/dev/dma_heap/reserved
+/dev/dma_heap/system
+/dev/dri/card0
+/dev/dri/card1
+/dev/dri/renderD128
+/dev/g2d
+/dev/v4l-subdev0
+/dev/v4l-subdev1
+/dev/v4l-subdev10
+/dev/v4l-subdev11
+/dev/v4l-subdev12
+/dev/v4l-subdev13
+/dev/v4l-subdev14
+/dev/v4l-subdev2
+/dev/v4l-subdev3
+/dev/v4l-subdev4
+/dev/v4l-subdev5
+/dev/v4l-subdev6
+/dev/v4l-subdev7
+/dev/v4l-subdev8
+/dev/v4l-subdev9
+
+/dev/dri/by-path:
+platform-1800000.gpu-card
+platform-1800000.gpu-render
+platform-soc@3000000:sunxi-drm-card
+Media controller API version 6.6.98
+
+Media device information
+------------------------
+driver          sunxi-vin-media
+model           Allwinner Vin
+serial
+bus info        platform:5800800.vind
+hw revision     0x0
+driver version  6.6.98
+
+Device topology
+- entity 5: sunxi_csi.0 (2 pads, 4 links)
+            type Node subtype V4L flags 0
+            device node name /dev/v4l-subdev0
+	pad0: SINK
+	pad1: SOURCE
+		-> "sunxi_tdm_rx.0":0 []
+		-> "sunxi_tdm_rx.1":0 []
+		-> "sunxi_tdm_rx.2":0 []
+		-> "sunxi_tdm_rx.3":0 []
+
+- entity 8: sunxi_csi.1 (2 pads, 4 links)
+            type Node subtype V4L flags 0
+            device node name /dev/v4l-subdev1
+	pad0: SINK
+	pad1: SOURCE
+		-> "sunxi_tdm_rx.0":0 []
+		-> "sunxi_tdm_rx.1":0 []
+		-> "sunxi_tdm_rx.2":0 []
+		-> "sunxi_tdm_rx.3":0 []
+
+- entity 11: sunxi_csi.2 (2 pads, 4 links)
+             type Node subtype V4L flags 0
+             device node name /dev/v4l-subdev2
+	pad0: SINK
+	pad1: SOURCE
+		-> "sunxi_tdm_rx.0":0 []
+		-> "sunxi_tdm_rx.1":0 []
+		-> "sunxi_tdm_rx.2":0 []
+		-> "sunxi_tdm_rx.3":0 []
+
+- entity 14: sunxi_tdm_rx.0 (2 pads, 3 links)
+             type Node subtype V4L flags 0
+             device node name /dev/v4l-subdev3
+	pad0: SINK
+		<- "sunxi_csi.0":1 []
+		<- "sunxi_csi.1":1 []
+		<- "sunxi_csi.2":1 []
+	pad1: SOURCE
+
+- entity 17: sunxi_tdm_rx.1 (2 pads, 3 links)
+             type Node subtype V4L flags 0
+             device node name /dev/v4l-subdev4
+	pad0: SINK
+		<- "sunxi_csi.0":1 []
+		<- "sunxi_csi.1":1 []
+		<- "sunxi_csi.2":1 []
+	pad1: SOURCE
+
+- entity 20: sunxi_tdm_rx.2 (2 pads, 3 links)
+             type Node subtype V4L flags 0
+             device node name /dev/v4l-subdev5
+	pad0: SINK
+		<- "sunxi_csi.0":1 []
+		<- "sunxi_csi.1":1 []
+		<- "sunxi_csi.2":1 []
+	pad1: SOURCE
+
+- entity 23: sunxi_tdm_rx.3 (2 pads, 3 links)
+             type Node subtype V4L flags 0
+             device node name /dev/v4l-subdev6
+	pad0: SINK
+		<- "sunxi_csi.0":1 []
+		<- "sunxi_csi.1":1 []
+		<- "sunxi_csi.2":1 []
+	pad1: SOURCE
+
+- entity 26: sunxi_mipi.0 (2 pads, 0 link)
+             type Node subtype V4L flags 0
+             device node name /dev/v4l-subdev7
+	pad0: SINK
+	pad1: SOURCE
+
+- entity 29: sunxi_mipi.1 (2 pads, 0 link)
+             type Node subtype V4L flags 0
+             device node name /dev/v4l-subdev8
+	pad0: SINK
+	pad1: SOURCE
+
+- entity 32: sunxi_mipi.2 (2 pads, 0 link)
+             type Node subtype V4L flags 0
+             device node name /dev/v4l-subdev9
+	pad0: SINK
+	pad1: SOURCE
+
+- entity 35: sunxi_isp.0 (3 pads, 4 links, 0 routes)
+             type V4L2 subdev subtype Unknown flags 0
+             device node name /dev/v4l-subdev10
+	pad0: SINK
+		[stream:0 fmt:unknown/0x0]
+	pad1: SOURCE
+		[stream:0 fmt:unknown/0x0]
+		-> "sunxi_h3a.0":0 [ENABLED,IMMUTABLE]
+	pad2: SOURCE
+		[stream:0 fmt:unknown/0x0]
+		-> "sunxi_scaler.0":0 []
+		-> "sunxi_scaler.8":0 []
+		-> "sunxi_scaler.16":0 []
+
+- entity 39: sunxi_h3a.0 (1 pad, 1 link, 0 routes)
+             type V4L2 subdev subtype Unknown flags 0
+             device node name /dev/v4l-subdev11
+	pad0: SINK
+		<- "sunxi_isp.0":1 [ENABLED,IMMUTABLE]
+
+- entity 41: sunxi_scaler.0 (2 pads, 1 link, 0 routes)
+             type V4L2 subdev subtype Unknown flags 0
+             device node name /dev/v4l-subdev12
+	pad0: SINK
+		[stream:0 fmt:unknown/0x0
+		 crop.bounds:(0,0)/0x0
+		 crop:(0,0)/0x0
+		 compose:(0,0)/0x0]
+		<- "sunxi_isp.0":2 []
+	pad1: SOURCE
+		[stream:0 fmt:unknown/0x0]
+
+- entity 44: sunxi_scaler.8 (2 pads, 1 link, 0 routes)
+             type V4L2 subdev subtype Unknown flags 0
+             device node name /dev/v4l-subdev13
+	pad0: SINK
+		[stream:0 fmt:unknown/0x0
+		 crop.bounds:(0,0)/0x0
+		 crop:(0,0)/0x0
+		 compose:(0,0)/0x0]
+		<- "sunxi_isp.0":2 []
+	pad1: SOURCE
+		[stream:0 fmt:unknown/0x0]
+
+- entity 47: sunxi_scaler.16 (2 pads, 1 link, 0 routes)
+             type V4L2 subdev subtype Unknown flags 0
+             device node name /dev/v4l-subdev14
+	pad0: SINK
+		[stream:0 fmt:unknown/0x0
+		 crop.bounds:(0,0)/0x0
+		 crop:(0,0)/0x0
+		 compose:(0,0)/0x0]
+		<- "sunxi_isp.0":2 []
+	pad1: SOURCE
+		[stream:0 fmt:unknown/0x0]
+
+[    5.963978] sunxi:vin:[ERR]: registering imx219_2, No such device!
+[    6.664667] sunxi:twi-251c000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[    6.692750] sunxi:twi-251c000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[    6.947265] npu[15e][15e] VIPLite driver version 2.0.3.5-AW-2026-03-17
+[    8.274521] PVR_K:  212: RGX Firmware image 'rgx.fw.36.56.104.183' loaded
+[  913.320915] sunxi:twi-251b000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[  913.321062] sunxi:twi-251b000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[  913.321183] sunxi:twi-251b000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[  913.321269] sunxi:vin:[ERR]: [imx219]chip found is not an target chip.
+[  913.333633] sunxi:vin:[ERR]: registering imx219, No such device!
+[  913.396425] sunxi:twi-2519000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[  913.396644] sunxi:twi-2519000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[  913.396837] sunxi:twi-2519000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[  913.396921] sunxi:vin:[ERR]: [imx219]chip found is not an target chip.
+[  913.409228] sunxi:vin:[ERR]: registering imx219_2, No such device!
+[ 1584.360429] sunxi:twi-251b000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[ 1584.360693] sunxi:twi-251b000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[ 1584.360832] sunxi:twi-251b000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[ 1584.360969] sunxi:vin:[ERR]: [imx219]chip found is not an target chip.
+[ 1584.372826] sunxi:vin:[ERR]: registering imx219, No such device!
+[ 1584.588544] sunxi:twi-2519000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[ 1584.588868] sunxi:twi-2519000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[ 1584.589169] sunxi:twi-2519000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[ 1584.589385] sunxi:vin:[ERR]: [imx219]chip found is not an target chip.
+[ 1584.601948] sunxi:vin:[ERR]: registering imx219_2, No such device!
+[ 1585.855234] sunxi:twi-251b000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[ 1585.855400] sunxi:twi-251b000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[ 1585.855547] sunxi:twi-251b000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[ 1585.855659] sunxi:vin:[ERR]: [imx219]chip found is not an target chip.
+[ 1585.867836] sunxi:vin:[ERR]: registering imx219, No such device!
+[ 1585.937579] sunxi:twi-2519000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[ 1585.937859] sunxi:twi-2519000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[ 1585.938115] sunxi:twi-2519000.twi:[ERR]: drv-mode: Timeout when sending 9th SCL clk
+[ 1585.938189] sunxi:vin:[ERR]: [imx219]chip found is not an target chip.
+[ 1585.950582] sunxi:vin:[ERR]: registering imx219_2, No such device!
