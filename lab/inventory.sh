@@ -12,7 +12,7 @@ echo "=== cpu ==="
 lscpu
 lscpu -e=CPU,CORE,SOCKET,CLUSTER,CACHE,MAXMHZ,MINMHZ
 for d in /sys/devices/system/cpu/cpu{0,6}/cache/index*; do
- echo "$d" $(cat "$d"/{level,type,size,coherency_line_size,shared_cpu_list})
+ echo "$d" $(cat "$d"/{level,type,shared_cpu_list})
 done
 for d in /sys/devices/system/cpu/cpufreq/policy* /sys/class/devfreq/*; do
  echo "$d"
@@ -21,7 +21,7 @@ for d in /sys/devices/system/cpu/cpufreq/policy* /sys/class/devfreq/*; do
  done
 done
 for d in /sys/class/thermal/thermal_zone*; do echo $(cat "$d"/type) $(cat "$d"/trip*temp); done
-cat /sys/devices/system/cpu/{isolated,nohz_full} /sys/devices/system/clocksource/clocksource0/current_clocksource /proc/sys/kernel/sched_rt_runtime_us
+cat /sys/devices/system/cpu/{isolated,nohz_full} /sys/devices/system/clocksource/clocksource0/current_clocksource /proc/sys/kernel/sched_rt_runtime_us 2>/dev/null || :
 ps -e -o cls,rtprio,psr,comm|grep -E 'irq/|kworker'|head -50
 grep -E 'PREEMPT|_HZ=|HIGH_RES_TIMERS|CPU_ISOLATION|REMOTEPROC|RPMSG|AW_.*(UART|TWI|G2D|VIN|NPU|DMA)|BT_HIDP|UHID|HID_MICROSOFT|USB_XPAD|NO_HZ_FULL' /boot/config-$(uname -r)
 echo "=== io ==="

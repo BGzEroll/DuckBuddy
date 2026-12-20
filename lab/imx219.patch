@@ -1,0 +1,16 @@
+--- a/imx219.c
++++ b/imx219.c
+@@ -500 +500 @@
+-	data_type rdval;
++	data_type rdval = 0;
+@@ -558 +558 @@
+-		usleep_range(30000, 31000);
++		msleep(180);
+@@ -604 +604 @@
+-	data_type rdval;
++	data_type rdval = 0;
+@@ -606 +606,3 @@
+-	sensor_read(sd, 0x0000, &rdval);
++	int err = sensor_read(sd, 0x0000, &rdval);
++	pr_info("duck-lab IMX219 id high err=%d value=%02x\n", err, rdval);
++	if (err) return err;
