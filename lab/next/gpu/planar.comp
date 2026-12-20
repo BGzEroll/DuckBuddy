@@ -1,0 +1,15 @@
+#version 450
+// 每线程处理四个相邻像素，RGB 平面上下灰边在初始化时填好。
+layout(local_size_x=32,local_size_y=4) in;
+layout(std430,binding=0) readonly buffer A { uint yuv[]; };
+layout(std430,binding=1) writeonly buffer B { uint rgb[]; };
+void main(){
+ uint x=gl_GlobalInvocationID.x, y=gl_GlobalInvocationID.y;
+ uint p=x+(140u+y)*160u;
+ vec4 l=1.164384*(unpackUnorm4x8(yuv[x+y*160u])*255.-16.);
+ vec4 uv=unpackUnorm4x8(yuv[57600u+x+(y>>1u)*160u])*255.-128.;
+ vec4 u=uv.xxzz,v=uv.yyww;
+ rgb[p]=packUnorm4x8((l+1.596027*v)/255.);
+ rgb[p+102400u]=packUnorm4x8((l-.391762*u-.812968*v)/255.);
+ rgb[p+204800u]=packUnorm4x8((l+2.017232*u)/255.);
+}

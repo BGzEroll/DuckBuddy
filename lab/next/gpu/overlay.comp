@@ -1,0 +1,19 @@
+#version 450
+// 单缓冲 1920×1080 NV12，左上角 256×256 亮度显示 8×8 ToF 观测。
+// 仅是诊断图块，无任何相机外参假设。
+layout(local_size_x=32,local_size_y=4) in;
+layout(std430,binding=0) readonly buffer A { uint im[]; };
+layout(std430,binding=1) writeonly buffer B { uint composite[]; };
+layout(push_constant) uniform Grid { uint level[16]; } grid;
+void main(){
+    uint x=gl_GlobalInvocationID.x, y=gl_GlobalInvocationID.y;
+    uint i=y*480u+x;
+    uint v=im[i];
+    if(x<64u&&y<256u){
+        uint j=(y>>5)*8u+(x>>3);
+        uint l=(grid.level[j>>2]>>((j&3u)*8u))&255u;
+        v=l*0x1010101u;
+    }
+    if(x<64u&&y>=1080u&&y<1208u)v=0x80808080u;
+    composite[i]=v;
+}

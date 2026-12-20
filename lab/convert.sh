@@ -9,6 +9,7 @@ m=$1
 case $m in
 mlp) input=x; shape=64; output=y;;
 cnn) input=x; shape=1,28,28; output=y;;
+edges|split) input=x; shape=1,160,160; output=y;;
 stand) input=obs; shape=61; output=actions;;
 esac
 pegasus import onnx --model "$m.onnx" --inputs "$input" --input-size-list "$shape" --outputs "$output" --output-model "$m.json" --output-data "$m.data"

@@ -19,6 +19,11 @@
 #include "sunxi-g2d.h"
 #include <vip_lite.h>
 #include "detect.h"
+#include "../next/nms.h"
+#include "../next/gpu/vkc.h"
+static Compute vk;
+static Storage nv_in, planar_out;
+static int use_vk;
 
 #define OK(op)                                                                                          \
     do {                                                                                                \
@@ -53,7 +58,8 @@ static int access_buf(int fd, int flags) {
 }
 static vip_network net;
 static vip_buffer ib, ob[3];
-static float *scores;
+static float *scores[3];
+static struct box boxes[25200];
 static long started;
 static FILE *logfile;
 static int frame;
@@ -149,9 +155,10 @@ static int bind_tensor(unsigned i, int in) {
         OK(vip_create_buffer_from_fd(&q, tensor, tensor_len, &ib));
         OK(vip_set_input(net, 0, ib));
     } else {
-        if (q.data_format != VIP_BUFFER_FORMAT_FP32 || q.sizes[0] != 85)
+        if (q.data_format != VIP_BUFFER_FORMAT_FP32 || q.sizes[0] != 85 || q.sizes[1] != (80u >> i) ||
+            q.sizes[2] != (80u >> i) || q.sizes[3] != 3)
             return -1;
-        OK(vip_create_buffer(&q, sizeof q, &ob[i]));
+        OK(vip_create_buffer_cache(&q, sizeof q, &ob[i]));
         OK(vip_set_output(net, i, ob[i]));
     }
     return 0;
@@ -176,7 +183,15 @@ int detect_open(int w, int h, FILE *report, int gpu, int pipeline) {
     OK(access_buf(tensor, DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE));
     memset(rgb, 114, tensor_len);
     OK(access_buf(tensor, DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE));
-    use_cl = gpu;
+    use_vk = gpu == 2;
+    if (use_vk) {
+        vk_start(&vk);
+        vk_shader(&vk, "next/planar.spv");
+        vk_storage(&vk, &nv_in, image_len, scaled);
+        vk_storage(&vk, &planar_out, tensor_len, tensor);
+        vk_record(&vk, &nv_in, &planar_out, 5, 90, 1);
+    }
+    use_cl = gpu == 1;
     if (use_cl)
         OK(gpu_init());
     OK(vip_init());
@@ -185,9 +200,11 @@ int detect_open(int w, int h, FILE *report, int gpu, int pipeline) {
     OK(bind_tensor(0, 1));
     for (int i = 0; i < 3; i++)
         OK(bind_tensor(i, 0));
-    scores = vip_map_buffer(ob[0]);
-    if (!scores)
-        return -1;
+    for (int i = 0; i < 3; i++) {
+        scores[i] = vip_map_buffer(ob[i]);
+        if (!scores[i])
+            return -1;
+    }
     overlap = pipeline;
     if (overlap) {
         OK(sem_init(&pending, 0, 0));
@@ -257,19 +274,24 @@ int detect_start(int fd, struct timing *t) {
     long b = us();
     OK(detect_join());
     long c = us();
-    OK(access_buf(scaled, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ));
-    OK(access_buf(tensor, DMA_BUF_SYNC_START | DMA_BUF_SYNC_RW));
-    if (use_cl) {
-        size_t shape[] = {side, side}, tile[] = {16, 8};
-        OK(clEnqueueWriteBuffer(queue, input, CL_TRUE, 0, image_len, yuv, 0, NULL, NULL));
-        OK(clEnqueueNDRangeKernel(queue, kernel, 2, NULL, shape, tile, 0, NULL, NULL));
-        OK(clEnqueueReadBuffer(queue, output, CL_TRUE, 0, tensor_len, rgb, 0, NULL, NULL));
-    } else
-        planar();
-    if (++frame == 12)
-        OK(compare());
-    OK(access_buf(tensor, DMA_BUF_SYNC_END | DMA_BUF_SYNC_RW));
-    OK(access_buf(scaled, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ));
+    int verify = ++frame == 12 || frame % 300 == 0;
+    if (use_vk)
+        vk_run(&vk);
+    if (!use_vk || verify) {
+        OK(access_buf(scaled, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ));
+        OK(access_buf(tensor, DMA_BUF_SYNC_START | DMA_BUF_SYNC_RW));
+        if (use_cl) {
+            size_t shape[] = {side, side}, tile[] = {16, 8};
+            OK(clEnqueueWriteBuffer(queue, input, CL_TRUE, 0, image_len, yuv, 0, NULL, NULL));
+            OK(clEnqueueNDRangeKernel(queue, kernel, 2, NULL, shape, tile, 0, NULL, NULL));
+            OK(clEnqueueReadBuffer(queue, output, CL_TRUE, 0, tensor_len, rgb, 0, NULL, NULL));
+        } else if (!use_vk)
+            planar();
+        if (verify)
+            OK(compare());
+        OK(access_buf(tensor, DMA_BUF_SYNC_END | DMA_BUF_SYNC_RW));
+        OK(access_buf(scaled, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ));
+    }
     t->scale_us = b - a;
     t->rgb_us = us() - c;
     started = us();
@@ -286,9 +308,13 @@ static int detect_wait(struct timing *t) {
     OK(vip_query_network(net, VIP_NETWORK_PROP_PROFILING, &stats));
     t->hw_us = stats.inference_time;
     t->cycles = stats.total_cycle;
-    OK(vip_flush_buffer(ob[0], VIP_BUFFER_OPER_TYPE_INVALIDATE));
+    long begin = us();
+    for (int i = 0; i < 3; i++)
+        OK(vip_flush_buffer(ob[i], VIP_BUFFER_OPER_TYPE_INVALIDATE));
+    t->kept = yolo_boxes(scores, boxes, &t->proposed);
+    t->post_us = us() - begin;
     for (int i = 0; i < 6400; i += 64)
-        t->score_mean += scores[i * 85 + 4] / 100.;
+        t->score_mean += scores[0][i * 85 + 4] / 100.;
     t->done_us = us();
     return isfinite(t->score_mean) ? 0 : -1;
 }
@@ -301,7 +327,8 @@ void detect_close(void) {
         sem_destroy(&finished);
     }
     vip_finish_network(net);
-    vip_unmap_buffer(ob[0]);
+    for (int i = 0; i < 3; i++)
+        vip_unmap_buffer(ob[i]);
     vip_destroy_buffer(ib);
     for (int i = 0; i < 3; i++)
         vip_destroy_buffer(ob[i]);
@@ -315,6 +342,11 @@ void detect_close(void) {
         clReleaseKernel(kernel);
         clReleaseCommandQueue(queue);
         clReleaseContext(context);
+    }
+    if (use_vk) {
+        vk_drop(&vk, &nv_in);
+        vk_drop(&vk, &planar_out);
+        vk_end(&vk);
     }
     close(g);
     close(scaled);

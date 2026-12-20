@@ -1,4 +1,5 @@
 #include "infer.h"
+#include "next/nms.h"
 #include <cstdint>
 #include <cstring>
 #include <vip_lite.h>
@@ -102,8 +103,14 @@ int main(int argc, char **v) {
     bool synthetic = v[2][0] == '-';
     unsigned n = in.n, m = out[0].n;
     Samples samples(v[2], synthetic ? 0 : n, synthetic ? 0 : m);
+    bool test_nms = !strcmp(v[2], "--dog");
     if (synthetic) {
-        memset(in.ptr, 128, vip_get_buffer_size(in.buf));
+        if (test_nms) {
+            if (no != 3 || n != 640 * 640 * 3 || in.p.data_format != VIP_BUFFER_FORMAT_UINT8 ||
+                fread(in.ptr, 1, n, stdin) != n)
+                return 7;
+        } else
+            memset(in.ptr, 128, vip_get_buffer_size(in.buf));
         OK(vip_flush_buffer(in.buf, VIP_BUFFER_OPER_TYPE_FLUSH));
     }
     int async = atoi(v[3]);
@@ -141,6 +148,26 @@ int main(int argc, char **v) {
                     sum += e;
                     mx = std::max(mx, e);
                 }
+            if (test_nms) {
+                static box picked[25200];
+                float *heads[3];
+                for (int j = 0; j < 3; j++) {
+                    if (out[j].p.data_format != VIP_BUFFER_FORMAT_FP32 ||
+                        out[j].n != unsigned(85 * 3 * (80 >> j) * (80 >> j)))
+                        return 8;
+                    heads[j] = static_cast<float *>(out[j].ptr);
+                }
+                int proposed;
+                int actual = yolo_boxes(heads, picked, &proposed);
+                if (!i) {
+                    printf("# NMS proposed=%d kept=%d\n", proposed, actual);
+                    for (int j = 0; j < actual; j++) {
+                        auto &obj = picked[j];
+                        printf("# public sample %d %.3f %.1f %.1f %.1f %.1f\n", obj.label, obj.score,
+                               obj.x, obj.y, obj.w, obj.h);
+                    }
+                }
+            }
             float first = out[0].get(0);
             long d = ns();
             vip_inference_profile_t profile{};

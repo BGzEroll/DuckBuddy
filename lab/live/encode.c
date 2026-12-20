@@ -7,6 +7,7 @@
 #include <vencoder.h>
 #include <libavcodec/avcodec.h>
 #include "encode.h"
+#include "../next/gpu/overlay.h"
 
 #define TRY(call)                                                                                       \
     do {                                                                                                \
@@ -18,17 +19,19 @@
     } while (0)
 static VideoEncoder *ve;
 static struct user_iommu_param buffers[VIDEO_MAX_FRAME];
-static int nbuf, width, height;
+static int nbuf, width, height, h265, grid;
 static struct ScMemOpsS *mem;
 static VencHeaderData headers;
 static AVPacket *idr;
 
-int encode_open(int w, int h, int fps, const int *fds, int count, FILE *log) {
+int encode_open(int w, int h, int fps, const int *fds, int count, FILE *log, int hevc, int overlay) {
+    grid = overlay;
+    h265 = hevc;
     width = w;
     height = h;
     mem = MemAdapterGetOpsS();
     TRY(CdcMemOpen(mem));
-    ve = VideoEncCreate(VENC_CODEC_H264);
+    ve = VideoEncCreate(hevc ? VENC_CODEC_H265 : VENC_CODEC_H264);
     if (!ve)
         return -1;
     VencBaseConfig cfg = {.nFrameNumInGroup = 1,
@@ -46,9 +49,21 @@ int encode_open(int w, int h, int fps, const int *fds, int count, FILE *log) {
         .nBitrate = 4000000,
         .nFramerate = fps,
         .nMaxKeyInterval = fps};
-    TRY(VideoEncSetParameter(ve, VENC_IndexParamH264Param, &opt));
+    if (hevc) {
+        VencH265Param param = {.idr_period = fps,
+                               .sProfileLevel = {VENC_H265ProfileMain, VENC_H265Level51},
+                               .sQPRange = opt.sQPRange,
+                               .nFramerate = fps,
+                               .nBitrate = opt.nBitrate,
+                               .nIntraPeriod = fps,
+                               .nGopSize = fps,
+                               .nQPInit = 28};
+        TRY(VideoEncSetParameter(ve, VENC_IndexParamH265Param, &param));
+    } else
+        TRY(VideoEncSetParameter(ve, VENC_IndexParamH264Param, &opt));
     TRY(VideoEncInit(ve, &cfg));
-    TRY(VideoEncGetParameter(ve, VENC_IndexParamH264SPSPPS, &headers));
+    TRY(VideoEncGetParameter(ve, hevc ? VENC_IndexParamH265Header : VENC_IndexParamH264SPSPPS,
+                             &headers));
     for (int i = 0; i < count; i++) {
         buffers[i].fd = fds[i];
         VideoEncoderGetVeIommuAddr(ve, &buffers[i]);
@@ -63,6 +78,8 @@ int encode_open(int w, int h, int fps, const int *fds, int count, FILE *log) {
 }
 
 static void save_idr(VencOutputBuffer *out) {
+    if (grid)
+        save_depth();
     if (!idr)
         idr = av_packet_alloc();
     av_packet_unref(idr);
@@ -73,7 +90,7 @@ static void save_idr(VencOutputBuffer *out) {
         memcpy(idr->data + headers.nLength + out->nSize0, out->pData1, out->nSize1);
 }
 static int check_idr(FILE *log) {
-    const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_H264);
+    const AVCodec *codec = avcodec_find_decoder(h265 ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264);
     AVCodecContext *ctx = avcodec_alloc_context3(codec);
     AVFrame *f = av_frame_alloc();
     TRY(avcodec_open2(ctx, codec, NULL));
@@ -82,6 +99,8 @@ static int check_idr(FILE *log) {
     TRY(avcodec_receive_frame(ctx, f));
     fprintf(log, "# decode_error=%d pix_fmt=%d\n", f->decode_error_flags, f->format);
     int ok = f->width == width && f->height == height && !f->decode_error_flags;
+    if (grid && ok)
+        ok = check_depth(log, f->data[0], f->linesize[0]);
     int zero = 0;
     for (int k = 1; k <= 2; k++)
         for (int i = height / 2 - 8; i < height / 2; i++)

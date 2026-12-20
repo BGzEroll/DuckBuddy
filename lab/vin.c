@@ -2,6 +2,7 @@
 #include <AWIspApi.h>
 #include "live/encode.h"
 #include "live/detect.h"
+#include "next/gpu/overlay.h"
 #include <fcntl.h>
 
 #include <math.h>
@@ -26,9 +27,10 @@ struct sample {
 };
 static void emit(FILE *f, const struct sample *s) {
     const struct timing *t = &s->t;
-    fprintf(f, "%s,%ld,%ld,%ld,%ld,%u,%u,%.7g,%ld,%ld\n", s->capture,
+    fprintf(f, "%s,%ld,%ld,%ld,%ld,%u,%u,%.7g,%ld,%ld,%ld,%d,%d\n", s->capture,
             t->done_us > s->encoded ? t->done_us : s->encoded, t->scale_us, t->rgb_us, t->vip_us,
-            t->hw_us, t->cycles, t->score_mean, s->encoded, t->done_us);
+            t->hw_us, t->cycles, t->score_mean, s->encoded, t->done_us, t->post_us, t->proposed,
+            t->kept);
 }
 #define CALL(op, arg)                                                                                   \
     do {                                                                                                \
@@ -44,7 +46,10 @@ int main(int argc, char **argv) {
     dup2(STDERR_FILENO, STDOUT_FILENO);
     int detector = argc > 8 && strstr(argv[8], "yolo"), initialized = 0;
     int overlap = detector && strstr(argv[8], "pipe");
-    int encode = argc > 8 && strstr(argv[8], "avc");
+    int hevc = argc > 8 && strstr(argv[8], "hevc");
+    int encode = hevc || (argc > 8 && strstr(argv[8], "avc"));
+    int grid = encode && strstr(argv[8], "grid");
+    int display = -1;
     int fixed = argc > 6 ? atoi(argv[6]) : 0;
     unsigned fmtid = argc > 7 && !strcmp(argv[7], "nv21") ? V4L2_PIX_FMT_NV21 : V4L2_PIX_FMT_NV12;
     int video = atoi(argv[1]), count = atoi(argv[5]);
@@ -114,12 +119,19 @@ int main(int argc, char **argv) {
     }
     fprintf(report, "# request=%dx%d fps=%s lock=%d mode=%s\n", atoi(argv[2]), atoi(argv[3]), argv[4],
             fixed, argc > 8 ? argv[8] : "capture");
+    if (grid) {
+        if (pix->width != 1920 || pix->height != 1080 || fmtid != V4L2_PIX_FMT_NV12)
+            goto done;
+        display = overlay_open(dma, req.count);
+    }
     if (encode && (fmtid != V4L2_PIX_FMT_NV12 ||
-                   encode_open(pix->width, pix->height, atoi(argv[4]), dma, req.count, report)))
+                   encode_open(pix->width, pix->height, atoi(argv[4]), grid ? &display : dma,
+                               grid ? 1 : req.count, report, hevc, grid)))
         goto done;
     if (detector) {
         if (fmtid != V4L2_PIX_FMT_NV12 ||
-            detect_open(pix->width, pix->height, report, strstr(argv[8], "cl") != NULL, overlap))
+            detect_open(pix->width, pix->height, report,
+                        strstr(argv[8], "vk") ? 2 : strstr(argv[8], "cl") != NULL, overlap))
             goto done;
         initialized = 1;
     }
@@ -133,9 +145,10 @@ int main(int argc, char **argv) {
     CALL(VIDIOC_STREAMON, &type);
     if (fixed)
         fprintf(report, "# ispSetFpsRanage(%d)=%d\n", fixed, isp->ispSetFpsRanage(id, fixed));
-    fprintf(report, "seq,flags,driver_us,mono_us,bytes,gain,exp_num,exp_den,mean_y,sd_y,black_pct,white_"
-                    "pct,uv_start,uv_end,padding,zero_uv,zero_old,avc_bytes,enc_us,finish_us,scale_us,"
-                    "rgb_us,vip_us,hw_us,cycles,score_mean,encoded_us,vip_done_us\n");
+    fprintf(report,
+            "seq,flags,driver_us,mono_us,bytes,gain,exp_num,exp_den,mean_y,sd_y,black_pct,white_"
+            "pct,uv_start,uv_end,padding,zero_uv,zero_old,avc_bytes,enc_us,finish_us,scale_us,"
+            "rgb_us,vip_us,hw_us,cycles,score_mean,encoded_us,vip_done_us,post_us,proposed,kept\n");
     struct timespec first, cpu;
     clock_gettime(CLOCK_MONOTONIC, &first);
     clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu);
@@ -182,8 +195,11 @@ int main(int argc, char **argv) {
         if (i)
             emit(report, &rows[(i - 1) % 2]);
         long begin = micros();
-        int bytes =
-            encode ? encode_frame(b.index, b.timestamp.tv_sec * 1000000L + b.timestamp.tv_usec) : 0;
+        if (grid)
+            compose(b.index, y, b.timestamp.tv_sec * 1000000L + b.timestamp.tv_usec, report);
+        int bytes = encode ? encode_frame(grid ? 0 : b.index,
+                                          b.timestamp.tv_sec * 1000000L + b.timestamp.tv_usec)
+                           : 0;
         if (encode && bytes <= 0)
             goto done;
         long end_enc = micros();
@@ -230,6 +246,8 @@ done:
         if (buf[i] && buf[i] != MAP_FAILED)
             munmap(buf[i], mapped[i]);
     }
+    if (display >= 0)
+        overlay_close();
     fclose(report);
     close(fd);
     return rc;

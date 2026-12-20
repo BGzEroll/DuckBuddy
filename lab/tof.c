@@ -1,5 +1,8 @@
 #include "vl53l5cx_api.h"
 #include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include "next/gpu/overlay.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -19,9 +22,11 @@ static long now(void) {
         }                                                                                               \
     } while (0)
 int main(int argc, char **argv) {
-    if (argc != 5)
+    if (argc != 5 && argc != 6)
         return 2;
     int zones = atoi(argv[1]), hz = atoi(argv[2]), mode = atoi(argv[3]), count = atoi(argv[4]);
+    struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = "next/depth.sock"};
+    int out = argc == 6 && zones == 64 ? socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK, 0) : -1;
     const char *bus = "/dev/i2c-2";
     uint8_t id, rev, ready;
     CHECK(tof_probe_id(bus, 0x29, &id, &rev));
@@ -56,7 +61,16 @@ int main(int argc, char **argv) {
         } while (!ready);
         long t = now();
         CHECK(vl53l5cx_get_ranging_data(&dev, &data));
-        printf("%ld,%ld,%d", t, now() - t, dev.streamcount);
+        long finish = now();
+        if (out >= 0) {
+            struct depth d = {.read_ns = finish, .seq = i + 1};
+            for (int k = 0; k < 64; k++) {
+                int mm = data.distance_mm[k], st = data.target_status[k];
+                d.luma[k] = st == 5 && mm > 0 ? 235 - (mm > 1000 ? 200 : mm / 5) : 16;
+            }
+            sendto(out, &d, sizeof d, 0, (struct sockaddr *)&addr, sizeof addr);
+        }
+        printf("%ld,%ld,%d", t, finish - t, dev.streamcount);
         for (int j = 0; j < zones; j++)
             printf(",%d,%d", data.distance_mm[j], data.target_status[j]);
         puts("");
