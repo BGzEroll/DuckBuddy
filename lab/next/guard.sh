@@ -1,7 +1,7 @@
 #!/bin/bash
 # 仅在本机已安装 PDB 覆盖层、当前镜像的场景使用。
 set -eu
-test "$(uname -r)" = 6.6.98-sun60iw2
+case $(uname -r) in 6.6.98-sun60iw2|6.6.98-rt58-duck-lab+|6.6.98-rt58-duck-trace) ;; *) exit 1;; esac
 test ! -e /run/duckbuddy-enable-motion
 test ! -e /dev/ttyS7
 test -c /dev/pdb-uart7
