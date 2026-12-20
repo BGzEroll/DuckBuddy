@@ -5,7 +5,7 @@ export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
 export PATH="$PWD/../net/usr/bin:$PATH" KBUILD_BUILD_USER=lab KBUILD_BUILD_HOST=builder LC_ALL=C
 make -j8 modules allwinner/sun60i-a733-orangepi-zero3w.dtb
 mkdir -p ../extra-rt
-cp drivers/hid/uhid.c ../../../code/orangepi/driver/{pdb_uart.c,rt_core.h} ../extra-rt/
+cp drivers/hid/uhid.c ../../../code/orangepi/driver/{pdb_uart.c,rt_core.h,uart_stats.h} ../extra-rt/
 echo 'obj-m := uhid.o pdb_uart.o' > ../extra-rt/Makefile
 make M=$(realpath ../extra-rt) modules -j4
 gpu=bsp/modules/gpu/img-bxm/linux/rogue_km

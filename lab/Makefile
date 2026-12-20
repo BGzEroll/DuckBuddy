@@ -22,7 +22,7 @@ build/lab.bin: e902/firmware.cpp e902/mail.h $(FW)/start.S $(FW)/link.ld | build
 	$(RV)objcopy -O binary build/lab.elf $@
 modules: | build
 	mkdir -p build/ipc-driver
-	cp $(OPI)/driver/{pdb_uart.c,rt_core.h,Makefile} build/ipc-driver/
+	cp $(OPI)/driver/{pdb_uart.c,rt_core.h,uart_stats.h,Makefile} build/ipc-driver/
 	sed -i 's/duckbuddy-e902.bin/duckbuddy-lab.bin/' build/ipc-driver/rt_core.h
 	$(MAKE) -C build/ipc-driver ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KDIR=$(abspath $(KDIR))
 build/imu: imu.cpp $(OPI)/io/uart.cpp | build
