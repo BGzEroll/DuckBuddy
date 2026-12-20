@@ -50,6 +50,14 @@ def run(peer, tag, seconds, core, fast, policy, sd):
         def add(label, cmd, out=None):
             jobs[label] = launch(cmd, out or f"{tag}.{label}")
 
+        if policy:
+            wait(
+                launch(
+                    "taskset -c 7 build/ort build/models/stand.onnx build/models/stand 1 64",
+                    "/dev/null",
+                ),
+                12,
+            )
         add("tof", f"taskset -c 3 build/tof 64 15 1 {15 * (seconds + 5)}")
         add(
             "pcm",
@@ -59,7 +67,7 @@ def run(peer, tag, seconds, core, fast, policy, sd):
         time.sleep(2.6)
         add(
             "frames",
-            camera(tag, core, 1920, 1080, 30, 30 * (seconds + 4), 30, "avc+yolo+pipe"),
+            camera(core, 1920, 1080, 30, 30 * (seconds + 4), 30, "avc+yolo+pipe"),
         )
         time.sleep(0.7)
         add("udp", f"taskset -c 3 python3 udp.py client {peer} {200 * (seconds + 3)}")

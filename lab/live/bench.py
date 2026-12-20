@@ -18,7 +18,7 @@ IRQS = {
 }
 
 
-def camera(tag, core, w, h, fps, n, lock, mode, fmt="nv12"):
+def camera(core, w, h, fps, n, lock, mode, fmt="nv12"):
     return f"taskset -c {core} build/vin 8 {w} {h} {fps} {n} {lock} {fmt} {mode}"
 
 
@@ -56,7 +56,7 @@ def sweep():
     for tag, *args in cases:
         print(tag, flush=True)
         with measure(tag) as (launch, wait):
-            wait(launch(camera(tag, 6, *args), tag + ".frames"), 18)
+            wait(launch(camera(6, *args), tag + ".frames"), 18)
 
 
 if __name__ == "__main__":
