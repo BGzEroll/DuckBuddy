@@ -1,0 +1,7 @@
+--- a/bsp/drivers/dma/sunxi-dma.c
++++ b/bsp/drivers/dma/sunxi-dma.c
+@@ -1389 +1389,3 @@
+-	vchan_free_chan_resources(&vchan->vc);
++	/* extend_desc belongs to the client and must not survive channel release. */
++	vchan->extend_desc = NULL;
++	vchan_free_chan_resources(&vchan->vc);

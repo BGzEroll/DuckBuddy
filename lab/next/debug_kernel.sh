@@ -11,6 +11,9 @@ if ! test -e "$tree/.config"; then
   cp bsp/.config "$tree/.config"
 fi
 cd "$tree"
+if ! grep -Fq 'vchan->extend_desc = NULL;' bsp/drivers/dma/sunxi-dma.c; then
+    patch -p1 <../../../next/trace_dma.patch
+fi
 scripts/config -e CONFIG_EXPERT -e PREEMPT_RT -e RCU_EXPERT -e RCU_NOCB_CPU -d NO_HZ_IDLE -e NO_HZ_FULL -e FTRACE -e FUNCTION_TRACER -e DYNAMIC_FTRACE -e IRQSOFF_TRACER -e PREEMPT_TRACER -e SCHED_TRACER -e BLK_DEV_IO_TRACE -e KPROBES -e KPROBE_EVENTS -e EVENT_TRACING --set-str LOCALVERSION "-duck-trace"
 make -s olddefconfig
 grep '^CONFIG_PREEMPT_RT=y' .config

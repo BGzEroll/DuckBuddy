@@ -52,6 +52,9 @@ struct port {
 	u8 *ring;
 	u32 cursor, expected;
 	bool cyclic;
+#ifdef DUCK_DMA_CLEARS_EXT
+	struct sunxi_dma_desc rx_ext;
+#endif
 	u64 sample_at;
 	struct pdb_window window;
 	struct notifier_block dvfs;
@@ -357,11 +360,16 @@ static int prepare_rx(struct port *p, struct device *d)
 	if (err)
 		return err;
 	if (rx_dma == 3) {
+#ifdef DUCK_DMA_CLEARS_EXT
+		// 仅配合 trace_dma.patch 使用。通道释放后 BSP 不再引用本端口。
+		struct sunxi_dma_desc *ext = &p->rx_ext;
+#else
 		// BSP 在释放通道后仍保存 extend_desc 指针，随提供者分配，绝不挂模块回调。
 		struct sunxi_dma_desc *ext = devm_kzalloc(p->in->device->dev, sizeof(*ext), GFP_KERNEL);
 
 		if (!ext)
 			return -ENOMEM;
+#endif
 		ext->is_bmode = true;
 		p->in->private = ext;
 	}

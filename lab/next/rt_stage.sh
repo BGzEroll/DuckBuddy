@@ -19,6 +19,10 @@ obj-m := uhid.o pdb_uart.o snd-soc-tlv320aic3x.o snd-soc-tlv320aic3x-i2c.o
 snd-soc-tlv320aic3x-objs := tlv320aic3x.o
 snd-soc-tlv320aic3x-i2c-objs := tlv320aic3x-i2c.o
 MAKE
+if [[ "$tree" = next/trace ]]; then
+    grep -Fq 'vchan->extend_desc = NULL;' "$tree/bsp/drivers/dma/sunxi-dma.c"
+    echo 'CFLAGS_pdb_uart.o += -DDUCK_DMA_CLEARS_EXT' >>"$extra/Makefile"
+fi
 make -s -C "$tree" M="$PWD/$extra" -j4 modules
 cp "$extra"/*.ko "$dest/extra/"
 depmod -e -F "$tree/System.map" -b stage "$rt"

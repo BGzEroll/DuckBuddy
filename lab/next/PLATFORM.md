@@ -33,7 +33,7 @@ R-APBS1 的 5 位整数分频、父时钟和 R-UART0 门控见 [R-CCU 驱动](ht
 运行设备树保留 DRQ 50 的两个方向，RX 名称为 fake_rx。DMA 控制器另有音频和 TWI 流。专用模块经 dma_request_chan 申请真实独占通道，未直接操作其他描述符。关闭时同步终止、释放，未替换 /lib/modules 下原始文件。
 
 - 早期大环轮询 residue 试验在 INFO 超时，采样见 residue=4096、RFL=0。普通 134 B 周期中断约 947 µs 就到，早于完整帧可能到达的时间，帧头是 d5 d5 52 52。错误模式仅为源码可重复对照。
-- [厂商 DMA](https://github.com/orangepi-xunlong/linux-orangepi/blob/2ac08e8c7cdc28abbdc5c9a9dd812f887ae9c79f/bsp/drivers/dma/sunxi-dma.c#L1087-L1198) 的单次 SG 路径配置 IOSPEEDUP，循环路径看私有扩展 is_bmode。对照原厂 UART DMA 启用 BMODE，得到 d5 52 06 01 和约 1.60 ms 的完整包。新模式 3 先收 33 B INFO，再按 134 B IMU 进入 16 槽环，逐包通知。DMA 回调在 DMA 控制器所在核运行，与 UART IRQ 掩码无关。扩展描述符随 DMA 提供者分配，避免 BSP 在释放虚拟通道后仍持有悬空指针，代价是每次重新加载实验驱动都会保留一小块描述符到提供者撤销。正式长期驱动应修复提供者释放路径。
+- [厂商 DMA](https://github.com/orangepi-xunlong/linux-orangepi/blob/2ac08e8c7cdc28abbdc5c9a9dd812f887ae9c79f/bsp/drivers/dma/sunxi-dma.c#L1087-L1198) 的单次 SG 路径配置 IOSPEEDUP，循环路径看私有扩展 is_bmode。对照原厂 UART DMA 启用 BMODE，得到 d5 52 06 01 和约 1.60 ms 的完整包。新模式 3 先收 33 B INFO，再按 134 B IMU 进入 16 槽环，逐包通知。DMA 回调在 DMA 控制器所在核运行，与 UART IRQ 掩码无关。扩展描述符随 DMA 提供者分配，避免 BSP 在释放虚拟通道后仍持有悬空指针，代价是每次重新加载实验驱动都会保留一小块描述符到提供者撤销。原版 BSP 下仍有这个小额驻留成本。
 - 500 Hz 时缩小 read 到 16 B 使每包读取从 1 次增加为 9 次，进程占用约从 0.66% 升到 1.05%。单笔请求只做一次 poll/read 通常够用。DMA 模式只适用于已知无回显的定长正常响应，不能推至错误短帧、变长多设备和带写入的事务。超时不重发，先关闭并重新核查。正式变长接口优先试 IRQ 放独立小核，或另行实现可验证的硬件空闲分帧。
 
 ## 两套 RT 构建与回退
@@ -41,6 +41,7 @@ R-APBS1 的 5 位整数分频、父时钟和 R-UART0 门控见 [R-CCU 驱动](ht
 已用原镜像 /boot 下的 64 字节 U-Boot 头和 gzip newc 归档复建 uImage.rt、uInitrd.rt。保留加载、入口 0x41000000 和原头类型，重算 CRC。原始时间字段沿用模板，不能拿它判断编译时间。原 initramfs 中只有四个网卡相关 KO，全部按相对路径替换并重建索引。471 条归档逐项核对，非模块体不变。初查 322 模块的树缺少作者额外构建的 TLV320AIC3x 两个模块，已按板端实际装载集合补齐。
 
 - 低开销版 6.6.98-rt58-duck-lab+，保留原时钟配置。观测版 6.6.98-rt58-duck-trace 另启 NO_HZ_FULL、RCU_NOCB_CPU、FTRACE、DYNAMIC_FTRACE、IRQSOFF_TRACER、KPROBES、KPROBE_EVENTS、BLK_DEV_IO_TRACE。各有 324 个 vermagic 一致的 KO，按 24 个已加载模块验证依赖，其中含 Wi-Fi、GPU、VIP、VIN、音频、UHID 与新串口模块。
+- 仅在观测版应用 [DMA 释放补丁](trace_dma.patch)，在归还虚拟通道时清空 extend_desc。配套编译的 UART 模块把扩展描述符放回端口对象，终止 DMA 并释放通道后跟随端口回收。低开销版与实机均保留原有提供者生命周期。两种版本的模块不可混用。归档 rt-trace-before.txt 与 rt-trace.txt 分别记录改动前后构建。后续实机须特别验证循环收发、关闭、反复卸载以及通道改给音频后是否正常。
 - 上述为构建和静态检查。普通 PREEMPT 的 spinlock、非线程化 IRQ 和 DMA 回调，切换到 RT 后锁语义、调度优先级和上下文会变化。尤其需实测 BMODE 的周期回调、VIN 统计队列、PVR 和音频 xrun，不能沿用普通内核的结论。观测版需分别在关闭和开启追踪时跑相同矩阵，比较探针对 P99.9 的影响。
 - 现板 boot.cmd 直接加载固定 uImage、uInitrd 和 DTB。未找到已验证的 bootcount/altbootcmd、独立带外串口电源控制或从引导早期到 SSH 可用全过程的看门狗接管证据。看门狗设备节点不能保证回退。未执行远程重启、kexec、saveenv 或写启动介质。
 - [试启动脚本生成器](boot_once.py)只在开发机生成 trial.scr。后续需要克隆启动卡、独立串口和断电恢复。先在备用卡验证原镜像能正常登录及运动服务隔离，再放置完整独立版本的 /lib/modules、原固件及同一版本的 lab-rt 目录。board.rt.dtb 已预合并四项覆盖层，不能再次套用。核对 U-Boot 提供的 devtype、devnum、prefix、脚本地址和内存范围，特别检查解压区与保留内存。仅在串口中手动加载并 source 试验脚本，不改变默认 boot.scr。失败时从串口复位或断电，用原卡确认 SSH 和服务恢复。若备用卡分区标识发生变化，必须同步检查 root 和 fstab。未实测这一回退链。
