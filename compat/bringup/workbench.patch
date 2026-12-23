@@ -1,0 +1,871 @@
+--- a/tools/bringup/app.py
++++ b/tools/bringup/app.py
+@@ -1,4 +1,4 @@
+ # -*- coding: utf-8 -*-
+-"""DuckBuddy r16 实验版，未经实机验证。机器人用 Gateway，USB 仅供独立调试板。"""
++"""DuckBuddy r16 只读 Gateway 装机工作台。"""
+ import argparse
+ import importlib.util
+@@ -6,7 +6,5 @@
+ import os
+ import queue
+-import shutil
+ import subprocess
+-import sys
+ import threading
+ import time
+@@ -116,48 +114,4 @@
+
+
+-class Job:
+-    """电脑上跑的命令（cargo / probe-rs），输出逐行收集给网页轮询。"""
+-    jobs = {}
+-    seq = 0
+-
+-    def __init__(self, title, cmds, cwd):
+-        Job.seq += 1
+-        self.id, self.title, self.lines, self.rc, self.done = Job.seq, title, [], None, False
+-        Job.jobs[self.id] = self
+-        threading.Thread(target=self._run, args=(cmds, cwd), daemon=True).start()
+-
+-    def _run(self, cmds, cwd):
+-        for cmd in cmds:
+-            exe = shutil.which(cmd[0])
+-            if not exe:
+-                self.lines.append(f"找不到 {cmd[0]}（PATH 里没有）")
+-                self.rc = -1
+-                break
+-            self.lines.append("$ " + " ".join(cmd))
+-            try:
+-                p = subprocess.Popen([exe] + cmd[1:], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+-                                     creationflags=NO_WINDOW)
+-                for raw in iter(p.stdout.readline, b""):
+-                    for part in raw.decode("utf-8", "replace").replace("\r", "\n").split("\n"):
+-                        if part.strip():
+-                            self.lines.append(part.rstrip())
+-                self.rc = p.wait()
+-            except OSError as e:
+-                self.lines.append(str(e))
+-                self.rc = -1
+-            if self.rc != 0:
+-                break
+-        self.lines.append("完成" if self.rc == 0 else f"失败（退出码 {self.rc}）")
+-        self.done = True
+-
+-    def snapshot(self, since=0):
+-        return dict(id=self.id, title=self.title, lines=self.lines[since:], n=len(self.lines), done=self.done,
+-                    rc=self.rc)
+-
+-
+-def firmware_info():
+-    return dict(elf=ELF if os.path.isfile(ELF) else None, probe_rs=shutil.which("probe-rs"), chip=CHIP)
+-
+-
+ class Calibration:
+     """零位标定：在 端口+1 上起 tools/joint_align 的服务（同一份代码、同一个页面）。"""
+@@ -173,9 +127,5 @@
+             if self.url:
+                 return self.url
+-            try:
+-                self.robot.call("robotd_start", {"unit": self.a.unit})
+-            except RuntimeError as error:
+-                # Commissioning must still open when the current calibration cannot start robotd.
+-                print(f"标定页：robotd 启动失败，可托稳卸力后直接读取舵机位置：{error}", flush=True)
++            self.robot.call("gateway")
+             spec = importlib.util.spec_from_file_location("joint_align_server",
+                                                           os.path.join(ROOT, "tools", "joint_align", "server.py"))
+@@ -183,9 +133,8 @@
+             spec.loader.exec_module(ja)
+             live = ja.Live()
+-            # 第一次连上时 joint_align 会发 robot.relax（网页上已确认机器人躺好/托好）
+             threading.Thread(target=ja.reader, args=(live, self.a.host, False), daemon=True).start()
+-            calib = ja.Calib(self.a.host, self.a.config, self.a.restart_cmd, self.a.init_cmd)
+-            threading.Thread(target=calib.load, daemon=True).start()
+-            handler = ja.make_handler(live, ja.Renderer(), False, calib, self.robot.call, self.a.unit)
++            calib = ja.Calib(self.robot.call)
++            calib.load()
++            handler = ja.make_handler(live, ja.Renderer(), False, calib, self.robot.call)
+             srv = ThreadingHTTPServer((self.a.listen, self.a.port + 1), handler)
+             threading.Thread(target=srv.serve_forever, daemon=True).start()
+@@ -224,18 +173,7 @@
+                                        calib_port=calibration.url, restart_cmd=a.restart_cmd, init_cmd=a.init_cmd))
+             if u.path == "/api/usb/ports":
+-                try:
+-                    from serial.tools import list_ports
+-                    ports = [dict(device=p.device, desc=p.description, vid=p.vid, pid=p.pid)
+-                             for p in list_ports.comports()]
+-                except ImportError:
+-                    ports = []
+-                return self._send(dict(ports=ports, current=usb_box["port"]))
++                return self._send(dict(ports=[],current=None))
+             if u.path == "/api/flash/info":
+-                return self._send(firmware_info())
+-            if u.path == "/api/job":
+-                job = Job.jobs.get(int(qs.get("id", ["0"])[0]))
+-                if not job:
+-                    return self._send(dict(error="没有这个任务"), code=404)
+-                return self._send(job.snapshot(int(qs.get("since", ["0"])[0])))
++                return self._send(dict(locked=True))
+             self._send(b"not found", "text/plain", 404)
+
+@@ -252,5 +190,5 @@
+                     args = dict(body.get("args") or {})
+                     if target is robot:
+-                        args.setdefault("unit", a.unit)
++                        args["unit"]=a.unit
+                     return self._send(dict(ok=True, result=target.call(body["op"], args,
+                                                                        timeout=float(body.get("timeout", 90)))))
+@@ -258,26 +196,8 @@
+                     (robot if body.get("target", "robot") == "robot" else usb()).close()
+                     return self._send(dict(ok=True))
+-                if u.path == "/api/usb/open":
+-                    port = body.get("port")
+-                    if usb_box["agent"]:
+-                        usb_box["agent"].close()
+-                    usb_box["port"] = port or None
+-                    usb_box["agent"] = usb_agent(port) if port else None
+-                    return self._send(dict(ok=True, port=usb_box["port"]))
+                 if u.path == "/api/calib/start":
+                     return self._send(dict(ok=True, port=calibration.start()))
+-                if u.path == "/api/flash/run":
+-                    what = body.get("what")
+-                    probe = ["--chip", CHIP, "--non-interactive"]
+-                    if what == "probe":
+-                        job = Job("找 ST-Link", [["probe-rs", "list"]], FIRMWARE)
+-                    elif what == "flash":
+-                        if not os.path.exists(ELF):
+-                            raise RuntimeError("发行包缺少 pdb.elf")
+-                        job = Job("烧录", [["probe-rs", "download", *probe, "--disable-progressbars", "--verify", ELF],
+-                                         ["probe-rs", "reset", *probe]], FIRMWARE)
+-                    else:
+-                        raise RuntimeError(f"不认识 {what}")
+-                    return self._send(dict(ok=True, job=job.id))
++                if u.path in ("/api/flash/run","/api/usb/open"):
++                    return self._send(dict(ok=False,error="固件烧录和 USB 直连已锁定"),code=403)
+             except Exception as e:  # noqa: BLE001
+                 return self._send(dict(ok=False, error=str(e)))
+@@ -287,9 +207,4 @@
+
+
+-def usb_agent(port):
+-    return Agent("USB 调试板", [sys.executable, "-u", AGENT, "--usb", "--port", port, "--baud", "1000000"],
+-                 send_source=False)
+-
+-
+ def main():
+     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+@@ -297,19 +212,14 @@
+     ap.add_argument("--port", type=int, default=8780, help="网页端口；零位标定用 端口+1")
+     ap.add_argument("--listen", default="127.0.0.1", help="0.0.0.0 = 局域网里别的设备也能打开")
+-    ap.add_argument("--com", default=None, help="飞特 USB 调试板串口（如 COM11），也可在网页里选")
+-    ap.add_argument("--config", default="~/robot/active.toml", help="机器人上 robotd 的配置")
+-    ap.add_argument("--unit", default="robotd-dev", help="robotd 的 systemd --user 单元")
+-    ap.add_argument("--restart-cmd", default="systemctl --user restart robotd-dev",
+-                    help="零位写入后在机器人上执行，让 robotd 重读配置")
+-    ap.add_argument("--init-cmd", default="cd ~/robot && ./robotctl robot init --robot-socket /tmp/robotd.sock",
+-                    help="\"写入并回 home\" 重启后执行")
+-    a = ap.parse_args()
+-
+-    robot = Agent("机器人", ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=5",
+-                          a.host, f"python3 -u -c '{BOOT}' --config {a.config}"], send_source=True)
++    ap.add_argument("--replay", action="store_true", help="只操作板端回放服务")
++    a=ap.parse_args()
++    a.config="~/r16-ro/current/robotd.toml"
++    a.unit="duck-r16-replay" if a.replay else "duck-r16-ro"
++    a.com=None
++    a.restart_cmd=a.init_cmd=""
++    robot = Agent("机器人", ["ssh","-o","ConnectTimeout=8","-o","ServerAliveInterval=5","--",
++                            a.host, f"python3 -u -c '{BOOT}'" + (" --replay" if a.replay else "")],send_source=True)
+     usb_box = {"port": a.com, "agent": None}
+     handler = make_handler(a, robot, usb_box, Calibration(a, robot))
+-    if a.com:
+-        usb_box["agent"] = usb_agent(a.com)
+     srv = ThreadingHTTPServer((a.listen, a.port), handler)
+     print(f"http://localhost:{a.port}  （机器人 {a.host}）", flush=True)
+--- a/tools/bringup/index.html
++++ b/tools/bringup/index.html
+@@ -93,6 +93,9 @@
+ </head>
+ <body>
+-<div class="note warn">R16 Gateway 实验版 · 未经实机验证 · 仅 HD-1910 2S。先托稳并准备断电。目标写入可能自行上力。</div>
+-<header>
++<div id="gateway-mode" class="note warn">Gateway 只读 · 运动、寄存器写入、烧录和 USB 直连锁定</div>
++<style>
++#sv-detail .note,#sv-detail label,#ov-model-help,#sv-model-link,#estop,#ov-enable-services,#ov-apply-model,#ov-pair,#usb-open,#usb-ports,#wz-start,#wz-check,#mp-start,#mp-auto,#sv-setid,#sv-setbaud,#sv-wiggle,#sv-center,#sv-ton,#sv-toff,#sv-here,#sv-regs button,#fw-probe,#fw-flash,details.guide{display:none!important}
++</style>
++<header><header>
+   <h1>DuckBuddy 装机工具</h1>
+   <span id="conn">…</span>
+@@ -103,5 +106,5 @@
+   <button data-tab="servo">舵机</button>
+   <button data-tab="zero">零位标定</button>
+-  <button data-tab="imu">IMU 固件</button>
++  <button data-tab="imu">IMU 状态</button>
+   <button data-tab="test">整机测试</button>
+ </nav>
+@@ -181,18 +184,14 @@
+         <button id="rd-start">启动 robotd</button>
+       </div>
+-      <div class="note">舵机页、总线和 IMU 测试前要停 robotd。零位标定会自动交接总线。<b>停 robotd 不会卸力</b>。</div>
++      <div class="note">停止服务只关闭反馈。工作台不会写入扭矩或自动重启服务。</div>
+       <h2>行走与手柄</h2>
+       <div id="ov-driving" class="muted">—</div>
+-      <p class="note">「回 home」只摆站姿。完成关节映射和零位标定后，点「启用整机服务」加载行走策略并启动手柄服务。手柄连上后按 Start 启用行走，左摇杆控制前进和后退。</p>
++
+       <button id="ov-enable-services" hidden>启用整机服务</button>
+     </div>
+     <div class="card">
+-      <h2>飞特 USB 调试板（电脑上）</h2>
+-      <div class="note">仅在脱离 PDB 的独立调试板上使用 USB。</div>
+-      <div class="row"><select id="usb-port"></select><button id="usb-open">使用这个串口</button>
+-        <button id="usb-ports">刷新列表</button></div>
+-      <div id="usb-state" class="muted"></div>
++      <div hidden><select id="usb-port"></select><button id="usb-open"></button><button id="usb-ports"></button><div id="usb-state"></div></div>
+       <h2>关节映射（配置里的 joint_ids）</h2>
+-      <div class="scroll"><table id="ov-joints"></table></div>
++      <div class="scroll"><table id="ov-joints"></table></div><button id="map-draft">另存 ID 映射草稿</button><p>仅交换配置槽，不改舵机 ID。以当前配置新建，历史版本保留。</p>
+     </div>
+   </div>
+@@ -274,5 +273,5 @@
+   </details>
+   <div class="row"><span id="sv-model" class="muted"></span><button id="sv-model-link">去总览设置机型</button></div>
+-  <div class="card" style="margin-bottom:16px">
++  <div hidden>
+     <h2>新舵机批量配置向导（使用下方总线选择，默认机器人 Gateway）</h2>
+     <div class="muted">一只一只接上：改 ID、配 EEPROM、保持 1M，再转到 2048 装舵盘（舵机自己的“零位”）。装进机身后的关节零位在“零位标定”页做。</div>
+@@ -291,5 +290,5 @@
+     <div id="wz-step"></div>
+   </div>
+-  <div class="card" style="margin-bottom:16px">
++  <div hidden>
+     <h2>关节映射（装好以后：哪个 ID 装在哪个关节）</h2>
+     <div class="muted">一只一只摆，看哪个关节动了就点哪个关节。15 个都点完后，可以把舵机的 ID 改成想要的顺序，也可以直接把映射写进配置的 <code>joint_ids</code>。
+@@ -308,11 +307,11 @@
+   </div>
+   <div class="row">
+-    <label>总线 <select id="sv-target"><option value="robot">机器人 /dev/pdb-uart7</option>
++    <label>总线 <select id="sv-target" disabled><option value="robot">机器人 /dev/pdb-uart7</option>
+       <option value="usb">USB 调试板</option></select></label>
+-    <label>波特率 <select id="sv-baud">
++    <label>波特率 <select id="sv-baud" disabled>
+       <option value="1000000">1M</option><option value="500000">500k（仅 USB 读旧舵机）</option><option value="250000">250k</option>
+       <option value="115200">115200</option><option value="all">全部（只 USB）</option></select></label>
+     <label>ID <input id="sv-lo" type="number" value="0" min="0" max="253"> –
+-      <input id="sv-hi" type="number" value="20" min="0" max="253"></label>
++      <input id="sv-hi" type="number" value="24" min="0" max="253"></label>
+     <label><input id="sv-imu" type="checkbox" checked> 含 200（IMU）</label>
+     <button id="sv-scan" class="primary">扫描</button>
+@@ -390,34 +389,14 @@
+     </ol>
+   </details>
+-  <div class="note">复用 <code>tools/joint_align</code>：实机关节角实时套到训练模型上渲染；每个关节可"反向"、"设为零位"、±0.5° 精调，
+-    保存零位会备份 <span id="zr-config"></span> 和本次调整的舵机中位，然后 <code id="zr-restart"></code>。「保存并回 home」再执行 <code id="zr-init"></code>。<br>
+-    标定页会自动启动 robotd。<b>第一次连上会全身卸力</b>，请先让机器人躺好或托好。
+-    零位参考：大腿、小腿、躯干按页面里的"零位参考"图摆；站在 home 上时脚底贴平、IMU 躯干俯仰≈0。</div>
+-  <div class="row"><button id="zr-start" class="primary">开始标定</button><span id="zr-state" class="muted"></span></div>
++  <div class="note">通过 robotd 订阅候选角度。可预览零位、Home 和软件偏移。草稿不会应用到运行配置。
++    <span id="zr-config"></span><code id="zr-restart" hidden></code><code id="zr-init" hidden></code></div>
++  <div class="row"><button id="zr-start" class="primary">打开只读标定与草稿</button><span id="zr-state" class="muted"></span></div>
+   <div id="zr-frame"></div>
+ </section>
+
+ <section class="tab" id="imu">
+-  <p>只刷本包的 pdb.elf。断开舵机电源，停止 robotd，用 SWD 连接 STM32G031F8P6。先核对发行包 SHA-256。</p>
+-  <div class="grid2">
+-    <div class="card">
+-      <h2>固件 <code>pdb.elf</code></h2>
+-      <table class="kv" id="fw-info"></table>
+-      <div class="note">ST-Link 插电脑，接 PDB 的 J2（1 SWDIO、2 SWCLK、3 GND、4 3V3；PDB 已上电时 3V3 可不接）。
+-        Windows 上 ST-Link 要先用 Zadig 装 WinUSB 驱动。新焊的 PDB：U1 圆点在左下，焊反了 SWD 读不到。</div>
+-      <div class="row">
+-
+-        <button id="fw-probe">2. 找 ST-Link</button>
+-        <button id="fw-flash" class="primary">3. 烧录</button>
+-        <button id="fw-verify">4. 经总线核对</button>
+-      </div>
+-      <div id="fw-verify-out"></div>
+-    </div>
+-    <div class="card">
+-      <h2 id="job-title">输出</h2>
+-      <pre id="job-log" style="min-height:240px"></pre>
+-    </div>
+-  </div>
+-</section>
++  <div class="card"><h2>姿态检查</h2><p id="fw-info"></p>
++  <button id="fw-probe" hidden></button><button id="fw-flash" hidden></button><button id="fw-verify">采集两秒</button>
++  <div id="fw-verify-out"></div><div hidden id="job-title"></div><pre hidden id="job-log"></pre></div></section>
+
+ <section class="tab" id="test">
+@@ -457,5 +436,5 @@
+     <button id="t-export">导出报告（JSON）</button>
+     <label>总线轮数 <input id="t-rounds" type="number" value="500"></label>
+-    <span class="muted">总线和 IMU 两项要先停 robotd；摄像头要先停 visiond。</span>
++    <span class="muted">总线与姿态测试需要 robotd 运行。</span>
+   </div>
+   <div class="scroll"><table id="t-table"></table></div>
+@@ -600,4 +579,6 @@
+   renderDuckModel();
+   const h = HELLO, b = h.bus || {};
++  $("gateway-mode").textContent = (h.backend === "recording-replay" ? "历史记录回放" : h.backend === "gateway-read-only" ? "实机只读" : "未连接") + " · " + h.state + " · RAM 差异 " + (h.ram_mismatch?.length ?? "待查") + " 台 · 运动与烧录锁定 · 0–55 启动快照，56–70 最新反馈";
++
+   $("conn").textContent = `${h.hostname}（${INFO.host}）· robotd ${h.robotd_pids?.length ? "运行中" : "未运行"}`;
+   const rows = [["主机名", h.hostname], ["Python", h.python], ["舵机串口", `${h.port} @ ${h.baud}` + (h.port_exists ? "" : "（不存在！）")],
+@@ -614,6 +595,14 @@
+   $("ov-enable-services").hidden = !h.duck_services_available;
+   const ids = b.joint_ids || [];
++  $("map-draft").onclick=async()=>{
++    const values=Array.from(document.querySelectorAll("#ov-joints input"),e=>Number(e.value));
++    try {
++      const p=await call("profile");
++      const r=await call("save_draft",{base:p.revision,ids:values,offsets:p.mapping.offset,signs:p.mapping.sign});
++      toast("映射已另存为草稿 "+r.revision);
++    }catch(e){toast(e.message,true)}
++  };
+   $("ov-joints").innerHTML = "<tr><th>关节</th><th>ID</th><th>sign</th><th>offset</th></tr>" +
+-    JOINTS.map((n, i) => `<tr><td>${JOINT_CN[i]}</td><td>${ids[i] ?? "—"}</td><td>${(b.joint_signs || [])[i] ?? ""}</td><td>${(b.joint_offsets || [])[i] ?? ""}</td></tr>`).join("");
++    JOINTS.map((n, i) => `<tr><td>${JOINT_CN[i]}</td><td><input type=number style="width:5em" value="${ids[i]}"></td><td>${(b.joint_signs || [])[i] ?? ""}</td><td>${(b.joint_offsets || [])[i] ?? ""}</td></tr>`).join("");
+   testWarn();
+ }
+@@ -717,5 +706,5 @@
+     if (SEL !== selected) return;
+     $("sv-regs").innerHTML = `<tr><th>地址</th><th>名称</th><th>值</th><th></th></tr>` + r.regs.map(g => {
+-      const ed = g.kind !== "ro" && g.addr !== 5 && g.addr !== 6;
++      const ed = false;
+       return `<tr><td>${g.addr}</td><td>${esc(g.name)}${g.kind === "ee" ? ' <span class="muted">EEPROM</span>' : ""}</td>
+         <td><b>${g.value ?? "—"}</b></td><td>${ed ? `<input type="number" id="reg-${g.addr}" value="${g.value ?? ""}"> <button data-a="${g.addr}" data-k="${g.kind}">写</button>` : ""}</td></tr>`;
+@@ -1081,5 +1070,5 @@
+ $("zr-start").onclick = e => busy(e.target, async () => {
+   if (INFO.calib_port) return showCalib(INFO.calib_port);
+-  if (!confirm("开始标定会让 robotd 全身卸力（robot.relax）。机器人躺好或托好了吗？")) return;
++
+   const r = await post("/api/calib/start");
+   showCalib(r.port);
+@@ -1093,9 +1082,5 @@
+
+ // ---- IMU 固件 -----------------------------------------------------------------------------
+-async function loadFw() {
+-  const f = await (await fetch("/api/flash/info")).json();
+-  const rows = [["Gateway 实验版", f.elf ? esc(f.elf) : "找不到 pdb.elf"], ["芯片", f.chip], ["probe-rs", f.probe_rs || "未安装"]];
+-  $("fw-info").innerHTML = rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join("");
+-}
++async function loadFw() { $("fw-info").textContent="自研 PDB · 禁止下载固件"; }
+ async function runJob(what, btn) {
+   const r = await post("/api/flash/run", {what});
+@@ -1197,5 +1182,5 @@
+ function testWarn() {
+   const w = [];
+-  if (HELLO?.robotd_pids?.length) w.push(`robotd 在跑（PID ${HELLO.robotd_pids.join(", ")}）：总线和 IMU 两项会被拒绝——到总览页停掉它。`);
++  w.push("请保持只读 robotd 运行，舵机和 IMU 从 IPC 采样。电流比例待实测。");
+   if ((HELLO?.services || []).includes("visiond")) w.push("visiond 在跑：摄像头被它占着。");
+   $("t-warn").innerHTML = w.map(x => `<div class="note warn">${esc(x)}</div>`).join("");
+--- a/tools/joint_align/server.py
++++ b/tools/joint_align/server.py
+@@ -1,29 +1,4 @@
+ # -*- coding: utf-8 -*-
+-"""关节映射对照网页：实机关节角 → 训练用的 MuJoCo 模型实时摆出同样姿态。
+-
+-robotd 的 `robot.state` 每拍给出 15 个关节角（已套 joint_ids / signs / offsets，正是策略
+-看到的那套角度）和 IMU 重力方向。这个工具把它们套到 microduck_rl 训练用的模型上渲染
+-（`model/` 是从训练服务器 `robot/microduck_hl2915/` 取来的，运动学与 hardware/original 一致），
+-扭矩关着时用手摆机器人，对照画面里的模型是否同向、同角度。
+-
+-    python tools/joint_align/server.py --host orangepi@duck-1a2b.local  # http://localhost:8770
+-    python tools/joint_align/server.py --demo              # 不连机器人，只看模型（滑块）
+-
+-OPi 上要有 robotd 在跑；`--start-robotd` 会替你在 OPi 上启动
+-（~/robot/robotd --params robotd-test.toml）。连上时先发一次 robot.relax 关扭矩，之后只读；
+-本工具从不发 enable / move。
+-
+-标定：启动时从 OPi 读 robotd 的配置（--config）里的 joint_signs / joint_offsets。
+-网页上每个关节可以"反向"（翻 sign），也可以把当前姿势"设为零位"（重算 offset）；改动马上
+-用在显示和模型上（robot.state 的角度按 robotd 现用的值还原成编码器读数，再按新值换算）。
+-"写入配置"先备份再改 toml 里这两行，有 --restart-cmd 就接着重启 robotd 让它生效。
+-
+-精调：robotd 重启不断扭矩，所以可以站在 home 上微调——每个关节的 −/+ 让它在同一指令角下实际
+-往负/正方向多转 0.5°，"写入并回 home"写入、重启、再执行 --init-cmd 把机器人平滑带到新的 home：
+-
+-    python tools/joint_align/server.py --host orangepi@duck-1a2b.local \\
+-        --restart-cmd "systemctl --user restart robotd-dev" \\
+-        --init-cmd "cd ~/robot && ./robotctl robot init --robot-socket /tmp/robotd.sock"
+-"""
++"""r16 只读关节标定与预览。"""
+ import argparse
+ import io
+@@ -67,9 +42,4 @@
+ REMOTE = r'''
+ import socket, json, sys
+-# 先 relax：HL-2915 上电时扭矩可能是开着的，而 robotd 启动时当它是松的、不会去关。
+-# 只在第一次连上时：之后的重连多半是"写入并回 home"重启了 robotd，那时机器人正被带回 home。
+-if "relax" in sys.argv[1:]:
+-    r = socket.socket(socket.AF_UNIX); r.connect("/tmp/robotd.sock")
+-    r.sendall(b'{"jsonrpc":"2.0","id":2,"method":"robot.relax"}\n'); r.recv(4096); r.close()
+ s = socket.socket(socket.AF_UNIX); s.connect("/tmp/robotd.sock")
+ s.sendall(b'{"jsonrpc":"2.0","id":1,"method":"robot.subscribe","params":{"hz":20}}\n')
+@@ -123,22 +93,10 @@
+
+ def reader(live, host, start_robotd):
+-    first = True
+     while True:
+-        if start_robotd:
+-            # 整个启动包进 nohup sh -c 并关掉所有 fd，否则 ssh 会一直等后台进程的输出
+-            start = ("cd ~/robot && ORT_DYLIB_PATH=$HOME/robot/onnxruntime-linux-aarch64-1.28.3/lib/libonnxruntime.so "
+-                     "exec ./robotd --params robotd-test.toml --socket /tmp/robotd.sock > /tmp/robotd.log 2>&1")
+-            try:
+-                subprocess.run(["ssh", "-o", "BatchMode=yes", host,
+-                                "pgrep -x robotd >/dev/null || { nohup sh -c '" + start + "' "
+-                                "> /dev/null 2>&1 < /dev/null & sleep 5; }"],
+-                               capture_output=True, timeout=30)
+-            except subprocess.TimeoutExpired:
+-                live.status = "启动 robotd 超时"
+         live.status = "连接中…"
+         try:
+             # 脚本走 stdin（python3 -），不经过远端 shell 的引号解析
+-            p = subprocess.Popen(["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=3", host,
+-                                  "python3", "-u", "-"] + (["relax"] if first else []),
++            p = subprocess.Popen(["ssh", "-o", "ServerAliveInterval=3", "--", host,
++                                  "python3", "-u", "-"],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  text=True, encoding="utf-8", errors="replace")
+@@ -150,5 +108,4 @@
+                 except ValueError:
+                     continue
+-                first = False
+                 live.set(m.get("joints"), m.get("gravity"), m.get("policy"))
+             err = p.stderr.read().strip().splitlines()
+@@ -161,63 +118,27 @@
+ RAD_PER_COUNT = 2 * math.pi / 4096
+
+-# OPi 端：读 robotd 配置里的 signs / offsets（tomllib，Python 3.11+）
+-READ_CONFIG = r'''
+-import json, os, sys, tomllib
+-path = os.path.realpath(os.path.expanduser(sys.argv[1]))
+-bus = tomllib.load(open(path, "rb")).get("bus", {})
+-print(json.dumps({"path": path, "signs": bus.get("joint_signs") or [1] * 15,
+-                  "offsets": bus.get("joint_offsets") or [0] * 15, "ids": bus.get("joint_ids")}))
+-'''
+-
+-# OPi 端：备份后只改 joint_signs / joint_offsets 两行（各自一行的数组），上面加一行注释
+-WRITE_CONFIG = r'''
+-import json, re, shutil, sys, time
+-path, signs, offsets = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
+-text = open(path, encoding="utf-8").read()
+-fmt = lambda v: "[" + ", ".join("%4d" % x for x in v).lstrip() + "]"
+-for key, vals in (("joint_signs", signs), ("joint_offsets", offsets)):
+-    pat = re.compile(r"^(%s\s*=\s*)\[[^\]\n]*\]" % key, re.M)
+-    if not pat.search(text):
+-        sys.exit("no single-line %s in %s" % (key, path))
+-    text = pat.sub(lambda m: m.group(1) + fmt(vals), text, count=1)
+-stamp = time.strftime("%Y%m%d-%H%M%S")
+-note = "# %s joint_align: joint_signs / joint_offsets set on the robot by hand\n" % time.strftime("%Y-%m-%d")
+-text = re.sub(r"^# [0-9-]+ joint_align: joint_signs / joint_offsets set on the robot by hand\n", "", text, flags=re.M)
+-text = re.sub(r"^(joint_signs\s*=)", lambda m: note + m.group(1), text, count=1, flags=re.M)
+-shutil.copy2(path, path + ".bak-" + stamp)
+-open(path, "w", encoding="utf-8").write(text)
+-print(path + ".bak-" + stamp)
+-'''
+-
+-
+ class Calib:
+-    """robotd 现用的 signs / offsets（从 OPi 读）和网页上正在试的那一套。
+-
+-    robot.state 的角度按现用值算出：a = s0·(raw − 2048 − o0)·k。先还原 raw − 2048 = s0·a/k + o0，
+-    再按试用值换算 a' = s1·(raw − 2048 − o1)·k。"""
+-
+-    def __init__(self, host, config, restart_cmd, init_cmd):
+-        self.host, self.config, self.restart_cmd, self.init_cmd = host, config, restart_cmd, init_cmd
+-        self.lock = threading.Lock()
+-        self.loaded = None          # (signs, offsets) robotd 正在用的
+-        self.signs = self.offsets = None
+-        self.ids = None
+-        self.path = None
+-        self.msg = "读取配置中…"
+-
+-    def load(self):
+-        try:
+-            out = subprocess.run(["ssh", "-o", "BatchMode=yes", self.host, "python3", "-", self.config],
+-                                 input=READ_CONFIG, capture_output=True, text=True, timeout=20)
+-            cfg = json.loads(out.stdout)
+-        except Exception as e:  # noqa: BLE001
+-            self.msg = f"读不到配置：{e}"
+-            return
+-        with self.lock:
+-            self.loaded = ([int(s) for s in cfg["signs"]], [int(o) for o in cfg["offsets"]])
+-            self.signs, self.offsets = list(self.loaded[0]), list(self.loaded[1])
+-            self.path = cfg["path"]
+-            self.ids = cfg["ids"]
+-            self.msg = f"已读配置 {self.path}"
++    def __init__(self,call):
++        self.lock=threading.Lock()
++        self.call=call
++        self.loaded=None
++        self.msg=""
++        self.restart_cmd=self.init_cmd=None
++
++    def load(self,draft=False):
++        base=self.call("profile")
++        data=self.call("profile",{"draft":True}) if draft else base
++        m=base["mapping"]
++        if m["joint"]!=JOINT_NAMES or base["model"]["home"]!=HOME:
++            raise ValueError("作者模型和关节配置不一致")
++        with self.lock:
++            self.base=base["revision"]
++            self.loaded=(m["sign"],m["offset"])
++            self.original_ids=m["id"]
++            self.ids=data["mapping"]["id"]
++            self.signs=data["mapping"]["sign"].copy()
++            self.offsets=data["mapping"]["offset"].copy()
++            self.path=data["revision"]
++            self.msg=f'{data["state"]} · {self.path} · 仅预览'
+
+     def _counts(self, i, a):
+@@ -228,6 +149,6 @@
+             if not self.loaded:
+                 return joints
+-            return [self.signs[i] * (self._counts(i, a) - self.offsets[i]) * RAD_PER_COUNT
+-                    for i, a in enumerate(joints)]
++            return [self.signs[i] * (self._counts(self.original_ids.index(self.ids[i]), joints[self.original_ids.index(self.ids[i])]) - self.offsets[i]) * RAD_PER_COUNT
++                    for i in range(len(joints))]
+
+     def flip(self, i):
+@@ -250,62 +171,19 @@
+         with self.lock:
+             if self.loaded:
+-                self.offsets[i] += self.signs[i] * int(round(math.radians(deg) / RAD_PER_COUNT))
++                updated = self.offsets[i] + self.signs[i] * int(round(math.radians(deg) / RAD_PER_COUNT))
++                if not -2048 <= updated <= 2047:raise ValueError("零位越过单圈，请复查")
++                self.offsets[i]=updated
+
+     def reset(self):
+         with self.lock:
+             if self.loaded:
++                self.ids=self.original_ids.copy()
+                 self.signs, self.offsets = list(self.loaded[0]), list(self.loaded[1])
+
+-    def save(self, home=False, save_zeros=None):
++    def save(self):
+         with self.lock:
+-            if not self.loaded:
+-                return False, "配置还没读到"
+-            signs, offsets = list(self.signs), list(self.offsets)
+-            base_signs, base_offsets = self.loaded
+-        if save_zeros:
+-            result = save_zeros(dict(signs=signs, offsets=offsets,
+-                                     base_signs=base_signs, base_offsets=base_offsets, ids=self.ids))
+-            offsets = result["offsets"]
+-            with self.lock:
+-                self.signs, self.offsets = list(signs), list(offsets)
+-                self.loaded = (signs, offsets)
+-            msg = "已保存关节零位"
+-            if result["centered_ids"]:
+-                msg += "，已同步舵机中位 " + "、".join(map(str, result["centered_ids"]))
+-            msg += f"（备份 {result['backup']}）"
+-        else:
+-            invalid = [f"{JOINT_CN[name]}（{offset}）" for name, offset in zip(JOINT_NAMES, offsets)
+-                       if not -2048 <= offset < 2048]
+-            if invalid:
+-                return False, "零位超出舵机单圈范围：" + "、".join(invalid)
+-            try:
+-                out = subprocess.run(["ssh", "-o", "BatchMode=yes", self.host, "python3", "-", self.path,
+-                                      "'" + json.dumps(signs) + "'", "'" + json.dumps(offsets) + "'"],
+-                                     input=WRITE_CONFIG, capture_output=True, text=True, timeout=20)
+-            except Exception as e:  # noqa: BLE001
+-                return False, f"写入失败：{e}"
+-            if out.returncode != 0:
+-                return False, "写入失败：" + (out.stderr.strip().splitlines() or ["?"])[-1]
+-            msg = f"已写入 {self.path}（备份 {out.stdout.strip()}）"
+-        if self.restart_cmd:
+-            r = subprocess.run(["ssh", "-o", "BatchMode=yes", self.host, self.restart_cmd],
+-                               capture_output=True, text=True, timeout=30)
+-            if r.returncode != 0:
+-                return False, msg + "；重启 robotd 失败：" + r.stderr.strip()
+-            with self.lock:
+-                self.loaded = (signs, offsets)
+-            msg += "；robotd 已重启"
+-            if home and self.init_cmd:
+-                # robotd 重启不断扭矩；它要先读到一次总线才接 init，所以失败了隔一会儿再试
+-                for _ in range(5):
+-                    time.sleep(1.5)
+-                    r = subprocess.run(["ssh", "-o", "BatchMode=yes", self.host, self.init_cmd],
+-                                       capture_output=True, text=True, timeout=30)
+-                    if r.returncode == 0:
+-                        return True, msg + "；回 home 中"
+-                return False, msg + "；回 home 失败：" + (r.stderr.strip() or r.stdout.strip())
+-        else:
+-            msg += "；robotd 重启后生效（在那之前显示仍按试用值换算）"
+-        return True, msg
++            result=self.call("save_draft",dict(base=self.base,ids=self.ids,signs=self.signs,offsets=self.offsets))
++            self.path=result["revision"]
++            return True,"只保存草稿，未应用 · "+self.path
+
+     def snapshot(self):
+@@ -313,5 +191,5 @@
+             if not self.loaded:
+                 return dict(ready=False, msg=self.msg)
+-            return dict(ready=True, msg=self.msg, path=self.path, signs=self.signs, offsets=self.offsets,
++            return dict(ready=True, msg=self.msg, path=self.path, ids=self.ids, signs=self.signs, offsets=self.offsets,
+                         can_home=bool(self.restart_cmd and self.init_cmd),
+                         loaded_signs=self.loaded[0], loaded_offsets=self.loaded[1])
+@@ -401,63 +279,4 @@
+     held_origin = None
+
+-    def adjust_hold(body):
+-        nonlocal held_degrees, held_origin
+-        if body.get("release"):
+-            hold_call("calibration_hold", {"release": True})
+-            applied = bool(body.get("apply") and held_degrees is not None)
+-            if applied:
+-                with calib.lock:
+-                    calib.offsets = [
+-                        o + s * round(math.radians(d) / RAD_PER_COUNT)
+-                        for o, s, d in zip(calib.offsets, calib.signs, held_degrees)
+-                    ]
+-            held_degrees = None
+-            held_origin = None
+-            if applied:
+-                return "已卸力，滑杆调整已计入本页零位。请点「回零位」复查"
+-            return "已卸力"
+-        with calib.lock:
+-            if not calib.loaded:
+-                raise ValueError("配置还没读到")
+-            offsets, signs = list(calib.offsets), list(calib.signs)
+-        if "i" in body:
+-            i, degrees = int(body["i"]), float(body["deg"])
+-            if held_degrees is None or not 0 <= i < len(JOINT_NAMES) or not -10 <= degrees <= 10:
+-                raise ValueError("请先上力到零位，滑轨范围为 ±10°")
+-            updated = list(held_degrees)
+-            updated[i] = degrees
+-            indices = [i]
+-        else:
+-            if held_degrees is not None:
+-                raise ValueError("请先结束当前微调")
+-            updated = [0.0] * len(JOINT_NAMES)
+-            if body.get("current"):
+-                result = hold_call("calibration_hold", {
+-                    "capture_current": True, "take_bus": True, "unit": robotd_unit,
+-                })
+-                if result.get("ok") is False:
+-                    raise ValueError(result["msg"])
+-                held_origin = result["origin"]
+-                held_degrees = updated
+-                return result["msg"]
+-            indices = range(len(JOINT_NAMES))
+-        delta = {i: signs[i] * round(math.radians(updated[i]) / RAD_PER_COUNT) for i in indices}
+-        if any(abs(offsets[i] + d) > 2048 for i, d in delta.items()):
+-            raise ValueError("微调后的零位超出 ±2048，请先处理零点跳变")
+-        origin = held_origin if held_origin is not None else [2048 + o for o in offsets]
+-        targets = {i: origin[i] + d for i, d in delta.items()}
+-        args = {
+-            "targets": targets, "take_bus": "i" not in body, "unit": robotd_unit,
+-        }
+-        result = hold_call("calibration_hold", args)
+-        if result.get("released"):
+-            held_degrees = held_origin = None
+-        if result.get("ok") is False:
+-            raise ValueError(result["msg"])
+-        if "i" not in body:
+-            held_origin = origin
+-        held_degrees = updated
+-        return result["msg"]
+-
+     class H(BaseHTTPRequestHandler):
+         def log_message(self, *a):
+@@ -469,5 +288,8 @@
+             self.send_header("Cache-Control", "no-store")
+             self.end_headers()
+-            self.wfile.write(body)
++            try:
++                self.wfile.write(body)
++            except BrokenPipeError:
++                pass  # browser cancelled the previous JPEG
+
+         def _pose(self):
+@@ -491,6 +313,6 @@
+                             age=time.time() - stamp if stamp else None, status=status, policy=policy,
+                             calib=calib.snapshot() if calib else dict(ready=False, msg="演示模式"),
+-                            hold_available=bool(hold_call), held_degrees=held_degrees,
+-                            go_home_available=bool(hold_call and calib))
++                            hold_available=False, held_degrees=held_degrees,
++                            go_home_available=False)
+                 return self._send(json.dumps(body).encode(), "application/json")
+             if u.path == "/frame":
+@@ -509,18 +331,6 @@
+             n = int(self.headers.get("Content-Length", "0"))
+             body = json.loads(self.rfile.read(n) or b"{}")
+-            if u.path in ("/hold", "/go-home") and hold_call:
+-                with hold_lock:
+-                    try:
+-                        if u.path == "/go-home":
+-                            if held_degrees is not None:
+-                                raise ValueError("请先卸力并结束滑轨微调")
+-                            msg = hold_call("calibration_home", {"unit": robotd_unit})["msg"]
+-                            calib.msg = msg
+-                        else:
+-                            msg = adjust_hold(body)
+-                        result = dict(ok=True, msg=msg)
+-                    except (RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
+-                        result = dict(ok=False, msg=str(error))
+-                return self._send(json.dumps(result).encode(), "application/json")
++            if u.path in ("/hold","/go-home") or body.get("home"):
++                return self._send(json.dumps(dict(ok=False,msg="真实上力、写入和回 Home 已锁定")).encode(),"application/json",403)
+             if u.path == "/demo_pose" and demo:
+                 j = body.get("joints")
+@@ -528,5 +338,5 @@
+                     slider["joints"] = [float(x) for x in j]
+                 return self._send(b"{}", "application/json")
+-            if calib and u.path in ("/flip", "/nudge", "/zero", "/reset", "/save"):
++            if calib and u.path in ("/flip", "/nudge", "/zero", "/reset", "/save", "/draft"):
+                 with hold_lock:
+                     if held_degrees is not None:
+@@ -540,4 +350,5 @@
+                             calib.nudge(int(body["i"]), float(body["deg"]))
+                         elif u.path == "/zero":
++                            if body.get("ref")=="home":raise ValueError("Home 只预览，不能用当前姿态代替")
+                             indices = [int(body["i"])] if body.get("i") is not None else list(range(len(JOINT_NAMES)))
+                             if any(not 0 <= i < len(JOINT_NAMES) for i in indices):
+@@ -548,5 +359,5 @@
+                             positions = None
+                             if hold_call:
+-                                params = {"indices": indices, "unit": robotd_unit,
++                                params = {"indices": [calib.original_ids.index(calib.ids[i]) for i in indices], "unit": robotd_unit,
+                                           "take_bus": not stamp or time.time() - stamp > 1.0}
+                                 positions = hold_call("calibration_positions", params).get("positions")
+@@ -559,12 +370,10 @@
+                         elif u.path == "/reset":
+                             calib.reset()
++                        elif u.path=="/draft":
++                            calib.load(True)
++                            msg=calib.msg
+                         else:
+-                            def save_zeros(args):
+-                                result = hold_call("center_calibration", {**args, "unit": robotd_unit})
+-                                live.invalidate()
+-                                return result
+-                            ok, msg = calib.save(home=bool(body.get("home")),
+-                                                 save_zeros=save_zeros if hold_call else None)
+-                    except (RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
++                            ok,msg=calib.save()
++                    except (RuntimeError, ValueError, IndexError, KeyError, subprocess.SubprocessError) as error:
+                         ok, msg = False, str(error)
+                     calib.msg = msg or calib.msg
+@@ -580,18 +389,9 @@
+     ap.add_argument("--port", type=int, default=8770)
+     ap.add_argument("--demo", action="store_true")
+-    ap.add_argument("--start-robotd", action="store_true")
+-    ap.add_argument("--config", default="~/robot/active.toml", help="OPi 上 robotd 读的配置（标定写回这里）")
+-    ap.add_argument("--restart-cmd", default="", help="写入配置后在 OPi 上执行，让 robotd 重新读配置")
+-    ap.add_argument("--init-cmd", default="", help="\"写入并回 home\"在重启后执行，让机器人上扭矩回 home")
+-    a = ap.parse_args()
+-    if not a.demo and not a.host:
+-        ap.error("实机模式需要 --host，离线预览使用 --demo")
+-
++    a=ap.parse_args()
++    if not a.demo:
++        ap.error("use tools/bringup/app.py for SSH calibration")
+     live = Live()
+     calib = None
+-    if not a.demo:
+-        threading.Thread(target=reader, args=(live, a.host, a.start_robotd), daemon=True).start()
+-        calib = Calib(a.host, a.config, a.restart_cmd, a.init_cmd)
+-        threading.Thread(target=calib.load, daemon=True).start()
+     renderer = Renderer()
+     srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(live, renderer, a.demo, calib))
+--- a/tools/joint_align/index.html
++++ b/tools/joint_align/index.html
+@@ -45,5 +45,5 @@
+ <body>
+ <header>
+-  <h1>关节对照：实机 → 训练模型</h1>
++  <h1 id="source-label">只读关节对照 · 等待反馈</h1>
+   <span id="status">…</span>
+ </header>
+@@ -55,5 +55,5 @@
+       <figure><img id="bump" alt="正方向预览"><figcaption id="bumpcap">点右侧表格中的关节：这里显示该关节再往<b>正方向</b>转 20° 的样子</figcaption></figure>
+     </div>
+-    <h3 id="refh" style="margin:14px 0 8px;font-size:15px">参考姿势：零位（照着摆实机）</h3>
++    <h3 id="refh" style="margin:14px 0 8px;font-size:15px">参考姿势：零位</h3>
+     <div class="views">
+       <figure><img id="ref-front" alt="参考正面"><figcaption>正面</figcaption></figure>
+@@ -63,16 +63,5 @@
+     <p id="refnote" class="help"></p>
+     <div class="help">
+-      <b>怎么用</b>（扭矩关着，用手摆机器人）：
+-      <ol>
+-        <li>先把机器人摆成<b>零位</b>（腿伸直、头摆正，和标定时一样），"参考"选零位：所有关节应接近 0°。</li>
+-        <li>逐个关节：在表格里点它，看第三张图它的正方向往哪转；再用手把实机这个关节往同一方向转 —— 前两张图里的模型应该跟着同向转，读数变大。</li>
+-        <li>摆成站姿（home），"参考"选 home：差值应在几度以内，躯干俯仰 / 横滚应接近 0。</li>
+-      </ol>
+-      <ol>
+-        <li><b>整机粗调</b>。卸力后按参考图把全身摆到接近零位，点「记录全身粗零位」。先摆个大致姿态即可。</li>
+-        <li><b>逐轴精调</b>。也可以直接从这一步开始。选中一行，只摆正并记录这一轴，或用该行的 −/+ 每次调 0.5°、用滑杆上力复查。方向相反时点「反向」。嘴闭合时记为零位。</li>
+-        <li><b>保存零位</b>。卸力后保存草稿。装机工作台会让 HL-2915 和 HD-1910 的这组机械零位都对应舵机的 2048。切到「站姿 home」时，可以按站姿的参考角记录全身或所选关节。</li>
+-      </ol>
+-      已摆好机械零位、开机却提示偏移过大时，先托稳卸力，直接记录当前零位并保存。没有新实机读数时，工作台会先接管总线读取当前位置。保存成功后再上力复查。<br>
++      <b>只读预览</b> · 只保存软件偏移草稿。不能从当前姿态推断 Home，不能写 EEPROM。反向、零位及滑杆仅改变预览。<br>
+       颜色：差值 &lt;3° 绿，&lt;8° 黄，其余红。
+     </div>
+@@ -87,5 +76,5 @@
+       <button id="z-all">记录全身粗零位</button>
+       <button id="c-reset">撤销改动</button>
+-      <button id="c-save" class="save">保存零位</button>
++      <button id="c-save" class="save">保存草稿</button><button id="restore-draft">载入草稿</button>
+       <button id="c-go-zero" hidden title="按本页的零位回到关节 0°，然后保持">回零位</button>
+       <button id="c-go-home" hidden title="按机器人已保存的标定回站姿，保留本页未保存的改动">回站姿 home</button>
+@@ -106,5 +95,5 @@
+     </details>
+     <table>
+-      <thead><tr><th>关节</th><th>实机°</th><th>参考°</th><th>差°</th><th>方向</th><th>零点</th><th id="demoh" hidden>演示</th></tr></thead>
++      <thead><tr><th>关节</th><th>候选°</th><th>参考°</th><th>差°</th><th>方向</th><th>零点</th><th id="demoh" hidden>演示</th></tr></thead>
+       <tbody id="rows"></tbody>
+     </table>
+@@ -190,5 +179,5 @@
+ };
+ function refImgs() {
+-  $("refh").textContent = `参考姿势：${ref === "zero" ? "零位" : "站姿 home"}（照着摆实机）`;
++  $("refh").textContent = `参考姿势：${ref === "zero" ? "零位" : "站姿 home"}`;
+   $("refnote").textContent = REF_NOTE[ref];
+   ["front", "side", "iso"].forEach(v => loadImg("ref-" + v, `/frame?view=${v}&pose=${ref}`));
+@@ -204,5 +193,5 @@
+       const tr = document.createElement("tr");
+       tr.dataset.i = i;
+-      tr.innerHTML = `<td>${st.cn[i]}<br><small style="color:var(--muted)">${n}</small></td><td class="v"></td><td class="r"></td><td class="d"></td>` +
++      tr.innerHTML = `<td>${st.calib.ids?.[i] ?? ""} ${st.cn[i]}<br><small style="color:var(--muted)">${n}</small></td><td class="v"></td><td class="r"></td><td class="d"></td>` +
+         `<td><button class="flip" title="翻转这个关节的方向">反向</button> <span class="s"></span></td>` +
+         `<td><button class="nm" title="同一指令角下，实际往负方向多转 0.5°">−</button> <span class="o"></span> ` +
+@@ -222,4 +211,11 @@
+         fetch("/demo_pose", {method: "POST", body: JSON.stringify({joints: demoPose})});
+       };
++      if(!st.demo){
++        const slider=document.createElement("input");
++        slider.type="range";slider.min=-10;slider.max=10;slider.step=0.5;slider.value=0;
++        slider.title="软件零位相对微调 ±10°，松手后回中";
++        slider.onchange=()=>{post("/nudge",{i,deg:Number(slider.value)});slider.value=0};
++        tr.querySelector(".np").after(slider);
++      }
+       tb.appendChild(tr);
+     });
+@@ -233,4 +229,5 @@
+     dc.textContent = (d >= 0 ? "+" : "") + d.toFixed(1);
+     dc.className = "d " + (Math.abs(d) < 3 ? "d0" : Math.abs(d) < 8 ? "d1" : "d2");
++    if(st.calib.ready)tr.cells[0].firstChild.textContent=(st.calib.ids?.[i]??"")+" "+st.cn[i];
+     const c = st.calib, sc = tr.querySelector(".s"), oc = tr.querySelector(".o");
+     tr.querySelectorAll("td button").forEach(b => b.disabled = !c.ready || busy || holdBusy || st.held_degrees !== null);
+@@ -248,5 +245,6 @@
+   $("calmsg").textContent = (c.msg || "") + (dirty ? " · 有未保存的零位草稿" : "");
+   ["z-all", "c-reset"].forEach(id => $(id).disabled = !c.ready || locked);
+-  $("z-sel").disabled = !c.ready || !sel || locked;
++  $("z-all").disabled ||= ref==="home";
++  $("z-sel").disabled = ref==="home" || !c.ready || !sel || locked;
+   $("c-save").disabled = !dirty || locked;
+   $("c-go-zero").hidden = !st.hold_available;
+@@ -258,4 +256,5 @@
+   $("pitch").textContent = st.pitch.toFixed(1);
+   $("roll").textContent = st.roll.toFixed(1);
++  $("source-label").textContent = (st.policy==="replay" ? "历史回放" : st.policy==="read_only" ? "实机只读" : "预览") + " · 候选映射 → 作者模型";
+   const s = $("status");
+   const fresh = st.demo || (st.age !== null && st.age < 1.0);
+@@ -276,4 +275,5 @@
+ $("z-all").onclick = () => confirm(ref === "zero" ? "用当前位置更新 15 个关节的粗零位草稿？已做的逐轴调整也会被覆盖。"
+   : "用当前位置更新 15 个关节的站姿角度草稿？请让脚底贴平、躯干水平。") && post("/zero", {ref});
++$("restore-draft").onclick = () => post("/draft");
+ $("c-reset").onclick = () => post("/reset");
+ let busy = false;

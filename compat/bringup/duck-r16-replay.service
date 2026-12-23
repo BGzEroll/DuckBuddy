@@ -1,0 +1,10 @@
+[Unit]
+Description=DuckBuddy recorded data replay only
+[Service]
+WorkingDirectory=%h/r16-ro
+Environment=ORT_DYLIB_PATH=%h/robot/onnxruntime-linux-aarch64-1.28.3/lib/libonnxruntime.so
+ExecStartPre=/usr/bin/sha256sum --check --quiet models.sha256
+ExecStart=%h/r16-ro/robotd --read-only --replay capture.jsonl --shadow --params current/robotd.toml --socket /tmp/robotd.sock
+Restart=no
+NoNewPrivileges=yes
+RuntimeMaxSec=30min

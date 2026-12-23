@@ -1,0 +1,10 @@
+[Unit]
+Description=DuckBuddy r16 Gateway read-only bench (no actuator commands)
+ConditionPathExists=!/run/duckbuddy-enable-motion
+[Service]
+WorkingDirectory=%h/r16-ro
+ExecStart=%h/r16-ro/start.sh
+Restart=no
+RuntimeMaxSec=12min
+TimeoutStopSec=10s
+NoNewPrivileges=yes

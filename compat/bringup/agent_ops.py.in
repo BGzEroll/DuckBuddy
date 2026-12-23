@@ -1,0 +1,125 @@
+# Loaded from the same release as the board daemon.
+from pathlib import Path
+
+sys.path.insert(0, str(Path.home() / "r16-ro"))
+import calibration_store as calibration
+from gateway_bus import Gateway as bus_session, snapshot
+from status import rpc
+
+
+def unit():
+    return "duck-r16-replay" if Ctx.replay else "duck-r16-ro"
+
+
+def op_robotd_start(args):
+    if user_unit(unit(), "is-active").returncode == 0:
+        return dict(ok=True, msg=snapshot()["backend"])
+    if (
+        not Ctx.replay
+        and Path("/dev/shm/duck-policy.transaction").exists()
+        and Path("/dev/shm/duck-policy.transaction").stat().st_size
+    ):
+        raise BusError("未确认交接，不能启动")
+    result = user_unit(unit(), "start")
+    if result.returncode:
+        raise BusError("启动失败，查看单元日志")
+    for _ in range(50):
+        try:
+            status = snapshot()
+            if status["backend"] != (
+                "recording-replay" if Ctx.replay else "gateway-read-only"
+            ):
+                raise BusError("后端不匹配")
+            return dict(ok=True, msg="robotd 已连接 · " + status["backend"])
+        except (OSError, RuntimeError):
+            time.sleep(0.1)
+    raise BusError("没有获得新鲜反馈，不自动重试启动")
+
+
+def op_robotd_stop(args):
+    result = user_unit(unit(), "stop")
+    if result.returncode:
+        raise BusError("未能停止")
+    return dict(ok=True, msg="已停止适配服务。停止进程不代表已卸力")
+
+
+def op_profile(args):
+    p = calibration.read()
+    current = snapshot()["startup"]
+    m = p["mapping"]
+    if (m["id"], m["sign"], m["offset"]) != (
+        current["ids"],
+        current["signs"],
+        current["offsets"],
+    ):
+        raise BusError("标定版本与运行中 robotd 不一致，请重新启动只读服务")
+    if args.get("draft"):
+        d = calibration.read(calibration.preview(Ctx.replay))
+        if d["base"] != p["revision"]:
+            raise BusError("草稿对应旧版本")
+        return d
+    return p
+
+
+def op_save_draft(args):
+    source = snapshot()["backend"]
+    if source != ("recording-replay" if Ctx.replay else "gateway-read-only"):
+        raise BusError("拒绝跨后端保存")
+    data = calibration.draft(
+        args["ids"], args["signs"], args["offsets"], args["base"], replay=Ctx.replay
+    )
+    return dict(revision=data["revision"], offsets=data["mapping"]["offset"])
+
+
+def op_calibration_positions(args):
+    f = snapshot()["frame"]
+    return dict(positions=[f["sample"]["pos"][i] for i in args["indices"]])
+
+
+def op_gateway(args):
+    return snapshot()
+
+
+def hello(args):
+    h = op_hello({"unit": unit()})
+    p = calibration.read()
+    for unit_name in ("padd", "lifed", "voiced", "visiond", "tofd"):
+        if (
+            unit_name not in h["services"]
+            and user_unit("duck-ro-" + unit_name, "is-active").returncode == 0
+        ):
+            h["services"].append(unit_name)
+    h.update(
+        state=p["state"],
+        revision=p["revision"],
+        backend="offline",
+        motion_allowed=False,
+    )
+    try:
+        g = snapshot()
+        h.update(
+            backend=g["backend"],
+            ram_mismatch=g["startup"]["ram_mismatch"],
+            age_us=g["age_us"],
+            health=rpc("robot.health"),
+        )
+    except (OSError, RuntimeError):
+        pass
+    return h
+
+
+def imu(args):
+    d = op_test_imu(args)
+    d["accel_norm"] = math.hypot(*d["accel"])
+    if abs(d["accel_norm"] - 9.80665) > 0.98:
+        d["ok"] = False
+        d["problems"].append("静态加速度模长异常，姿态不可用于上力")
+    return d
+
+
+def tof(args):
+    return op_test_tof({"seconds": args.get("seconds", 2.5)})
+
+
+OPS = {name[3:]: fn for name, fn in globals().items() if name.startswith("op_")}
+OPS.update(hello=hello, test_imu=imu, test_tof=tof)

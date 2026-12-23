@@ -1,0 +1,310 @@
+--- a/robotd/src/main.rs
++++ b/robotd/src/main.rs
+@@ -21,5 +21,8 @@
+ mod chorale;
+ mod control;
++#[allow(dead_code)]
++mod gateway;
+ mod intents;
++mod monitor;
+ mod params;
+ mod soc;
+@@ -42,4 +45,5 @@
+ use duck_control::servo_bus::BusConfig;
+ #[cfg(target_os = "linux")]
++#[cfg(test)]
+ use duck_control::servo_bus::ServoBus;
+ use duck_control::{DEFAULT_POSITION, FakeIo, NUM_JOINTS, Pack};
+@@ -288,4 +292,12 @@
+     #[arg(long)]
+     fake: bool,
++    #[arg(long, conflicts_with = "fake")]
++    read_only: bool,
++    #[arg(long, requires = "read_only")]
++    shadow: bool,
++    #[arg(long, requires = "read_only")]
++    record: Option<PathBuf>,
++    #[arg(long, requires = "read_only")]
++    replay: Option<PathBuf>,
+
+     /// Do not load a policy: run the loop and hold the startup pose.
+@@ -872,6 +884,19 @@
+     }
+
+-    if let Some(Command::Init { duration }) = args.command {
+-        return run_init(&params, duration);
++    if args.command.is_some()
++        || !(args.fake || args.read_only)
++        || (args.read_only && (params.control.hz != 50 || args.port.is_some()))
++    {
++        tracing::error!(
++            "use --fake or --read-only (50 Hz). Standalone init and port override locked"
++        );
++        return ExitCode::FAILURE;
++    }
++    if std::os::unix::net::UnixStream::connect(&args.socket).is_ok() {
++        tracing::error!("robot socket occupied");
++        return ExitCode::FAILURE;
++    }
++    if args.read_only {
++        monitor::Monitor::install(args.record.clone(), args.shadow, args.replay.clone());
+     }
+
+@@ -887,14 +912,6 @@
+     let intents = Arc::new(Intents::new());
+
+-    // The real thing. `setsid` detaches the command from this process's cgroup, so the
+-    // poweroff proceeds while systemd is busy killing robotd itself.
+-    let poweroff: PowerOff = Arc::new(|| {
+-        let result = std::process::Command::new("setsid")
+-            .args(["sh", "-c", "systemctl poweroff"])
+-            .spawn();
+-        if let Err(e) = result {
+-            tracing::error!(error = %e, "cannot power off");
+-        }
+-    });
++    // No physical power management in either bench backend.
++    let poweroff: PowerOff = Arc::new(|| tracing::warn!("poweroff inhibited"));
+
+     let control = match spawn_control_thread(
+@@ -926,4 +943,8 @@
+         }
+         _ = shutdown() => tracing::info!("shutting down"),
++        _ = async {
++            while !control.is_finished() { tokio::time::sleep(Duration::from_millis(100)).await; }
++        } => {code=ExitCode::FAILURE;}
++
+     }
+
+@@ -931,61 +952,15 @@
+     // mid-transaction and leaving a half-written packet on the bus.
+     state.shutdown.store(true, Ordering::Relaxed);
+-    let _ = control.join();
++    if control.join().is_err()
++        || monitor::SESSION
++            .get()
++            .is_some_and(|m| m.failed.load(Ordering::Relaxed))
++    {
++        code = ExitCode::FAILURE;
++    }
+     let _ = std::fs::remove_file(&args.socket);
+     code
+ }
+
+-/// Enable torque and ramp to the home pose.
+-#[cfg(target_os = "linux")]
+-fn run_init(params: &Params, duration: Duration) -> ExitCode {
+-    let config = match bus_config(&params.bus) {
+-        Ok(config) => config,
+-        Err(e) => {
+-            tracing::error!(error = %e, "the [bus] section cannot describe this robot");
+-            return ExitCode::FAILURE;
+-        }
+-    };
+-    let mut io = match ServoBus::open(&params.bus.port, &config) {
+-        Ok(io) => io,
+-        Err(e) => {
+-            tracing::error!(error = %e, port = %params.bus.port, "cannot open the bus");
+-            return ExitCode::FAILURE;
+-        }
+-    };
+-    if let Err(e) = io.check_registers() {
+-        tracing::error!(error = %e, "motor register check failed");
+-        return ExitCode::FAILURE;
+-    }
+-    if let Err(e) = io.set_torque(true) {
+-        tracing::error!(error = %e, "cannot enable torque");
+-        return ExitCode::FAILURE;
+-    }
+-    // Before the ramp, not after: position_p_gain is a RAM register that survives this
+-    // process, so whatever was written last is what the robot stands up with. A previous fall
+-    // leaves `gain_limp` (50) there, and `init` would then take the robot to its home pose at
+-    // a third of the intended stiffness — soft enough to be a fall risk in the one command
+-    // whose whole job is establishing a known state.
+-    //
+-    // `robotd`'s control loop sets its own gain on the first tick, so this only governs the
+-    // ramp and the window before the daemon starts — which is exactly the window where the
+-    // robot is standing up unsupported.
+-    if let Err(e) = io.set_gain(params.policy.gain) {
+-        tracing::error!(error = %e, gain = params.policy.gain, "cannot set the position gain");
+-        return ExitCode::FAILURE;
+-    }
+-    if let Err(e) = io.interpolate_to(&DEFAULT_POSITION, duration, Duration::from_millis(20)) {
+-        tracing::error!(error = %e, "interpolation to the home pose failed");
+-        return ExitCode::FAILURE;
+-    }
+-    tracing::warn!(?duration, "at home pose, torque enabled");
+-    ExitCode::SUCCESS
+-}
+-
+-#[cfg(not(target_os = "linux"))]
+-fn run_init(_params: &Params, _duration: Duration) -> ExitCode {
+-    tracing::error!("init needs a real bus; this build is not on the robot");
+-    ExitCode::FAILURE
+-}
+-
+ /// Start the control loop on its own OS thread, with its own current-thread runtime.
+ ///
+@@ -1033,15 +1008,10 @@
+             }
+
+-            // Waiting, not one shot. `open_bus` verifies motor registers, which means it
+-            // talks to the servos — so on an unpowered board it fails and this used to fall
+-            // straight off the end of the thread. No control loop was ever created, and
+-            // because nothing had been *attempted* the health reason was the bland "control
+-            // loop has not completed a cycle yet", forever, whatever happened to the robot
+-            // afterwards. Retrying the read alone was not enough: execution never got there.
+-            runtime.block_on(async move {
+-                if let Some(io) = open_bus_waiting(&bus, &state).await {
+-                    control_loop(io, state, intents, params, period, poweroff).await;
++            match monitor::Reader::open(&bus) {
++                Ok(io) => {
++                    runtime.block_on(control_loop(io, state, intents, params, period, poweroff))
+                 }
+-            });
++                Err(e) => tracing::error!(%e,"Gateway refused: no automatic retry"),
++            }
+         })
+ }
+@@ -1049,4 +1019,5 @@
+ /// The real bus on the board; a fake elsewhere, so `open_bus_waiting` has one signature.
+ #[cfg(target_os = "linux")]
++#[cfg(test)]
+ type BusIo = ServoBus;
+ #[cfg(not(target_os = "linux"))]
+@@ -1060,4 +1031,5 @@
+ ///
+ /// Returns `None` only if shutdown is requested while waiting.
++#[cfg(test)]
+ async fn open_bus_waiting(bus: &params::Bus, state: &RobotState) -> Option<BusIo> {
+     let mut attempt = 0u32;
+@@ -1086,4 +1058,5 @@
+ /// Open and verify the bus, or explain why not.
+ #[cfg(target_os = "linux")]
++#[cfg(test)]
+ fn open_bus(bus: &params::Bus, attempt: u32) -> Option<BusIo> {
+     // First attempt and every thirtieth — about one line per 30 s while waiting.
+@@ -1313,4 +1286,8 @@
+             }
+             Err(e) => {
++                if monitor::readonly() {
++                    tracing::error!(%e,"Gateway initial read");
++                    return None;
++                }
+                 attempt += 1;
+                 // Published before sleeping, so `robot.health` can name the cause on the
+@@ -1485,8 +1462,15 @@
+         joints = NUM_JOINTS,
+         hz = 1.0 / period.as_secs_f64(),
+-        driving = controller.is_some(),
++        policy_loaded = controller.is_some(),
+         "control loop running"
+     );
+
++    let mut trace = match monitor::Trace::new(hold) {
++        Ok(v) => v,
++        Err(e) => {
++            tracing::error!(%e,"cannot create trace");
++            return;
++        }
++    };
+     let mut ticker = tokio::time::interval(period);
+     // `Skip`, not `Burst` and not `Delay`.
+@@ -1700,4 +1684,5 @@
+     }
+
++    let mut late_completions = 0;
+     while !state.shutdown.load(Ordering::Relaxed) {
+         ticker.tick().await;
+@@ -1710,4 +1695,19 @@
+             }
+             Err(e) => {
++                if let Some(m) = monitor::SESSION.get() {
++                    if matches!(&e, duck_control::IoError::Bus(reason) if reason=="late completed exchange")
++                        && late_completions == 0
++                    {
++                        late_completions += 1;
++                        state.missed.fetch_add(1, Ordering::Relaxed);
++                        tracing::warn!(
++                            "discarded late completed exchange, skip inference and wait for next tick"
++                        );
++                        continue;
++                    }
++                    m.failed.store(true, Ordering::Relaxed);
++                    tracing::error!(%e,"Gateway stopped; no retry");
++                    return;
++                }
+                 let n = state.consecutive_errors.fetch_add(1, Ordering::Relaxed) + 1;
+                 // One dropped transaction is ordinary on a serial bus; a run of them is not.
+@@ -2926,5 +2926,5 @@
+             last_speech = Some(tick_start);
+         }
+-        if mouth_wakes {
++        if !monitor::readonly() && mouth_wakes {
+             let asleep = !driving
+                 || last_speech.is_none_or(|t| tick_start.duration_since(t) > MOUTH_WAKE_HOLD);
+@@ -2942,9 +2942,26 @@
+
+         let write_start = Instant::now();
+-        match safety.apply(targets, hold, gain) {
+-            Ok(applied) => limits.extend(applied.limits),
+-            Err(e) => tracing::warn!(error = %e, "bus write failed"),
++        if monitor::readonly() {
++            if let Err(e) = trace.tick(
++                fresh.as_ref().unwrap(),
++                controller.as_mut(),
++                safety.imu_ready(),
++                safety.fallen(),
++                thermal.walk_blocked(),
++            ) {
++                tracing::error!(%e,"read-only trace stopped");
++                return;
++            }
++        } else {
++            match safety.apply(targets, hold, gain) {
++                Ok(applied) => limits.extend(applied.limits),
++                Err(e) => tracing::warn!(error = %e, "bus write failed"),
++            }
+         }
+-        let write_ms = write_start.elapsed().as_secs_f64() * 1e3;
++        let write_ms = if monitor::readonly() {
++            0.0
++        } else {
++            write_start.elapsed().as_secs_f64() * 1e3
++        };
+         for (worst, ms) in worst_ms.iter_mut().zip([read_ms, step_ms, write_ms]) {
+             *worst = worst.max(ms);
+@@ -2965,5 +2982,11 @@
+                 },
+                 head: command.head,
+-                policy: policy_label.to_owned(),
++                policy: if monitor::SESSION.get().is_some_and(|m| m.replay.is_some()) {
++                    "replay".to_owned()
++                } else if monitor::readonly() {
++                    "read_only".to_owned()
++                } else {
++                    policy_label.to_owned()
++                },
+                 safety: proto::SafetyState {
+                     fallen: safety.fallen(),
+@@ -2971,5 +2994,5 @@
+                     // in exactly one place, the limp-fall sequence riding a fall down. A
+                     // bare fall verdict is a report, not a state.
+-                    limp: matches!(limp_fall, LimpFall::Limp { .. }),
++                    limp: monitor::readonly() || matches!(limp_fall, LimpFall::Limp { .. }),
+                     gravity: sensors.imu.gravity,
+                     gain: safety.gain(),
+@@ -3486,5 +3509,13 @@
+         };
+
++        if let Some(m) = monitor::SESSION.get()
++            && let Some(res) = m.rpc(&request)
++        {
++            if request.id.is_some() {
++                write_line(&mut write_half, &res).await?;
++            }
++            continue;
++        }
+         let call = request.as_call();
+
+         // Notifications get no reply, per the spec. Continuous intents arrive this way —
