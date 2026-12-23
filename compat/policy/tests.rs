@@ -1,0 +1,244 @@
+use super::*;
+
+fn mapping() -> Map {
+    toml::from_str(include_str!("mapping.toml")).unwrap()
+}
+fn gateway() -> GatewayIo {
+    GatewayIo::new(mapping().config().unwrap(), None)
+}
+
+#[test]
+fn no_writer_or_stale_cache() {
+    let mut io = gateway();
+    assert!(io.write(&JointTargets::new(DEFAULT_POSITION)).is_err());
+    assert!(io.set_limp([true; N]).is_err());
+    assert!(io.set_gain(200).is_err());
+    for on in [true, false] {
+        assert!(io.set_torque(on).is_err())
+    }
+    assert!(io.slow_sensors().is_err());
+    for i in 1..=25 {
+        io.accept(synthetic(i, &io.config)).unwrap();
+        io.read().unwrap();
+        assert_eq!(io.imu_ready(), i >= 25);
+        assert!(io.read().is_err());
+    }
+    assert_eq!(io.slow_sensors().unwrap().volts, 7.5);
+    assert!(io.accept(synthetic(25, &io.config)).is_err());
+    assert!(!io.imu_ready());
+    assert_eq!(io.imu_stale().run, 1);
+}
+
+#[test]
+fn map_errors_and_round_trip() {
+    let mut m = mapping();
+    m.id[1] = m.id[0];
+    assert!(m.config().is_err());
+    let mut m = mapping();
+    m.joint.swap(0, 1);
+    assert!(m.config().is_err());
+    let mut m = mapping();
+    m.sign[4] = 0;
+    assert!(m.config().is_err());
+    let io = gateway();
+    for k in 0..4096 {
+        let q = from_fn(|j| counts_to_rad(k, io.config.signs[j], io.config.offsets[j]));
+        assert_eq!(io.counts(q).unwrap(), [k; N]);
+    }
+    assert_eq!(io.config.goal_block(2048), [0, 8, 208, 7, 250, 0]);
+    assert_eq!(kp_for_gain(50, 10), 3);
+    assert_eq!(kp_for_gain(200, 8), 8);
+    assert_eq!(DRIVEN, 0x7dff);
+}
+#[test]
+fn reject_missing_expired_and_broken() {
+    for i in 0..11 {
+        let mut io = gateway();
+        let a = synthetic(1, &io.config);
+        let mut b = synthetic(2, &io.config);
+        io.accept(a).unwrap();
+        io.read().unwrap();
+        match i {
+            0 => b.updated = 0x7ffe,
+            1 => b.imu_seq[0] = a.imu_seq[0],
+            2 => b.ticks[1] = a.ticks[1],
+            3 => b.seq += 1,
+            4 => b.published[0] = 0,
+            5 => b.slow[5] = b.granted.wrapping_sub(200_000),
+            6 => b.pos[0] = 4096,
+            7 => b.gyro[0] = f32::NAN,
+            8 => b.q = [0.; 4],
+            9 => b.written = 2,
+            _ => b.dt[1] = 0.,
+        }
+        assert!(io.accept(b).and_then(|_| io.read()).is_err(), "fault {i}");
+    }
+}
+#[test]
+fn wrap_and_velocity_delay() {
+    let mut io = gateway();
+    let mut a = synthetic(1, &io.config);
+    a.granted = u32::MAX - 5000;
+    a.fast = [a.granted + 3000; N];
+    a.slow = a.fast;
+    a.published = [a.granted + 2600; 2];
+    a.imu_seq = [u32::MAX; 2];
+    a.seq = u32::MAX;
+    let mut b = synthetic(2, &io.config);
+    b.seq = 0;
+    b.imu_seq = [0, 1];
+    io.accept(a).unwrap();
+    let v = io.read().unwrap().velocities;
+    io.accept(b).unwrap();
+    assert_eq!(io.read().unwrap().velocities, v);
+    let mut c = synthetic(12, &io.config);
+    c.seq = 1;
+    c.speed = [9; N];
+    io.accept(c).unwrap();
+    assert_eq!(
+        io.read().unwrap().velocities[0],
+        -9. * RAD_PER_SEC_PER_COUNT
+    );
+}
+#[test]
+fn sflp_against_original_block() {
+    use duck_control::imu::SflpDecoder;
+    let mount = gateway().config.imu_mount;
+    for median in [true, false] {
+        let mut a = SflpDecoder::new(mount).with_median(median);
+        let mut b = SflpDecoder::new(mount).with_median(median);
+        for j in 0..36 {
+            let mut raw = [0u8; 12];
+            raw[0] = 2;
+            raw[6 + (j % 3) * 2 + 1] = 0x38; // binary16 0.5
+            let mut q = [0.; 4];
+            q[0] = 0.75f32.sqrt();
+            q[1 + j % 3] = 0.5;
+            let r = a.decode(&raw);
+            let s = b
+                .gateway(q, [0.035f32.to_radians(), 0., 0.], [0.; 3], [0.; 3])
+                .unwrap();
+            assert_eq!(a.ready(), b.ready());
+            for k in 0..3 {
+                assert!((r.gravity[k] - s.gravity[k]).abs() < 1e-6);
+                assert!((r.gyro[k] - s.gyro[k]).abs() < 1e-9);
+            }
+        }
+    }
+}
+#[test]
+fn refuse_nonfinite_and_limit() {
+    let mut gate = Safety::new(FakeIo::new(), SafetyConfig::default());
+    for bad in [f64::NAN, f64::INFINITY] {
+        assert!(gateway().counts([bad; N]).is_err());
+        assert!(
+            gate.apply([bad; N], DEFAULT_POSITION, 200)
+                .unwrap()
+                .limited_by(Limit::NotFinite)
+        );
+        assert_eq!(gate.virtual_output().unwrap().positions, DEFAULT_POSITION);
+    }
+    assert!(
+        gate.apply([12.; N], DEFAULT_POSITION, 200)
+            .unwrap()
+            .limited_by(Limit::Range)
+    );
+}
+
+#[test]
+fn same_as_upstream() -> Result<()> {
+    let run = |input: Vec<Sample>| -> Result<()> {
+        let (policy, p) = bundle()?;
+        let mut traced = controller!(control, policy, p);
+        let mut original = controller!(original, bundle()?.0, p);
+
+        let mut independent = bundle()?.0;
+        let mut io = gateway();
+        let mut last = [0.; 14];
+        let mut n = 0;
+        for s in input {
+            io.accept(s)?;
+            if s.ticket != 0 && s.tick % 2 == 1 {
+                continue;
+            }
+            let sensors = io.read()?;
+            if !io.imu_ready() {
+                continue;
+            }
+            let (mut cmd, pose) = command("sweep", n);
+            if pose {
+                cmd.twist = [0.; 3];
+            }
+            let step = traced.step(&sensors, &cmd, pose, 0.02, 1.)?;
+            let orig = original.step(&sensors, &cmd, pose, 0.02, 1.)?;
+            assert_eq!(
+                (step.label, step.targets, step.gain),
+                (orig.label, orig.targets, orig.gain)
+            );
+            let obs = Observation::build(
+                &sensors.imu,
+                &sensors.positions,
+                &sensors.velocities,
+                &DEFAULT_POSITION,
+                &last,
+                &cmd,
+            );
+            assert_eq!(step.obs.as_slice(), obs.as_slice());
+            last = independent.infer(
+                &obs,
+                if orig.label == "stand" {
+                    Net::Stand
+                } else {
+                    Net::Walk
+                },
+            )?;
+            assert_eq!(step.raw, last);
+            n += 1;
+        }
+        assert!(n > 0);
+        Ok(())
+    };
+    let cfg = mapping().config()?;
+    run((1..=824).map(|i| synthetic(i, &cfg)).collect())?;
+    for path in std::env::split_paths(
+        &std::env::var_os("POLICY_SAMPLES").ok_or("set POLICY_SAMPLES to unpacked evidence")?,
+    ) {
+        run(BufReader::new(File::open(path)?)
+            .lines()
+            .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
+            .collect())?;
+    }
+    Ok(())
+}
+
+#[test]
+fn startup_gates() {
+    assert!(ramp_refusal(&DEFAULT_POSITION).is_none());
+    let mut angled = DEFAULT_POSITION;
+    angled[9] += 101f64.to_radians();
+    assert!(ramp_refusal(&angled).is_some());
+    assert!(judge_pack(7.4, &[2], 8.4).problem.is_none());
+    assert!(judge_pack(11.1, &[2], 8.4).problem.is_some());
+}
+#[test]
+fn invalid_model_and_action() -> Result<()> {
+    let (p, tuning) = bundle()?;
+    let mut ctrl = controller!(control, p, tuning);
+    let mut s = ctrl.step(&Sensors::default(), &Command::default(), false, 0.02, 1.)?;
+    s.raw[0] = f32::NAN;
+    assert!(finite(&s).is_err());
+    s.raw[0] = f32::INFINITY;
+    assert!(finite(&s).is_err());
+    let paths = PolicyPaths {
+        walk: "Cargo.toml".into(),
+        stand: None,
+        sitstand: None,
+        lie: None,
+        kick_left: None,
+        kick_right: None,
+        roulade: None,
+        ground_pick: None,
+    };
+    assert!(Policy::load(&paths, DEFAULT_STANDING_THRESHOLD).is_err());
+    Ok(())
+}

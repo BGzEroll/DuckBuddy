@@ -1,0 +1,25 @@
+[package]
+name = "policy-shadow"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+duck-control = {path="../../build/policy-r16/duck-control"}
+robotd-params = {path="../../build/policy-r16/robotd-params"}
+libc = "0.2"
+serde = {version="1", features=["derive"]}
+serde_json = {version="1", features=["float_roundtrip"]}
+toml = "0.9"
+sha2 = "0.11"
+
+[build-dependencies]
+cc = "1"
+
+[[bin]]
+name = "policy-shadow"
+path = "main.rs"
+
+[lib]
+name = "gateway_io"
+path = "gateway.rs"

@@ -1,0 +1,112 @@
+--- a/duck-control/src/imu.rs
++++ b/duck-control/src/imu.rs
+@@ -0,0 +1 @@
++// Modified for DuckBuddy Gateway experimental (r16).
+@@ -151,0 +153,30 @@
++        self.filtered(gyro)
++    }
++
++    // SFLP sensor -> reference, Hamilton [w,x,y,z]. Gravity in the PDB is
++    // specific force, not the policy observation. Keep r16's inverse projection.
++    pub fn gateway(
++        &mut self,
++        q: [f32; 4],
++        gyro: [f32; 3],
++        accel: [f32; 3],
++        gravity: [f32; 3],
++    ) -> Option<ImuData> {
++        let q = q.map(f64::from);
++        let norm = q.iter().map(|x| x * x).sum::<f64>().sqrt();
++        if !(0.98..=1.02).contains(&norm)
++            || !gyro
++                .iter()
++                .chain(&accel)
++                .chain(&gravity)
++                .all(|v| v.is_finite())
++        {
++            return None;
++        }
++        let [w, x, y, z] = self.mount;
++        self.last_quat = mul(q.map(|v| v / norm), [w, -x, -y, -z]);
++        self.quat_samples = self.quat_samples.saturating_add(1);
++        Some(self.filtered(rotate(self.mount, gyro.map(f64::from))))
++    }
++
++    fn filtered(&mut self, gyro: [f64; 3]) -> ImuData {
+@@ -369,0 +401,25 @@
++    #[test]
++    fn gateway_upright_and_tilt() {
++        let mount = mount_from_axes("y,x,-z").unwrap();
++        let mut d = SflpDecoder::new(mount).with_median(false);
++        let q = mount.map(|v| -1.001 * v as f32);
++        assert!(d.gateway([0.; 4], [0.; 3], [0.; 3], [0.; 3]).is_none());
++        for i in 1..=25 {
++            let s = d
++                .gateway(q, [1., 2., 3.], [0.; 3], [0., 0., -9.81])
++                .unwrap();
++            assert_eq!(d.ready(), i >= 25);
++            for (a, b) in s.gyro.into_iter().zip([2., 1., -3.]) {
++                assert!((a - b).abs() < 1e-6)
++            }
++            assert!((s.quat[0].abs() - 1.).abs() < 1e-6);
++            assert!((s.gravity[2] + 1.).abs() < 1e-6);
++        }
++        let h = std::f64::consts::FRAC_1_SQRT_2;
++        let q = mul([h, 0., h, 0.], mount);
++        let s = d
++            .gateway(q.map(|v| v as f32), [0.; 3], [0.; 3], [0.; 3])
++            .unwrap();
++        assert!((s.gravity[0] - 1.).abs() < 1e-6);
++    }
++
+--- a/duck-control/src/feetech.rs
++++ b/duck-control/src/feetech.rs
+@@ -95 +95 @@
+-const RAD_PER_SEC_PER_COUNT: f64 = 0.732 * 2.0 * PI / 60.0;
++pub const RAD_PER_SEC_PER_COUNT: f64 = 0.732 * 2.0 * PI / 60.0;
+@@ -219 +219 @@
+-    fn goal_block(&self, counts: u16) -> Vec<u8> {
++    pub fn goal_block(&self, counts: u16) -> Vec<u8> {
+@@ -254 +254 @@
+-fn counts_to_rad(raw: u16, sign: i8, offset: i16) -> f64 {
++pub fn counts_to_rad(raw: u16, sign: i8, offset: i16) -> f64 {
+@@ -262 +262 @@
+-fn rad_to_counts(rad: f64, sign: i8, offset: i16) -> u16 {
++pub fn rad_to_counts(rad: f64, sign: i8, offset: i16) -> u16 {
+@@ -269 +269 @@
+-fn kp_for_gain(kp: u16, running: u8) -> u8 {
++pub fn kp_for_gain(kp: u16, running: u8) -> u8 {
+--- a/duck-control/src/safety.rs
++++ b/duck-control/src/safety.rs
+@@ -605,0 +606,7 @@
++
++// Isolated policy trace. This accessor only exists for the simulator.
++impl Safety<crate::FakeIo> {
++    pub fn virtual_output(&self) -> Option<crate::JointTargets> {
++        self.io.last_written
++    }
++}
+--- a/robotd/src/control.rs
++++ b/robotd/src/control.rs
+@@ -156,0 +157,6 @@
++    pub obs: [f32; 61],
++    pub raw: [f32; 14],
++    pub unfiltered: [f64; NUM_JOINTS],
++    pub stage_ns: [u64; 3],
++    pub scale: f64,
++    pub settle: Option<f64>,
+@@ -532,0 +539 @@
++        let t0 = std::time::Instant::now();
+@@ -541,0 +549 @@
++        let t1 = std::time::Instant::now();
+@@ -542,0 +551 @@
++        let t2 = std::time::Instant::now();
+@@ -596,0 +606 @@
++        let unfiltered = targets;
+@@ -676,0 +687,6 @@
++            obs: observation.as_slice().try_into().unwrap(),
++            raw: action,
++            unfiltered,
++            scale,
++            settle: self.walk_settle,
++            stage_ns: [(t1-t0).as_nanos() as u64,(t2-t1).as_nanos() as u64,t2.elapsed().as_nanos() as u64],
