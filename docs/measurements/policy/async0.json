@@ -1,0 +1,958 @@
+{
+  "mode": "async",
+  "command": "sweep",
+  "io_count": 26,
+  "policy_count": 0,
+  "labels": {},
+  "conclusions": {
+    "runtime": "NOT_TESTED",
+    "startup": "FAIL",
+    "motion": "FAIL"
+  },
+  "checks": {
+    "completed": "FAIL",
+    "imu_math": "NOT_TESTED",
+    "obs61": "NOT_TESTED",
+    "onnx": "NOT_TESTED",
+    "virtual_conversion": "NOT_TESTED",
+    "virtual_excursions": "NOT_TESTED",
+    "safety_monitor": "NOT_TESTED",
+    "mapping_table": "PASS",
+    "physical_id": "NOT_TESTED",
+    "physical_zero": "NOT_TESTED",
+    "physical_direction": "NOT_TESTED",
+    "physical_limits": "NOT_TESTED",
+    "dynamic_imu": "NOT_TESTED",
+    "current_scale": "NOT_TESTED",
+    "loaded_dynamics": "NOT_TESTED",
+    "real_writes": "NOT_TESTED",
+    "homing": "NOT_TESTED",
+    "closed_loop": "NOT_TESTED",
+    "pdb_info": "PASS",
+    "handover": "NOT_TESTED",
+    "firmware_binary": "NOT_TESTED",
+    "virtual_mask_and_write_feedback": "PASS",
+    "author_battery": "NOT_TESTED",
+    "torque_off": "NOT_TESTED",
+    "readonly_frames": "PASS",
+    "discovery": "PASS",
+    "gateway_mode": "PASS",
+    "stock_bus": "FAIL",
+    "actuator_ram": "FAIL",
+    "home_100deg": "FAIL",
+    "author_pose": "FAIL",
+    "supply": "PASS",
+    "protection": "PASS",
+    "imu_mount": "NOT_TESTED",
+    "static_accel": "FAIL",
+    "freshness": "PASS",
+    "io": "FAIL",
+    "policy_50hz": "FAIL"
+  },
+  "errors": {
+    "io_deadline": 1,
+    "written": 0,
+    "mask": 0,
+    "servo": 0,
+    "battery": 0,
+    "sequence": 0,
+    "encoder_wrap": 0
+  },
+  "joints": [
+    {
+      "id": 10,
+      "joint": "left_hip_yaw",
+      "cad": "left_yaw",
+      "firmware": [
+        3,
+        46
+      ],
+      "model": 7946,
+      "baud": 0,
+      "level": 1,
+      "mode": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "accel": 0,
+      "lock": 1,
+      "torque": 0,
+      "queued": 0,
+      "status": 0,
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "limit": 500,
+        "speed": 0,
+        "reg48": 1000
+      },
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "limit": 2000,
+        "speed": 250,
+        "reg48": 1000
+      },
+      "diff": [
+        "kp",
+        "kd",
+        "limit",
+        "speed"
+      ],
+      "center_candidate": 2048,
+      "sign_candidate": -1,
+      "measured": 2113,
+      "rad_candidate": -0.09970875121256667,
+      "home": 0.0,
+      "off_deg": -5.712890625,
+      "within_author": true,
+      "physical_limits": null,
+      "calibration": "NOT_TESTED"
+    },
+    {
+      "id": 11,
+      "joint": "left_hip_roll",
+      "cad": "left_roll",
+      "firmware": [
+        3,
+        46
+      ],
+      "model": 7946,
+      "baud": 0,
+      "level": 1,
+      "mode": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "accel": 0,
+      "lock": 1,
+      "torque": 0,
+      "queued": 0,
+      "status": 0,
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "limit": 500,
+        "speed": 0,
+        "reg48": 1000
+      },
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "limit": 2000,
+        "speed": 250,
+        "reg48": 1000
+      },
+      "diff": [
+        "kp",
+        "kd",
+        "limit",
+        "speed"
+      ],
+      "center_candidate": 2048,
+      "sign_candidate": -1,
+      "measured": 3957,
+      "rad_candidate": -2.9283693240736888,
+      "home": -0.0873,
+      "off_deg": -162.7812815735079,
+      "within_author": false,
+      "physical_limits": null,
+      "calibration": "NOT_TESTED"
+    },
+    {
+      "id": 12,
+      "joint": "left_hip_pitch",
+      "cad": "left_pitch",
+      "firmware": [
+        3,
+        46
+      ],
+      "model": 7946,
+      "baud": 0,
+      "level": 1,
+      "mode": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "accel": 0,
+      "lock": 1,
+      "torque": 0,
+      "queued": 0,
+      "status": 0,
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "limit": 500,
+        "speed": 0,
+        "reg48": 1000
+      },
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "limit": 2000,
+        "speed": 250,
+        "reg48": 1000
+      },
+      "diff": [
+        "kp",
+        "kd",
+        "limit",
+        "speed"
+      ],
+      "center_candidate": 2048,
+      "sign_candidate": -1,
+      "measured": 3114,
+      "rad_candidate": -1.6352235198860934,
+      "home": -0.4579,
+      "off_deg": -67.4556688109596,
+      "within_author": false,
+      "physical_limits": null,
+      "calibration": "NOT_TESTED"
+    },
+    {
+      "id": 13,
+      "joint": "left_knee",
+      "cad": "left_knee",
+      "firmware": [
+        3,
+        46
+      ],
+      "model": 7946,
+      "baud": 0,
+      "level": 1,
+      "mode": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "accel": 0,
+      "lock": 1,
+      "torque": 0,
+      "queued": 0,
+      "status": 0,
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "limit": 500,
+        "speed": 0,
+        "reg48": 1000
+      },
+      "expected": {
+        "kp": 10,
+        "kd": 0,
+        "limit": 2000,
+        "speed": 250,
+        "reg48": 1000
+      },
+      "diff": [
+        "kp",
+        "kd",
+        "limit",
+        "speed"
+      ],
+      "center_candidate": 2048,
+      "sign_candidate": -1,
+      "measured": 2289,
+      "rad_candidate": -0.36968936988043954,
+      "home": -0.0049,
+      "off_deg": -20.900891305385898,
+      "within_author": true,
+      "physical_limits": null,
+      "calibration": "NOT_TESTED"
+    },
+    {
+      "id": 14,
+      "joint": "left_ankle",
+      "cad": "left_ankle",
+      "firmware": [
+        3,
+        46
+      ],
+      "model": 7946,
+      "baud": 0,
+      "level": 1,
+      "mode": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "accel": 0,
+      "lock": 1,
+      "torque": 0,
+      "queued": 0,
+      "status": 0,
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "limit": 500,
+        "speed": 0,
+        "reg48": 1000
+      },
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "limit": 2000,
+        "speed": 250,
+        "reg48": 1000
+      },
+      "diff": [
+        "kp",
+        "kd",
+        "limit",
+        "speed"
+      ],
+      "center_candidate": 2048,
+      "sign_candidate": -1,
+      "measured": 1633,
+      "rad_candidate": 0.6366020269725411,
+      "home": 0.453,
+      "off_deg": 10.519621255573707,
+      "within_author": true,
+      "physical_limits": null,
+      "calibration": "NOT_TESTED"
+    },
+    {
+      "id": 20,
+      "joint": "neck_pitch",
+      "cad": "neck",
+      "firmware": [
+        3,
+        46
+      ],
+      "model": 7946,
+      "baud": 0,
+      "level": 1,
+      "mode": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "accel": 0,
+      "lock": 1,
+      "torque": 0,
+      "queued": 0,
+      "status": 0,
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "limit": 500,
+        "speed": 0,
+        "reg48": 1000
+      },
+      "expected": {
+        "kp": 10,
+        "kd": 0,
+        "limit": 2000,
+        "speed": 250,
+        "reg48": 1000
+      },
+      "diff": [
+        "kp",
+        "kd",
+        "limit",
+        "speed"
+      ],
+      "center_candidate": 2048,
+      "sign_candidate": -1,
+      "measured": 3242,
+      "rad_candidate": -1.8315730607354554,
+      "home": 0.3491,
+      "off_deg": -124.94336287801703,
+      "within_author": false,
+      "physical_limits": null,
+      "calibration": "NOT_TESTED"
+    },
+    {
+      "id": 21,
+      "joint": "head_pitch",
+      "cad": "nod",
+      "firmware": [
+        3,
+        46
+      ],
+      "model": 7946,
+      "baud": 0,
+      "level": 1,
+      "mode": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "accel": 0,
+      "lock": 1,
+      "torque": 0,
+      "queued": 0,
+      "status": 0,
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "limit": 500,
+        "speed": 0,
+        "reg48": 1000
+      },
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "limit": 2000,
+        "speed": 250,
+        "reg48": 1000
+      },
+      "diff": [
+        "kp",
+        "kd",
+        "limit",
+        "speed"
+      ],
+      "center_candidate": 2048,
+      "sign_candidate": -1,
+      "measured": 3289,
+      "rad_candidate": -1.9036701577660806,
+      "home": 0.3491,
+      "off_deg": -129.07422225301704,
+      "within_author": false,
+      "physical_limits": null,
+      "calibration": "NOT_TESTED"
+    },
+    {
+      "id": 22,
+      "joint": "head_yaw",
+      "cad": "pan",
+      "firmware": [
+        3,
+        46
+      ],
+      "model": 7946,
+      "baud": 0,
+      "level": 1,
+      "mode": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "accel": 0,
+      "lock": 1,
+      "torque": 0,
+      "queued": 0,
+      "status": 0,
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "limit": 500,
+        "speed": 0,
+        "reg48": 1000
+      },
+      "expected": {
+        "kp": 5,
+        "kd": 0,
+        "limit": 2000,
+        "speed": 250,
+        "reg48": 1000
+      },
+      "diff": [
+        "kp",
+        "kd",
+        "limit",
+        "speed"
+      ],
+      "center_candidate": 2048,
+      "sign_candidate": -1,
+      "measured": 2337,
+      "rad_candidate": -0.4433204476989503,
+      "home": 0.0,
+      "off_deg": -25.400390625,
+      "within_author": true,
+      "physical_limits": null,
+      "calibration": "NOT_TESTED"
+    },
+    {
+      "id": 23,
+      "joint": "head_roll",
+      "cad": "tilt",
+      "firmware": [
+        3,
+        46
+      ],
+      "model": 7946,
+      "baud": 0,
+      "level": 1,
+      "mode": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "accel": 0,
+      "lock": 1,
+      "torque": 0,
+      "queued": 0,
+      "status": 0,
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "limit": 500,
+        "speed": 0,
+        "reg48": 1000
+      },
+      "expected": {
+        "kp": 5,
+        "kd": 0,
+        "limit": 2000,
+        "speed": 250,
+        "reg48": 1000
+      },
+      "diff": [
+        "kp",
+        "kd",
+        "limit",
+        "speed"
+      ],
+      "center_candidate": 2048,
+      "sign_candidate": 1,
+      "measured": 616,
+      "rad_candidate": -2.1966604882522383,
+      "home": 0.0,
+      "off_deg": -125.859375,
+      "within_author": false,
+      "physical_limits": null,
+      "calibration": "NOT_TESTED"
+    },
+    {
+      "id": 24,
+      "joint": "mouth",
+      "cad": "beak",
+      "firmware": [
+        3,
+        46
+      ],
+      "model": 7946,
+      "baud": 0,
+      "level": 1,
+      "mode": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "accel": 0,
+      "lock": 1,
+      "torque": 0,
+      "queued": 0,
+      "status": 0,
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "limit": 500,
+        "speed": 0,
+        "reg48": 1000
+      },
+      "expected": {
+        "kp": 5,
+        "kd": 0,
+        "limit": 2000,
+        "speed": 250,
+        "reg48": 1000
+      },
+      "diff": [
+        "kp",
+        "kd",
+        "limit",
+        "speed"
+      ],
+      "center_candidate": 2048,
+      "sign_candidate": -1,
+      "measured": 274,
+      "rad_candidate": 2.7212819177091276,
+      "home": 0.0,
+      "off_deg": 155.91796875,
+      "within_author": false,
+      "physical_limits": null,
+      "calibration": "NOT_TESTED"
+    },
+    {
+      "id": 15,
+      "joint": "right_hip_yaw",
+      "cad": "right_yaw",
+      "firmware": [
+        3,
+        46
+      ],
+      "model": 7946,
+      "baud": 0,
+      "level": 1,
+      "mode": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "accel": 0,
+      "lock": 1,
+      "torque": 0,
+      "queued": 0,
+      "status": 0,
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "limit": 500,
+        "speed": 0,
+        "reg48": 1000
+      },
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "limit": 2000,
+        "speed": 250,
+        "reg48": 1000
+      },
+      "diff": [
+        "kp",
+        "kd",
+        "limit",
+        "speed"
+      ],
+      "center_candidate": 2048,
+      "sign_candidate": -1,
+      "measured": 2267,
+      "rad_candidate": -0.33594179254695544,
+      "home": 0.0,
+      "off_deg": -19.248046875,
+      "within_author": true,
+      "physical_limits": null,
+      "calibration": "NOT_TESTED"
+    },
+    {
+      "id": 16,
+      "joint": "right_hip_roll",
+      "cad": "right_roll",
+      "firmware": [
+        3,
+        46
+      ],
+      "model": 7946,
+      "baud": 0,
+      "level": 1,
+      "mode": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "accel": 0,
+      "lock": 1,
+      "torque": 0,
+      "queued": 0,
+      "status": 0,
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "limit": 500,
+        "speed": 0,
+        "reg48": 1000
+      },
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "limit": 2000,
+        "speed": 250,
+        "reg48": 1000
+      },
+      "diff": [
+        "kp",
+        "kd",
+        "limit",
+        "speed"
+      ],
+      "center_candidate": 2048,
+      "sign_candidate": -1,
+      "measured": 205,
+      "rad_candidate": 2.8271265920732365,
+      "home": 0.0873,
+      "off_deg": 156.9805003235079,
+      "within_author": false,
+      "physical_limits": null,
+      "calibration": "NOT_TESTED"
+    },
+    {
+      "id": 17,
+      "joint": "right_hip_pitch",
+      "cad": "right_pitch",
+      "firmware": [
+        3,
+        46
+      ],
+      "model": 7946,
+      "baud": 0,
+      "level": 1,
+      "mode": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "accel": 0,
+      "lock": 1,
+      "torque": 0,
+      "queued": 0,
+      "status": 0,
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "limit": 500,
+        "speed": 0,
+        "reg48": 1000
+      },
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "limit": 2000,
+        "speed": 250,
+        "reg48": 1000
+      },
+      "diff": [
+        "kp",
+        "kd",
+        "limit",
+        "speed"
+      ],
+      "center_candidate": 2048,
+      "sign_candidate": -1,
+      "measured": 3905,
+      "rad_candidate": -2.8486023231036355,
+      "home": 0.4579,
+      "off_deg": -189.44862806404038,
+      "within_author": false,
+      "physical_limits": null,
+      "calibration": "NOT_TESTED"
+    },
+    {
+      "id": 18,
+      "joint": "right_knee",
+      "cad": "right_knee",
+      "firmware": [
+        3,
+        46
+      ],
+      "model": 7946,
+      "baud": 0,
+      "level": 1,
+      "mode": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "accel": 0,
+      "lock": 1,
+      "torque": 0,
+      "queued": 0,
+      "status": 0,
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "limit": 500,
+        "speed": 0,
+        "reg48": 1000
+      },
+      "expected": {
+        "kp": 10,
+        "kd": 0,
+        "limit": 2000,
+        "speed": 250,
+        "reg48": 1000
+      },
+      "diff": [
+        "kp",
+        "kd",
+        "limit",
+        "speed"
+      ],
+      "center_candidate": 2048,
+      "sign_candidate": -1,
+      "measured": 3979,
+      "rad_candidate": -2.9621169014071733,
+      "home": 0.0049,
+      "off_deg": -169.99754619461413,
+      "within_author": false,
+      "physical_limits": null,
+      "calibration": "NOT_TESTED"
+    },
+    {
+      "id": 19,
+      "joint": "right_ankle",
+      "cad": "right_ankle",
+      "firmware": [
+        3,
+        46
+      ],
+      "model": 7946,
+      "baud": 0,
+      "level": 1,
+      "mode": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "accel": 0,
+      "lock": 1,
+      "torque": 0,
+      "queued": 0,
+      "status": 0,
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "limit": 500,
+        "speed": 0,
+        "reg48": 1000
+      },
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "limit": 2000,
+        "speed": 250,
+        "reg48": 1000
+      },
+      "diff": [
+        "kp",
+        "kd",
+        "limit",
+        "speed"
+      ],
+      "center_candidate": 2048,
+      "sign_candidate": -1,
+      "measured": 3817,
+      "rad_candidate": -2.713612013769699,
+      "home": -0.453,
+      "off_deg": -129.5235275055737,
+      "within_author": false,
+      "physical_limits": null,
+      "calibration": "NOT_TESTED"
+    }
+  ],
+  "load_warmup_ms": 91.669185,
+  "resources": {},
+  "metrics": {
+    "io_us": {
+      "mean": 7436.43288,
+      "p50": 7216.307,
+      "p95": 9797.461,
+      "p99": 9852.307,
+      "max": 9852.307,
+      "min": 7157.884
+    },
+    "start_late_us": {
+      "mean": 423.56915,
+      "p50": 66.269,
+      "p95": 1866.5,
+      "p99": 3894.423,
+      "max": 3894.423,
+      "min": 55.73
+    },
+    "max_servo_C": {
+      "mean": 32.0,
+      "p50": 32,
+      "p95": 32,
+      "p99": 32,
+      "max": 32,
+      "min": 32
+    },
+    "mean_voltage_V": {
+      "mean": 7.3341,
+      "p50": 7.33333,
+      "p95": 7.34,
+      "p99": 7.34,
+      "max": 7.34,
+      "min": 7.33333
+    },
+    "servo_span_us": {
+      "mean": 2494.80769,
+      "p50": 2495,
+      "p95": 2503,
+      "p99": 2504,
+      "max": 2504,
+      "min": 2487
+    },
+    "slow_age_us": {
+      "mean": 64432.88462,
+      "p50": 69435,
+      "p95": 73317,
+      "p99": 80442,
+      "max": 80442,
+      "min": 23683
+    },
+    "accel_norm": {
+      "mean": 3.64745,
+      "p50": 3.64316,
+      "p95": 3.68844,
+      "p99": 3.69848,
+      "max": 3.69848,
+      "min": 3.60514
+    },
+    "accel_z": {
+      "mean": -3.48404,
+      "p50": -3.48156,
+      "p95": -3.44806,
+      "p99": -3.44088,
+      "max": -3.44088,
+      "min": -3.53898
+    },
+    "pdb_gravity_norm": {
+      "mean": 9.81579,
+      "p50": 9.81579,
+      "p95": 9.81579,
+      "p99": 9.81579,
+      "max": 9.81579,
+      "min": 9.81579
+    },
+    "gyro_norm": {
+      "mean": 0.01615,
+      "p50": 0.01567,
+      "p95": 0.01862,
+      "p99": 0.01913,
+      "max": 0.01913,
+      "min": 0.01362
+    },
+    "bias_residual": {
+      "mean": 0.00303,
+      "p50": 0.00293,
+      "p95": 0.00467,
+      "p99": 0.00495,
+      "max": 0.00495,
+      "min": 0.00146
+    },
+    "quat_norm": {
+      "mean": 1.0,
+      "p50": 1.0,
+      "p95": 1.0,
+      "p99": 1.0,
+      "max": 1.0,
+      "min": 1.0
+    },
+    "axis_age_bound_us": {
+      "mean": 4525.47135,
+      "p50": 4331.692,
+      "p95": 6651.307,
+      "p99": 6661.461,
+      "max": 6661.461,
+      "min": 3794.307
+    },
+    "fusion_age_bound_us": {
+      "mean": 4788.70212,
+      "p50": 4632.961,
+      "p95": 6936.461,
+      "p99": 7082.307,
+      "max": 7082.307,
+      "min": 3993.73
+    },
+    "io_jitter_abs_us": {
+      "mean": 524.19412,
+      "p50": 23.188,
+      "p95": 1809.06,
+      "p99": 3833.97,
+      "max": 3833.97,
+      "min": 0.091
+    }
+  },
+  "io_hz": 99.19372837891662,
+  "failure": {
+    "error": "Bus(\"Broken pipe (os error 32)\")",
+    "handover": "marker empty, torque rechecked by a subsequent scan",
+    "scheduler": "CPU6 normal, Periodic CPU7 normal"
+  }
+}

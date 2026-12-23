@@ -1,0 +1,221 @@
+{
+  "mode": "synthetic",
+  "command": "skills",
+  "io_count": 524,
+  "policy_count": 500,
+  "labels": {
+    "sit": 60,
+    "rise": 50,
+    "stand": 100,
+    "ground_pick": 140,
+    "roulade": 150
+  },
+  "conclusions": {
+    "runtime": "PASS",
+    "startup": "NOT_TESTED",
+    "motion": "NOT_TESTED"
+  },
+  "checks": {
+    "completed": "PASS",
+    "imu_math": "PASS",
+    "obs61": "PASS",
+    "onnx": "PASS",
+    "virtual_conversion": "PASS",
+    "virtual_excursions": "WARN",
+    "safety_monitor": "PASS",
+    "mapping_table": "PASS",
+    "physical_id": "NOT_TESTED",
+    "physical_zero": "NOT_TESTED",
+    "physical_direction": "NOT_TESTED",
+    "physical_limits": "NOT_TESTED",
+    "dynamic_imu": "NOT_TESTED",
+    "current_scale": "NOT_TESTED",
+    "loaded_dynamics": "NOT_TESTED",
+    "real_writes": "NOT_TESTED",
+    "homing": "NOT_TESTED",
+    "closed_loop": "NOT_TESTED"
+  },
+  "errors": {
+    "io_deadline": 0,
+    "written": 0,
+    "mask": 0,
+    "servo": 0,
+    "battery": 0,
+    "sequence": 0,
+    "encoder_wrap": 0,
+    "trace": 0,
+    "imu": 0,
+    "safety": 0,
+    "shape": 0,
+    "history": 0,
+    "clipped": 251,
+    "rate": 3,
+    "unsafe_target": 0,
+    "round_trip": 0
+  },
+  "joints": [],
+  "load_warmup_ms": 86.281677,
+  "resources": {
+    "count": 500,
+    "cpu_cores": 0.9953175276011118,
+    "elapsed": 0.075119076,
+    "final_torque_all_zero": null,
+    "mode": "synthetic",
+    "peak_mC": 49166,
+    "rss_kib": 32776
+  },
+  "metrics": {
+    "max_servo_C": {
+      "mean": 28.0,
+      "p50": 28,
+      "p95": 28,
+      "p99": 28,
+      "max": 28,
+      "min": 28
+    },
+    "mean_voltage_V": {
+      "mean": 7.5,
+      "p50": 7.5,
+      "p95": 7.5,
+      "p99": 7.5,
+      "max": 7.5,
+      "min": 7.5
+    },
+    "accel_norm": {
+      "mean": 9.80665,
+      "p50": 9.80665,
+      "p95": 9.80665,
+      "p99": 9.80665,
+      "max": 9.80665,
+      "min": 9.80665
+    },
+    "accel_z": {
+      "mean": -9.80665,
+      "p50": -9.80665,
+      "p95": -9.80665,
+      "p99": -9.80665,
+      "max": -9.80665,
+      "min": -9.80665
+    },
+    "pdb_gravity_norm": {
+      "mean": 9.80665,
+      "p50": 9.80665,
+      "p95": 9.80665,
+      "p99": 9.80665,
+      "max": 9.80665,
+      "min": 9.80665
+    },
+    "gyro_norm": {
+      "mean": 0.03742,
+      "p50": 0.03742,
+      "p95": 0.03742,
+      "p99": 0.03742,
+      "max": 0.03742,
+      "min": 0.03742
+    },
+    "bias_residual": {
+      "mean": 0.03742,
+      "p50": 0.03742,
+      "p95": 0.03742,
+      "p99": 0.03742,
+      "max": 0.03742,
+      "min": 0.03742
+    },
+    "quat_norm": {
+      "mean": 1.0,
+      "p50": 1.0,
+      "p95": 1.0,
+      "p99": 1.0,
+      "max": 1.0,
+      "min": 1.0
+    },
+    "gravity_diff_deg": {
+      "mean": 0.0,
+      "p50": 0.0,
+      "p95": 0.0,
+      "p99": 0.0,
+      "max": 0.0,
+      "min": 0.0
+    },
+    "inclination_deg": {
+      "mean": 0.0,
+      "p50": 0.0,
+      "p95": 0.0,
+      "p99": 0.0,
+      "max": 0.0,
+      "min": 0.0
+    },
+    "gravity_x": {
+      "mean": 0.0,
+      "p50": 0.0,
+      "p95": 0.0,
+      "p99": 0.0,
+      "max": 0.0,
+      "min": 0.0
+    },
+    "gravity_y": {
+      "mean": 0.0,
+      "p50": 0.0,
+      "p95": 0.0,
+      "p99": 0.0,
+      "max": 0.0,
+      "min": 0.0
+    },
+    "gravity_z": {
+      "mean": -1.0,
+      "p50": -1.0,
+      "p95": -1.0,
+      "p99": -1.0,
+      "max": -1.0,
+      "min": -1.0
+    },
+    "max_abs_raw": {
+      "mean": 0.64553,
+      "p50": 1.0909,
+      "p95": 1.1723,
+      "p99": 1.19565,
+      "max": 1.23202,
+      "min": 0.06323
+    },
+    "initial_delta_rad": {
+      "mean": 0.123,
+      "p50": 0.123,
+      "p95": 0.123,
+      "p99": 0.123,
+      "max": 0.123,
+      "min": 0.123
+    },
+    "obs_us": {
+      "mean": 0.11141,
+      "p50": 0.084,
+      "p95": 0.208,
+      "p99": 0.542,
+      "max": 0.875,
+      "min": 0.083
+    },
+    "ort_us": {
+      "mean": 102.41672,
+      "p50": 91.542,
+      "p95": 155.584,
+      "p99": 202.958,
+      "max": 285.417,
+      "min": 86.25
+    },
+    "action_us": {
+      "mean": 0.41133,
+      "p50": 0.333,
+      "p95": 0.917,
+      "p99": 1.375,
+      "max": 2.416,
+      "min": 0.208
+    },
+    "step_delta_rad": {
+      "mean": 0.02341,
+      "p50": 0.01176,
+      "p95": 0.05892,
+      "p99": 0.31774,
+      "max": 0.88895,
+      "min": 0.00373
+    }
+  }
+}
