@@ -1,0 +1,7 @@
+{
+  "source": "offline fixtures only",
+  "restore": true,
+  "mapping": true,
+  "eeprom_rollback": true,
+  "pty": true
+}

@@ -1,0 +1,993 @@
+{
+  "verdict": {
+    "A": "PASS",
+    "B": "FAIL",
+    "C": "FAIL",
+    "D": "PASS",
+    "E": "FAIL"
+  },
+  "checks": {
+    "A": {
+      "five_models": "PASS",
+      "arm64_numeric": "PASS"
+    },
+    "B": {
+      "identified": "PASS",
+      "torque_off": "PASS",
+      "fresh": "PASS",
+      "read_only": "PASS",
+      "handover": "FAIL",
+      "conversion": "PASS"
+    },
+    "C": {
+      "full_daemon": "PASS",
+      "live_ipc": "PASS",
+      "live_workbench": "PASS",
+      "live_console": "FAIL",
+      "50hz": "PASS",
+      "soak": "FAIL",
+      "clean_exit": "FAIL",
+      "gateway": "FAIL"
+    },
+    "D": {
+      "draft_backup_restore": "PASS",
+      "mapping": "PASS",
+      "reference": "PASS",
+      "motion_block": "PASS",
+      "mock_calibration": "PASS"
+    },
+    "E": {
+      "physical_mapping": "NOT_TESTED",
+      "direction": "NOT_TESTED",
+      "zero": "NOT_TESTED",
+      "physical_limits": "NOT_TESTED",
+      "imu_static": "FAIL",
+      "imu_dynamic": "NOT_TESTED",
+      "current_scale": "NOT_TESTED",
+      "actuator_protection": "NOT_TESTED",
+      "loaded_loop": "NOT_TESTED",
+      "site": "NOT_TESTED",
+      "permission": "NOT_TESTED",
+      "parameters": "FAIL",
+      "home": "FAIL",
+      "readonly_startup": "FAIL",
+      "calibration_tools": "PASS",
+      "models": "PASS"
+    }
+  },
+  "run": {
+    "frames": 1553,
+    "inferences": 1530,
+    "duration_s": 31.040254747,
+    "hz": 49.999589650597144,
+    "errors": {
+      "nonzero_write": 0,
+      "invalid_feedback": 0,
+      "overrun": 0,
+      "clock_gap": 0,
+      "seq": 0,
+      "imu_frozen": 0,
+      "invalid_policy": 0,
+      "limited": 0
+    },
+    "metrics": {
+      "transaction_us": {
+        "mean": 9095.80264,
+        "p50": 9083.852,
+        "p95": 9128.061,
+        "p99": 9156.435,
+        "max": 11414.231,
+        "min": 9061.227
+      },
+      "end_to_end_us": {
+        "mean": 9421.01044,
+        "p50": 9405.061,
+        "p95": 9575.352,
+        "p99": 9640.353,
+        "max": 11779.232,
+        "min": 9091.268
+      },
+      "first_servo_age_bound_us": {
+        "mean": 8880.83401,
+        "p50": 8866.019,
+        "p95": 9036.436,
+        "p99": 9098.019,
+        "max": 11237.232,
+        "min": 8550.226
+      },
+      "fusion_age_bound_us": {
+        "mean": 6051.7445,
+        "p50": 6038.519,
+        "p95": 6939.727,
+        "p99": 7078.561,
+        "max": 8868.231,
+        "min": 4835.06
+      },
+      "servo_span_us": {
+        "mean": 3735.52222,
+        "p50": 3735,
+        "p95": 3744,
+        "p99": 3748,
+        "max": 3751,
+        "min": 3720
+      },
+      "volts": {
+        "mean": 7.3339,
+        "p50": 7.33333,
+        "p95": 7.34,
+        "p99": 7.34,
+        "max": 7.34,
+        "min": 7.32
+      },
+      "servo_c": {
+        "mean": 33.0,
+        "p50": 33,
+        "p95": 33,
+        "p99": 33,
+        "max": 33,
+        "min": 33
+      },
+      "interval_jitter_abs_us": {
+        "mean": 495.51373,
+        "p50": 470.336,
+        "p95": 679.958,
+        "p99": 974.209,
+        "max": 3402.717,
+        "min": 2.376
+      },
+      "ort_us": {
+        "mean": 235.52706,
+        "p50": 226.834,
+        "p95": 334.375,
+        "p99": 394.501,
+        "max": 488.96,
+        "min": 182.417
+      }
+    }
+  },
+  "register_plan_only": [
+    {
+      "joint": "left_hip_yaw",
+      "id": 10,
+      "model": 7946,
+      "firmware": [
+        3,
+        46
+      ],
+      "mode": 0,
+      "baud": 0,
+      "unload": 4,
+      "status": 0,
+      "eeprom_limit": 500,
+      "acceleration": 0,
+      "lock": 1,
+      "torque": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "raw": 2114,
+      "candidate_home_error_deg": -5.80078125,
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "speed": 250,
+        "reg48": 1000,
+        "limit_counts": 2000
+      },
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "speed": 0,
+        "reg48": 1000,
+        "limit_counts": 500
+      },
+      "differences": [
+        "kp",
+        "kd",
+        "speed",
+        "limit_counts"
+      ]
+    },
+    {
+      "joint": "left_hip_roll",
+      "id": 11,
+      "model": 7946,
+      "firmware": [
+        3,
+        46
+      ],
+      "mode": 0,
+      "baud": 0,
+      "unload": 4,
+      "status": 0,
+      "eeprom_limit": 500,
+      "acceleration": 0,
+      "lock": 1,
+      "torque": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "raw": 3957,
+      "candidate_home_error_deg": -162.7812815735079,
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "speed": 250,
+        "reg48": 1000,
+        "limit_counts": 2000
+      },
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "speed": 0,
+        "reg48": 1000,
+        "limit_counts": 500
+      },
+      "differences": [
+        "kp",
+        "kd",
+        "speed",
+        "limit_counts"
+      ]
+    },
+    {
+      "joint": "left_hip_pitch",
+      "id": 12,
+      "model": 7946,
+      "firmware": [
+        3,
+        46
+      ],
+      "mode": 0,
+      "baud": 0,
+      "unload": 4,
+      "status": 0,
+      "eeprom_limit": 500,
+      "acceleration": 0,
+      "lock": 1,
+      "torque": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "raw": 3113,
+      "candidate_home_error_deg": -67.36777818595961,
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "speed": 250,
+        "reg48": 1000,
+        "limit_counts": 2000
+      },
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "speed": 0,
+        "reg48": 1000,
+        "limit_counts": 500
+      },
+      "differences": [
+        "kp",
+        "kd",
+        "speed",
+        "limit_counts"
+      ]
+    },
+    {
+      "joint": "left_knee",
+      "id": 13,
+      "model": 7946,
+      "firmware": [
+        3,
+        46
+      ],
+      "mode": 0,
+      "baud": 0,
+      "unload": 4,
+      "status": 0,
+      "eeprom_limit": 500,
+      "acceleration": 0,
+      "lock": 1,
+      "torque": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "raw": 2289,
+      "candidate_home_error_deg": -20.900891305385898,
+      "expected": {
+        "kp": 10,
+        "kd": 0,
+        "speed": 250,
+        "reg48": 1000,
+        "limit_counts": 2000
+      },
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "speed": 0,
+        "reg48": 1000,
+        "limit_counts": 500
+      },
+      "differences": [
+        "kp",
+        "kd",
+        "speed",
+        "limit_counts"
+      ]
+    },
+    {
+      "joint": "left_ankle",
+      "id": 14,
+      "model": 7946,
+      "firmware": [
+        3,
+        46
+      ],
+      "mode": 0,
+      "baud": 0,
+      "unload": 4,
+      "status": 0,
+      "eeprom_limit": 500,
+      "acceleration": 0,
+      "lock": 1,
+      "torque": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "raw": 1633,
+      "candidate_home_error_deg": 10.519621255573707,
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "speed": 250,
+        "reg48": 1000,
+        "limit_counts": 2000
+      },
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "speed": 0,
+        "reg48": 1000,
+        "limit_counts": 500
+      },
+      "differences": [
+        "kp",
+        "kd",
+        "speed",
+        "limit_counts"
+      ]
+    },
+    {
+      "joint": "neck_pitch",
+      "id": 20,
+      "model": 7946,
+      "firmware": [
+        3,
+        46
+      ],
+      "mode": 0,
+      "baud": 0,
+      "unload": 4,
+      "status": 0,
+      "eeprom_limit": 500,
+      "acceleration": 0,
+      "lock": 1,
+      "torque": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "raw": 3242,
+      "candidate_home_error_deg": -124.94336287801703,
+      "expected": {
+        "kp": 10,
+        "kd": 0,
+        "speed": 250,
+        "reg48": 1000,
+        "limit_counts": 2000
+      },
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "speed": 0,
+        "reg48": 1000,
+        "limit_counts": 500
+      },
+      "differences": [
+        "kp",
+        "kd",
+        "speed",
+        "limit_counts"
+      ]
+    },
+    {
+      "joint": "head_pitch",
+      "id": 21,
+      "model": 7946,
+      "firmware": [
+        3,
+        46
+      ],
+      "mode": 0,
+      "baud": 0,
+      "unload": 4,
+      "status": 0,
+      "eeprom_limit": 500,
+      "acceleration": 0,
+      "lock": 1,
+      "torque": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "raw": 3289,
+      "candidate_home_error_deg": -129.07422225301704,
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "speed": 250,
+        "reg48": 1000,
+        "limit_counts": 2000
+      },
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "speed": 0,
+        "reg48": 1000,
+        "limit_counts": 500
+      },
+      "differences": [
+        "kp",
+        "kd",
+        "speed",
+        "limit_counts"
+      ]
+    },
+    {
+      "joint": "head_yaw",
+      "id": 22,
+      "model": 7946,
+      "firmware": [
+        3,
+        46
+      ],
+      "mode": 0,
+      "baud": 0,
+      "unload": 4,
+      "status": 0,
+      "eeprom_limit": 500,
+      "acceleration": 0,
+      "lock": 1,
+      "torque": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "raw": 2337,
+      "candidate_home_error_deg": -25.400390625,
+      "expected": {
+        "kp": 5,
+        "kd": 0,
+        "speed": 250,
+        "reg48": 1000,
+        "limit_counts": 2000
+      },
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "speed": 0,
+        "reg48": 1000,
+        "limit_counts": 500
+      },
+      "differences": [
+        "kp",
+        "kd",
+        "speed",
+        "limit_counts"
+      ]
+    },
+    {
+      "joint": "head_roll",
+      "id": 23,
+      "model": 7946,
+      "firmware": [
+        3,
+        46
+      ],
+      "mode": 0,
+      "baud": 0,
+      "unload": 4,
+      "status": 0,
+      "eeprom_limit": 500,
+      "acceleration": 0,
+      "lock": 1,
+      "torque": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "raw": 616,
+      "candidate_home_error_deg": -125.859375,
+      "expected": {
+        "kp": 5,
+        "kd": 0,
+        "speed": 250,
+        "reg48": 1000,
+        "limit_counts": 2000
+      },
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "speed": 0,
+        "reg48": 1000,
+        "limit_counts": 500
+      },
+      "differences": [
+        "kp",
+        "kd",
+        "speed",
+        "limit_counts"
+      ]
+    },
+    {
+      "joint": "mouth",
+      "id": 24,
+      "model": 7946,
+      "firmware": [
+        3,
+        46
+      ],
+      "mode": 0,
+      "baud": 0,
+      "unload": 4,
+      "status": 0,
+      "eeprom_limit": 500,
+      "acceleration": 0,
+      "lock": 1,
+      "torque": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "raw": 274,
+      "candidate_home_error_deg": 155.91796875,
+      "expected": {
+        "kp": 5,
+        "kd": 0,
+        "speed": 250,
+        "reg48": 1000,
+        "limit_counts": 2000
+      },
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "speed": 0,
+        "reg48": 1000,
+        "limit_counts": 500
+      },
+      "differences": [
+        "kp",
+        "kd",
+        "speed",
+        "limit_counts"
+      ]
+    },
+    {
+      "joint": "right_hip_yaw",
+      "id": 15,
+      "model": 7946,
+      "firmware": [
+        3,
+        46
+      ],
+      "mode": 0,
+      "baud": 0,
+      "unload": 4,
+      "status": 0,
+      "eeprom_limit": 500,
+      "acceleration": 0,
+      "lock": 1,
+      "torque": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "raw": 2267,
+      "candidate_home_error_deg": -19.248046875,
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "speed": 250,
+        "reg48": 1000,
+        "limit_counts": 2000
+      },
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "speed": 0,
+        "reg48": 1000,
+        "limit_counts": 500
+      },
+      "differences": [
+        "kp",
+        "kd",
+        "speed",
+        "limit_counts"
+      ]
+    },
+    {
+      "joint": "right_hip_roll",
+      "id": 16,
+      "model": 7946,
+      "firmware": [
+        3,
+        46
+      ],
+      "mode": 0,
+      "baud": 0,
+      "unload": 4,
+      "status": 0,
+      "eeprom_limit": 500,
+      "acceleration": 0,
+      "lock": 1,
+      "torque": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "raw": 205,
+      "candidate_home_error_deg": 156.9805003235079,
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "speed": 250,
+        "reg48": 1000,
+        "limit_counts": 2000
+      },
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "speed": 0,
+        "reg48": 1000,
+        "limit_counts": 500
+      },
+      "differences": [
+        "kp",
+        "kd",
+        "speed",
+        "limit_counts"
+      ]
+    },
+    {
+      "joint": "right_hip_pitch",
+      "id": 17,
+      "model": 7946,
+      "firmware": [
+        3,
+        46
+      ],
+      "mode": 0,
+      "baud": 0,
+      "unload": 4,
+      "status": 0,
+      "eeprom_limit": 500,
+      "acceleration": 0,
+      "lock": 1,
+      "torque": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "raw": 3905,
+      "candidate_home_error_deg": -189.44862806404038,
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "speed": 250,
+        "reg48": 1000,
+        "limit_counts": 2000
+      },
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "speed": 0,
+        "reg48": 1000,
+        "limit_counts": 500
+      },
+      "differences": [
+        "kp",
+        "kd",
+        "speed",
+        "limit_counts"
+      ]
+    },
+    {
+      "joint": "right_knee",
+      "id": 18,
+      "model": 7946,
+      "firmware": [
+        3,
+        46
+      ],
+      "mode": 0,
+      "baud": 0,
+      "unload": 4,
+      "status": 0,
+      "eeprom_limit": 500,
+      "acceleration": 0,
+      "lock": 1,
+      "torque": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "raw": 3979,
+      "candidate_home_error_deg": -169.99754619461413,
+      "expected": {
+        "kp": 10,
+        "kd": 0,
+        "speed": 250,
+        "reg48": 1000,
+        "limit_counts": 2000
+      },
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "speed": 0,
+        "reg48": 1000,
+        "limit_counts": 500
+      },
+      "differences": [
+        "kp",
+        "kd",
+        "speed",
+        "limit_counts"
+      ]
+    },
+    {
+      "joint": "right_ankle",
+      "id": 19,
+      "model": 7946,
+      "firmware": [
+        3,
+        46
+      ],
+      "mode": 0,
+      "baud": 0,
+      "unload": 4,
+      "status": 0,
+      "eeprom_limit": 500,
+      "acceleration": 0,
+      "lock": 1,
+      "torque": 0,
+      "bounds": [
+        0,
+        4095
+      ],
+      "raw": 3817,
+      "candidate_home_error_deg": -129.5235275055737,
+      "expected": {
+        "kp": 8,
+        "kd": 0,
+        "speed": 250,
+        "reg48": 1000,
+        "limit_counts": 2000
+      },
+      "actual": {
+        "kp": 32,
+        "kd": 40,
+        "speed": 0,
+        "reg48": 1000,
+        "limit_counts": 500
+      },
+      "differences": [
+        "kp",
+        "kd",
+        "speed",
+        "limit_counts"
+      ]
+    }
+  ],
+  "second": {
+    "frames": 194,
+    "inferences": 171,
+    "duration_s": 3.860386815,
+    "hz": 49.9949899450685,
+    "errors": {
+      "nonzero_write": 0,
+      "invalid_feedback": 0,
+      "overrun": 0,
+      "clock_gap": 0,
+      "seq": 0,
+      "imu_frozen": 0,
+      "invalid_policy": 0,
+      "limited": 0
+    },
+    "metrics": {
+      "transaction_us": {
+        "mean": 9419.00137,
+        "p50": 9127.221,
+        "p95": 12248.96,
+        "p99": 14941.993,
+        "max": 15907.032,
+        "min": 9070.554
+      },
+      "end_to_end_us": {
+        "mean": 9834.65658,
+        "p50": 9531.386,
+        "p95": 12659.209,
+        "p99": 16105.447,
+        "max": 16400.822,
+        "min": 9116.345
+      },
+      "first_servo_age_bound_us": {
+        "mean": 9295.04834,
+        "p50": 8994.053,
+        "p95": 12120.209,
+        "p99": 15563.447,
+        "max": 15865.822,
+        "min": 8573.345
+      },
+      "fusion_age_bound_us": {
+        "mean": 6474.22359,
+        "p50": 6245.761,
+        "p95": 9308.542,
+        "p99": 12900.447,
+        "max": 13983.822,
+        "min": 4891.72
+      },
+      "servo_span_us": {
+        "mean": 3735.72165,
+        "p50": 3736,
+        "p95": 3745,
+        "p99": 3747,
+        "max": 3747,
+        "min": 3726
+      },
+      "volts": {
+        "mean": 7.33175,
+        "p50": 7.33333,
+        "p95": 7.34,
+        "p99": 7.34,
+        "max": 7.34,
+        "min": 7.32
+      },
+      "servo_c": {
+        "mean": 32.0,
+        "p50": 32,
+        "p95": 32,
+        "p99": 32,
+        "max": 32,
+        "min": 32
+      },
+      "interval_jitter_abs_us": {
+        "mean": 1042.76382,
+        "p50": 331.184,
+        "p95": 4208.301,
+        "p99": 4659.503,
+        "max": 8186.288,
+        "min": 1.94
+      },
+      "ort_us": {
+        "mean": 301.50975,
+        "p50": 288.416,
+        "p95": 392.124,
+        "p99": 458.749,
+        "max": 547.539,
+        "min": 213.082
+      }
+    }
+  },
+  "third": {
+    "frames": 194,
+    "inferences": 171,
+    "duration_s": 3.859839934,
+    "hz": 50.00207347976519,
+    "errors": {
+      "nonzero_write": 0,
+      "invalid_feedback": 0,
+      "overrun": 0,
+      "clock_gap": 0,
+      "seq": 0,
+      "imu_frozen": 0,
+      "invalid_policy": 0,
+      "limited": 0
+    },
+    "metrics": {
+      "transaction_us": {
+        "mean": 9177.8596,
+        "p50": 9103.141,
+        "p95": 9172.018,
+        "p99": 12617.102,
+        "max": 12789.94,
+        "min": 9062.515
+      },
+      "end_to_end_us": {
+        "mean": 9520.60109,
+        "p50": 9482.65,
+        "p95": 9605.07,
+        "p99": 12964.486,
+        "max": 13181.658,
+        "min": 9105.808
+      },
+      "first_servo_age_bound_us": {
+        "mean": 8980.70934,
+        "p50": 8945.608,
+        "p95": 9064.07,
+        "p99": 12425.486,
+        "max": 12637.658,
+        "min": 8568.808
+      },
+      "fusion_age_bound_us": {
+        "mean": 6122.64232,
+        "p50": 6008.191,
+        "p95": 7086.607,
+        "p99": 9371.521,
+        "max": 9903.658,
+        "min": 4884.519
+      },
+      "servo_span_us": {
+        "mean": 3736.06186,
+        "p50": 3736,
+        "p95": 3744,
+        "p99": 3747,
+        "max": 3747,
+        "min": 3725
+      },
+      "volts": {
+        "mean": 7.33399,
+        "p50": 7.33333,
+        "p95": 7.34,
+        "p99": 7.34,
+        "max": 7.34,
+        "min": 7.32
+      },
+      "servo_c": {
+        "mean": 32.01031,
+        "p50": 32,
+        "p95": 32,
+        "p99": 33,
+        "max": 33,
+        "min": 32
+      },
+      "interval_jitter_abs_us": {
+        "mean": 609.83188,
+        "p50": 429.435,
+        "p95": 1347.54,
+        "p99": 4579.245,
+        "max": 4852.487,
+        "min": 3.174
+      },
+      "ort_us": {
+        "mean": 268.50512,
+        "p50": 267.298,
+        "p95": 327.55,
+        "p99": 385.718,
+        "max": 409.26,
+        "min": 205.63
+      }
+    }
+  },
+  "resources": {
+    "seconds": 10.021387912000023,
+    "mean_cores": 0.027940241657018035,
+    "rss_peak_kib": 35048,
+    "peak_mC": 48546,
+    "hz": 49.99307525059298,
+    "misses": 0,
+    "healthy": true
+  },
+  "replay": {
+    "seconds": 653.1203184569999,
+    "mean_cores": 0.1004102891101797,
+    "rss_peak_kib": 36232,
+    "peak_mC": 54994,
+    "hz": 49.999975620342,
+    "misses": 0,
+    "healthy": true
+  }
+}

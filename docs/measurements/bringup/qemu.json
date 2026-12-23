@@ -1,0 +1,44 @@
+{
+  "backend": "FakeIo",
+  "platform": "qemu-aarch64",
+  "policies": [
+    "ground_pick",
+    "held",
+    "homing",
+    "rise",
+    "roulade",
+    "sit",
+    "stand",
+    "walk"
+  ],
+  "relax": true,
+  "health": {
+    "battery": {
+      "pack": "2S LiPo",
+      "percent": 50.00000000000006,
+      "volts": 7.4
+    },
+    "bus": {
+      "consecutive_errors": 0,
+      "startup_failures": 0
+    },
+    "control_loop": {
+      "achieved_hz": 50.01957766269718,
+      "last_tick_age_ms": 0,
+      "missed": 0,
+      "target_hz": 50.0,
+      "ticks": 161
+    },
+    "healthy": true,
+    "imu": {
+      "consecutive_stale_blocks": 0,
+      "ready": true,
+      "stale_blocks": 0
+    },
+    "motors": {
+      "hottest": "left_hip_yaw",
+      "max_c": 32.0,
+      "mean_c": 32.0
+    }
+  }
+}

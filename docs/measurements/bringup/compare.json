@@ -1,0 +1,30 @@
+{
+  "reference_ort": "1.32.0",
+  "models": {
+    "m6_ground-pick": {
+      "file": "hd1910_m6_ground-pick_8497.onnx",
+      "frames": 140,
+      "max_abs": 1.1920928955078125e-07
+    },
+    "m6_roulade": {
+      "file": "hd1910_m6_roulade_11497.onnx",
+      "frames": 150,
+      "max_abs": 2.384185791015625e-07
+    },
+    "m6_sitstand": {
+      "file": "hd1910_m6_sitstand_8997.onnx",
+      "frames": 110,
+      "max_abs": 6.705522537231445e-08
+    },
+    "standup": {
+      "file": "hd1910_standup_clearance_13995.onnx",
+      "frames": 550,
+      "max_abs": 1.1920928955078125e-07
+    },
+    "walk": {
+      "file": "hd1910_walk_m6_lateral_9497.onnx",
+      "frames": 527,
+      "max_abs": 3.5762786865234375e-07
+    }
+  }
+}

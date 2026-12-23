@@ -6,7 +6,7 @@ PDB 只提供传感器数据、舵机寄存器访问和时间戳。机械零点�
 
 ## 工程入口
 
-本分支提供 [r16 只读策略中间件与回放](compat/policy/README.md) 和 [实机资格报告](docs/measurements/policy/README.md)。最后一次异步测试未确认总线交接，人工处理前请只用离线模式，勿执行下方硬件命令。
+本分支提供 [r16 完整 robotd 与只读装机工作台](compat/bringup/README.md)、[本轮实机报告](docs/measurements/bringup/README.md)及[独立策略回放](compat/policy/README.md)。最近一次 50 Hz 实机测试发生 UART 接收溢出，PDB 交接未知。人工处理前只用隔离回放，勿执行下方硬件命令。
 
 平台选型与性能边界见 [Orange Pi Zero 3W / A733 能力报告](docs/ORANGEPI_CAPABILITIES.md)，其中区分主线实现、台架实测和仅在实验分支验证的方案。
 

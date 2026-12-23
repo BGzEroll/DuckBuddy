@@ -1,0 +1,39 @@
+{
+  "ort": "1.32.0",
+  "first": {
+    "last_seq": 1554,
+    "last_request": 1824,
+    "onnx_checked": 1530,
+    "max_abs": 2.384185791015625e-07,
+    "failed_request": 1825,
+    "chunks": 0,
+    "rx_bytes": 0,
+    "tx_bytes": 34
+  },
+  "second": {
+    "last_seq": 195,
+    "last_request": 465,
+    "onnx_checked": 171,
+    "max_abs": 1.1920928955078125e-07
+  },
+  "third": {
+    "last_seq": 391,
+    "last_request": 465,
+    "onnx_checked": 171,
+    "max_abs": 1.1920928955078125e-07,
+    "failed_request": 466,
+    "chunks": 14,
+    "rx_bytes": 732,
+    "tx_bytes": 34,
+    "servo_packets": 15,
+    "servo_prefix_bytes": 338,
+    "completion_bytes": 394,
+    "length_field": 1090,
+    "first_position": 2114,
+    "matching_feedback_blocks": 12,
+    "expected_completion": [
+      424,
+      425
+    ]
+  }
+}

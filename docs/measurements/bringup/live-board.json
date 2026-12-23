@@ -1,0 +1,78 @@
+{
+  "backend": "gateway-read-only",
+  "health": {
+    "bus": {
+      "consecutive_errors": 0,
+      "startup_failures": 0
+    },
+    "control_loop": {
+      "achieved_hz": 49.99151291144625,
+      "last_tick_age_ms": 16,
+      "missed": 0,
+      "target_hz": 50.0,
+      "ticks": 122
+    },
+    "cpu_temp_c": 51.584,
+    "healthy": true,
+    "imu": {
+      "consecutive_stale_blocks": 0,
+      "ready": true,
+      "stale_blocks": 0
+    },
+    "motors": {
+      "hottest": "left_hip_yaw",
+      "max_c": 32.0,
+      "mean_c": 26.933333333333334
+    }
+  },
+  "state": {
+    "policy": "read_only",
+    "safety": {
+      "fallen": false,
+      "gain": null,
+      "gravity": [
+        -0.22678321874112614,
+        -0.16452273991628605,
+        -0.9599487693350373
+      ],
+      "limp": true
+    },
+    "loop": {
+      "busy_ms": 9.584445,
+      "hz": 49.99151291144625,
+      "missed": 0,
+      "read_ms": 9.12635,
+      "step_ms": 0.0,
+      "write_ms": 0.0
+    }
+  },
+  "devices": 15,
+  "boot_checked": true,
+  "services": {
+    "duck-ro-lifed": "inactive",
+    "duck-ro-padd": "inactive",
+    "duck-ro-voiced": "inactive",
+    "duck-ro-visiond": "inactive",
+    "duck-ro-tofd": "inactive",
+    "duckweb-dev": "active"
+  },
+  "sockets": {
+    "padd/tap.sock": true,
+    "tofd.sock": true,
+    "lifed.sock": true,
+    "visiond.sock": true,
+    "robotd.sock": true
+  },
+  "console": {
+    "backend": "offline",
+    "ready": false,
+    "models": [
+      "hd1910_standup_clearance_13995.onnx",
+      "hd1910_walk_m6_lateral_9497.onnx",
+      "hd1910_m6_sitstand_8997.onnx",
+      "hd1910_m6_ground-pick_8497.onnx",
+      "hd1910_m6_roulade_11497.onnx"
+    ],
+    "servos": 15
+  }
+}

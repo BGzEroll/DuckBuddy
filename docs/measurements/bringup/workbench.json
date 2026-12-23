@@ -1,0 +1,62 @@
+{
+  "backend": "recording-replay",
+  "ids": [
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24
+  ],
+  "read_registers": 15,
+  "motion_refused": true,
+  "flash_refused": true,
+  "draft_roundtrip": true,
+  "renderer_bytes": {
+    "home": 9983,
+    "zero": 9599,
+    "live": 8207
+  },
+  "tests": {
+    "bus": {
+      "ok": true,
+      "problems": [],
+      "rounds": 30,
+      "err_rate": 0.0
+    },
+    "imu": {
+      "ok": false,
+      "problems": [
+        "静态加速度模长异常，姿态不可用于上力"
+      ],
+      "rate_hz": 498.9,
+      "accel_norm": 3.626370624383072
+    },
+    "tof": {
+      "ok": true,
+      "problems": [],
+      "hz": 15.0,
+      "frames": 31,
+      "valid_median": 50
+    },
+    "camera": {
+      "ok": true,
+      "problems": [],
+      "frames": 24,
+      "size": [
+        960,
+        540
+      ],
+      "fps": 18.7
+    }
+  }
+}

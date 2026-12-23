@@ -1,0 +1,9 @@
+Python scan, IMU, health, mapping, EEPROM, wiggle, torque and relax OK
+Invalid CRC, sequence, length, missing completion: no regrant across reopen OK
+test_bad_readback_restores_centres_and_keeps_config (test_zero_calibration.ZeroCalibrationTests.test_bad_readback_restores_centres_and_keeps_config) ... ok
+test_wide_draft_centres_both_models (test_zero_calibration.ZeroCalibrationTests.test_wide_draft_centres_both_models) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.049s
+
+OK

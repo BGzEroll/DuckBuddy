@@ -1,0 +1,12 @@
+uart7 timeout errno=0 seq=1 chunks=2 rx=33 tx=00d5510b00f8c82101003060 rx=d5522100e2c82101000000010000000000000000000000000f8a0540420f0037d5
+handover unknown: op=33 seq=1 bytes=0 request=1
+uart7 timeout errno=0 seq=1 chunks=2 rx=33 tx=00d5510b00f8c82101003060 rx=d5522100e2c82100000000000000000000000000000000000f8a0540420f0000d6
+handover unknown: op=33 seq=1 bytes=0 request=1
+uart7 timeout errno=0 seq=1 chunks=2 rx=28 tx=00d5510b00f8c82101003060 rx=d5522100e2c82101000000000000000000000000000000000f8a0540
+handover unknown: op=33 seq=1 bytes=0 request=1
+uart7 timeout errno=0 seq=1 chunks=0 rx=0 tx=00d5510b00f8c82101003060 rx=
+handover unknown: op=33 seq=1 bytes=0 request=1
+uart7 timeout errno=0 seq=1 chunks=0 rx=0 tx=00d5510b00f8c82101003060 rx=
+handover unknown: op=33 seq=1 bytes=0 request=1
+PTY: poll EINTR + split OK, CRC/previous sequence/truncation/late/silence all latched
+65536 sequence values OK, captured request #1825 matches the production encoder
