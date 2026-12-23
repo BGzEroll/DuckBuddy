@@ -6,10 +6,12 @@
 #include <poll.h>
 #include <time.h>
 #include <cstring>
+#include <cstdio>
+#include <cerrno>
 
 namespace pdb {
 bool Uart::open_port(const char *name) {
-    fd = open(name, O_RDWR | O_NOCTTY | O_NONBLOCK);
+    fd = open(name, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB)) return false;
     return true;
 }
@@ -28,15 +30,37 @@ unsigned Uart::transfer(void *arg, const uint8_t *p, unsigned n, Command op, uin
                         uint8_t *reply) {
     auto &u = *static_cast<Uart *>(arg);
     auto &x = u.input;
-    if (write(u.fd, p, n) != ssize_t(n)) return 0;
+    u.rejected = false;
+    unsigned used = 0, chunks = 0;
+    auto fail = [&](const char *reason, int err = 0) {
+        fprintf(stderr, "uart7 %s errno=%d seq=%u chunks=%u rx=%u tx=", reason, err,
+                unsigned(seq), chunks, used);
+        for (unsigned i = 0; i < n; ++i) fprintf(stderr, "%02x", p[i]);
+        fputs(" rx=", stderr);
+        for (unsigned i = 0; i < used; ++i) fprintf(stderr, "%02x", x[i]);
+        fputc('\n', stderr);
+        return 0u;
+    };
+    auto sent = write(u.fd, p, n);
+    if (sent != ssize_t(n)) {
+        // See pdb_uart.c send(): these errors precede dma_async_issue_pending.
+        u.rejected = sent < 0 && (errno == EBUSY || errno == EMSGSIZE || errno == EFAULT);
+        return fail(u.rejected ? "not-submitted" : "write-unknown", sent < 0 ? errno : 0);
+    }
     pollfd event = {u.fd, POLLIN, 0};
     const auto end = ms() + 60;
-    unsigned used = 0;
     while (used < sizeof x) {
         int left = end - ms();
-        if (left <= 0 || poll(&event, 1, left) <= 0) return 0;
+        if (left <= 0) return fail("timeout");
+        int ready = poll(&event, 1, left);
+        if (ready < 0 && errno == EINTR) continue; // resume waiting, never resend
+        if (ready < 0) return fail("poll", errno);
+        if (!ready) return fail("timeout");
+        if (!(event.revents & POLLIN)) return fail("poll-revents", event.revents);
         auto got = read(u.fd, x + used, sizeof(x) - used);
-        if (got <= 0) return 0;
+        if (got < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (got <= 0) return fail("read", got < 0 ? errno : 0);
+        ++chunks;
         used += got;
         // 只搜索以当前末尾结束的 PDB 完成帧，旁听内容整体跳过。
         auto cursor = x + (used > max_frame ? used - max_frame : 0);
@@ -49,6 +73,6 @@ unsigned Uart::transfer(void *arg, const uint8_t *p, unsigned n, Command op, uin
             if (len) return len;
         }
     }
-    return 0;
+    return fail("rx-full");
 }
 } // namespace pdb

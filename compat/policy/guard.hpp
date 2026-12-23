@@ -26,6 +26,7 @@ struct Request {
 constexpr uint16_t all = 0x7fff;
 struct Guard {
     Link wire{};
+    const bool *rejected = nullptr;
     int mark = -1;
     uint8_t ids[maximum]{};
     uint8_t probe = 0;
@@ -110,6 +111,10 @@ struct Guard {
         g.blocked = true;
         ++g.requests;
         auto size = g.wire.transfer(g.wire.context, tx, n, op, seq, b);
+        if (!size && g.rejected && *g.rejected && !ftruncate(g.mark, 0)) {
+            g.blocked = false;
+            return 0; // stop this session; no request was submitted
+        }
         if (!g.valid(tx, n, op, seq, b, size) || ftruncate(g.mark, 0)) {
             fprintf(stderr, "handover unknown: op=%u seq=%u bytes=%u request=%u\n", unsigned(op),
                     unsigned(seq), size, g.requests);
@@ -140,6 +145,7 @@ struct Session {
             return 255;
         port.counters(before);
         guard.wire = port.link();
+        guard.rejected = &port.rejected;
         guard.mark = open(marker, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (guard.mark < 0)
             return -errno;
@@ -153,8 +159,14 @@ struct Session {
         return 0;
     }
     int open_board() {
-        return open_device("/dev/pdb-uart7", "/dev/shm/duck-policy.transaction",
-                           "/run/duck-gateway/transaction");
+        const char *marker = "/dev/shm/duck-policy.transaction";
+        const char *legacy = "/run/duck-gateway/transaction";
+        const char *paths[] = {marker, legacy};
+        struct stat st{};
+        for (auto path : paths)
+            if (stat(path, &st) == 0 ? st.st_size != 0 : errno != ENOENT)
+                return 255;
+        return open_device("/dev/pdb-uart7", marker, legacy);
     }
     int read(uint8_t id, unsigned width, uint8_t *out) {
         guard.probe = id;

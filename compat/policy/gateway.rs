@@ -224,7 +224,6 @@ impl GatewayIo {
         if s.updated != ALL
             || s.written != 0
             || s.finish_ns <= s.start_ns
-            || s.finish_ns - s.start_ns > 20_000_000
             || s.fast.iter().any(|&v| v.wrapping_sub(s.granted) > 15000)
             || s.slow
                 .iter()
@@ -239,7 +238,16 @@ impl GatewayIo {
             || s.queued != [0; N]
             || s.pos.iter().any(|p| !(0..4096).contains(p))
         {
-            return Err(error("incomplete, invalid or expired sample"));
+            return Err(IoError::Bus(format!("invalid sample: {s:?}")));
+        }
+        if s.finish_ns - s.start_ns > 20_000_000 {
+            // Only an intact, decoded completion can arrive here. Remember its
+            // sequence but do not expose it as a fresh policy sample.
+            self.pending = false;
+            self.sample = Some(s);
+            self.slow = None;
+            self.velocity = None;
+            return Err(error("late completed exchange"));
         }
         self.stale.run = 0;
         self.sample = Some(s);

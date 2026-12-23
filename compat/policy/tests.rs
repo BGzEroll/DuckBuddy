@@ -242,3 +242,24 @@ fn invalid_model_and_action() -> Result<()> {
     assert!(Policy::load(&paths, DEFAULT_STANDING_THRESHOLD).is_err());
     Ok(())
 }
+
+#[test]
+fn discard_late_completed_sample_without_losing_sequence() {
+    let mut io = gateway();
+    let a = synthetic(1, &io.config);
+    io.accept(a).unwrap();
+    io.read().unwrap();
+    let mut b = synthetic(2, &io.config);
+    b.finish_ns = b.start_ns + 20_001_000;
+    assert!(
+        io.accept(b)
+            .unwrap_err()
+            .to_string()
+            .contains("late completed")
+    );
+    assert!(io.read().is_err());
+    assert!(io.slow_sensors().is_err());
+    let c = synthetic(3, &io.config);
+    io.accept(c).unwrap();
+    io.read().unwrap();
+}
