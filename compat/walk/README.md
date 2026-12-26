@@ -14,10 +14,12 @@ MUJOCO_GL=osmesa python3 compat/walk/calibrate.py --render
 python3 compat/walk/calibrate.py --listen "$LAN_IP" ssh "$BOARD" ./r16-walk/capture
 ```
 
-1. 放入零位架，确认头、躯干、双脚和闭嘴位置。按「记录全身零位」，一次采集 6 帧，按 ID 10–24 保存到 build/walk/jig.json。此操作只记录编码器，未触发舵机中位校准。
-2. 托稳躯干取下鸭子。每轴点「记录起点」，读完起点再往图示方向动 5–10°，停稳后点「确认方向」。按[舵机位置图](../../model/cad/previews/DuckBuddy-servo-ids.png)和 [mapping.toml](../policy/mapping.toml) 的固定 ID 单播读取所选舵机，方向和行程都允许其他关节同时移动。软件偏移取对应 ID 的架上零位减 2048。若所选轴没有响应，检查 ID 对应关系。旧记录中 ID 不匹配的项需重测。嘴以张开为正。
-3. 另外记录正、反向安全行程。嘴以闭合为一端。勿硬顶，跨圈须复核。重新识别方向会清除该轴的行程。
-4. 姿态页逐项测量机身，每次 5 秒。记录保存在 build/walk/manual.json 和 imu-*.json，不自动应用。Ctrl+C 后检查 capture exit 0 和事务标记，再切换总线使用者。
+1. 仅首次放入零位架，确认头、躯干、双脚和闭嘴位置。按「记录全身零位」，一次采集 6 帧，按 ID 10–24 保存到 build/walk/jig.json。已有零位时直接进入方向页，页面不可覆盖零位。
+2. 托稳躯干取下鸭子。在「方向」页点「记录起点」，读完再按绿色动图方向动 5–10°，停稳后点「确认方向」。按[舵机位置图](../../model/cad/previews/DuckBuddy-servo-ids.png)和 [mapping.toml](../policy/mapping.toml) 的固定 ID 单播读取当前舵机，其他关节可以自由活动。零位偏移取对应 ID 的架上零位减 2048。
+3. 在「行程」页分别记录正向、反向能安全到达的位置。点两侧按钮可切换方向或单独重测一端。嘴只测张开，闭合端使用架上零位。动图仅示方向，遇阻即停。页面将显示实测范围和站姿参考，覆盖不足时保留测量并提示。重复测方向时，只有方向改变才清除本轴行程。
+4. 结果逐次保存到 build/walk/manual.json。positive、negative 为两端编码器读数，limit_rad 为按正方向换算的弧度下限、上限，home_ok 表示是否覆盖作者站姿。只采集关节，无需 IMU，结果不自动应用。结束后检查 capture exit 0 和事务标记，再切换总线使用者。
+
+`--render` 在开发机生成 29 段循环 WebP 到 build/walk/motions/。腿和头颈按作者 joint_align 关节轴渲染，左右腿分别取同侧视角。嘴使用本项目带下喙的 MuJoCo 装配模型。动图不送入控制程序。离线检查可执行 `python3 compat/walk/test_calibrate.py`。
 
 ### 2026-12-26 实机中位校准
 

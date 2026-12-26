@@ -2,121 +2,202 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DuckBuddy 手动标定</title>
+<title>DuckBuddy · 关节标定</title>
 <style>
 *{box-sizing:border-box}
-body{background:#101822;color:#edf4fb;max-width:730px;margin:20px auto;padding:0 16px;font:16px/1.55 system-ui}
-header,section,nav{display:flex;justify-content:space-between;gap:8px;align-items:center}
-nav{margin:18px 0 10px}
-nav button{flex:1;font-size:14px;padding:10px 0}
-select,button{font:inherit;color:inherit;background:#223246;border:0;border-radius:9px;padding:12px}
-button{cursor:pointer}button:disabled{opacity:.45;cursor:default}
-button[aria-current=true]{background:#284d53;color:#8ef2cb}
-select{flex:1;min-width:0}b,a{color:#76ddbc}h2{margin:14px 0 5px;font-size:21px}
-figure{margin:8px 0 0;text-align:center;width:49%;color:#b5c5d4;font-size:14px}img{border-radius:10px;width:100%;display:block;margin-bottom:4px}
-#mark{background:#ffcb52;color:#1c2732;font-weight:700;flex:1}
-#result{color:#ffc761;min-height:1.6em;margin:10px 0}small,#progress{font-size:14px;color:#aec1d4}
-#grid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:14px 0}
+:root{color-scheme:dark;--mint:#63e5c5;--muted:#b0c2d6;--yellow:#ffcc5c}
+body{background:#101822;color:#edf4fb;max-width:610px;margin:auto;padding:14px 15px 30px;font:16px/1.5 system-ui;font-variant-numeric:tabular-nums}
+header,nav,section,footer{display:flex;gap:8px;align-items:center;justify-content:space-between}
+header{font-size:17px;margin-bottom:12px}
+a,small{font-size:14px;color:var(--muted)}
+b,a,summary{color:var(--mint)}
+button,select{font:inherit;font-weight:550;color:inherit;background:#213347;border:0;border-radius:11px;padding:10px;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+button[aria-pressed=true]{color:var(--mint);background:#1c423f;box-shadow:inset 0 0 0 1px #4c9786}
+nav button,select,#mark{flex:1;min-width:0}
+nav button{font-size:15px}
+#picker{margin:12px 0}
+h2{font-size:20px;line-height:1.3;margin:12px 0 6px}
+figure{background:#172534;border-radius:14px;position:relative;margin:10px 0;text-align:center;overflow:hidden}
+img{width:100%;max-height:32vh;object-fit:contain;display:block}
+figcaption{position:absolute;top:9px;left:11px;color:var(--mint);font-size:13px}
+#meter{display:flex;align-items:center;justify-content:space-between;padding:7px 12px;background:#203145;color:var(--muted);font-size:14px}
+#meter strong{color:white;font-size:17px}
+#result,#summary{color:var(--yellow);font-size:15px}
+#result:not(:empty),#limits:not(:empty),#summary:not(:empty){margin:9px 0}
+#mark{background:var(--yellow);color:#172534;font-weight:700}
+footer{margin:12px 0}
+#ends{margin:8px 0}
+#ends button{padding:7px}
+#limits,details{font-size:14px;color:var(--muted)}
+details{margin-top:16px;border-top:1px solid #263646;padding-top:12px}
+summary{cursor:pointer}
+#grid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:10px}
 #grid div{text-align:center;background:#192839;border-radius:8px;padding:6px 0}
 #grid small{display:block;font-size:12px}
 [hidden]{display:none!important}
 </style>
-<header><strong>DuckBuddy · 手动标定</strong><b>卸力只读</b></header>
-<nav><button>1 零位架</button><button>2 方向</button><button>3 行程</button><button>4 姿态</button></nav>
-<section><p id="progress"></p><a href="/ids.png" target="_blank" style="white-space:nowrap">ID 图</a></section>
-<section id="picker"><select id="joint" aria-label="选择关节或姿态"></select><button id="next">下一项 →</button></section>
-<h2 id="title"></h2><div id="prompt"></div>
-<div id="grid"></div>
-<section id="views"><figure><img id="zero" alt="原作者机械零位">零位参考</figure><figure><img id="plus" alt="原作者正方向">正方向示意，无需摆到图中角度</figure></section>
+<header><strong>DuckBuddy · 关节标定</strong><small><b>卸力只读</b>　<a href="/ids.png" target="_blank">ID 图</a></small></header>
+<nav id="tabs"><button id="dir">方向</button><button id="range">行程</button></nav>
+<section id="picker"><button id="prev" aria-label="上一关节">←</button><select id="joint" aria-label="选择关节"></select><button id="next" aria-label="下一关节">→</button></section>
+<nav id="ends" hidden><button id="pos">正向</button><button id="neg">反向</button></nav>
+<h2 id="title"></h2>
+<div id="prompt"></div>
+<figure id="demo" hidden>
+<img id="motion" alt="当前关节摆动方向">
+<figcaption id="caption"></figcaption>
+<div id="meter"><span id="raw">读取中</span><strong id="angle"></strong></div>
+</figure>
+<div id="limits"></div>
 <div id="result" role="status"></div>
-<section><button id="redo">重测</button><button id="mark">记录</button></section>
-<p><small id="note"></small></p>
+<footer><button id="redo">重测</button><button id="mark" disabled>读取中</button></footer>
+<small id="note"></small>
+<div id="summary"></div>
+<details id="jig"><summary id="jig_title">全身零位</summary><div id="grid"></div></details>
 <script>
 const el=id=>document.getElementById(id)
-const tabs=[...document.querySelectorAll('nav button')]
-let data,mode=0,j=0,step=0,busy=false
-const done=(m,i)=>m===2?data.done[i]?.span:data.done[i]
-const items=m=>data.names.map((_,i)=>i).filter(i=>m===3?i>=15:i<15)
-function select(m,i){
+const deg=x=>(x>0?'+':'')+x.toFixed(1)+'°'
+const radians=x=>deg(x*180/Math.PI)
+let data, j, mode, side, busy=false, redo=false, live=true
+const done=(m,k)=>m==='dir'?data.done[k]?.sign:data.done[k]?.span
+const remaining=m=>data.ids.findIndex((_,k)=>!done(m,k))
+const count=m=>data.ids.filter((_,k)=>done(m,k)).length
+const zero=k=>data.jig.pos[data.ids[k]-10]
+function select(m,k,which){
+  if(busy)return
   mode=m
-  j=i??items(m).find(k=>!done(m,k))??items(m)[0]
-  step=0
+  j=k??Math.max(0,remaining(mode))
+  const r=data.done[j]
+  side=j===9?'positive':which??(r?.positive!=null&&r?.negative==null?'negative':'positive')
+  redo=false
   el('result').textContent=''
+  el('raw').textContent='读取中'
+  el('angle').textContent=''
   render()
 }
 function render(){
-  const jig=data.jig, r=data.done[j], rack=mode===0, direction=mode===1, range=mode===2, imu=mode===3
-  const complete=!!done(mode,j)&&step===0
-  tabs.forEach((b,i)=>{b.disabled=busy||(!jig&&i!==0);b.setAttribute('aria-current',i===mode)})
-  el('picker').hidden=rack
-  el('joint').replaceChildren(...items(mode).map(i=>new Option((done(mode,i)?'✓ ':'')+data.names[i]+(i<15?' · ID '+data.ids[i]:''),i)))
-  el('joint').value=j
-  el('joint').disabled=el('next').disabled=busy
-  const count=m=>items(m).filter(i=>done(m,i)).length
-  el('progress').textContent=(jig?'已记零位 15/15':'尚未记录零位')+' · 方向 '+count(1)+'/15 · 行程 '+count(2)+'/15 · 姿态 '+count(3)+'/6'
-  el('grid').hidden=!rack||!jig
-  el('views').hidden=rack||imu||j===9
-  if(!el('views').hidden){
-    el('zero').src='/'+j+'-0.jpg'
-    el('plus').src='/'+j+'-18.jpg'
+  const rack=!data.jig, dir=mode==='dir', r=data.done[j], start=data.pending[j], mouth=j===9
+  const finished=dir?!!r&&start==null:r?.[side]!=null
+  const positive=dir||side==='positive'
+  for(const m of ['dir','range']){
+    el(m).setAttribute('aria-pressed',m===mode)
+    el(m).textContent=(m==='dir'?'方向':'行程')+'　'+count(m)+'/15'
   }
-  el('redo').hidden=rack||imu||(!step&&!complete)
-  el('redo').disabled=busy
-  el('mark').disabled=busy||(range&&!r)
-  let title,prompt,label,note='左右按鸭子自身方向。托稳躯干，避开夹点和线束，遇阻即停。'
+  el('tabs').hidden=el('picker').hidden=el('demo').hidden=rack
+  el('ends').hidden=rack||dir||mouth
+  el('jig').hidden=rack
+  el('redo').hidden=rack||(!finished&&(!dir||start==null))||redo
+  el('redo').textContent=dir?(start!=null?'重记起点':'重测方向'):'重测此端'
+  document.querySelectorAll('button,select').forEach(b=>b.disabled=busy)
   if(rack){
-    title=jig?'全身零位已记录':'把鸭子放入零位架'
-    prompt=jig?'架上读数按舵机 ID 保存。托住躯干取下鸭子，让待测关节活动自如，再进入方向确认。':'确认头、躯干和双脚全部就位，嘴闭合。静止后一次读取 15 台舵机。'
-    if(jig)el('grid').innerHTML=jig.ids.map((id,k)=>'<div><small>ID '+id+'</small>'+jig.pos[k]+'</div>').join('')
-    label=jig?'已取下，开始确认方向':'记录全身零位'
-    note=(jig?'记录时间 '+jig.time.replace('T',' ')+'。':'')+'本页只读，不会写 EEPROM、上力或更新控制配置。'
-  }else if(imu){
-    title=data.names[j];prompt=j===15?'保持机身直立静止 5 秒。':'从直立开始，点击后用 1 秒缓慢动作约 15°，保持 2 秒，再缓慢回正。'
-    label=complete?'重新采集 5 秒':'开始采集 5 秒'
-  }else if(complete){
-    title=data.names[j]+' · '+(direction?'方向已确认':'行程已记录')
-    prompt='ID '+r.id+' · 方向 '+(r.sign>0?'+1':'−1')+' · 架上零位 '+(2048+r.offset)+' · 位移 '+(r.delta*360/4096).toFixed(1)+'°'+(r.span?' · 行程 '+r.span.join(' – '):'')+(r.wrap?' · 需要检查跨圈':'')
-    label=items(mode).every(i=>done(mode,i))?(direction?'进入行程确认':'进入姿态采集'):'下一个未完成关节'
-  }else if(direction){
-    title=data.names[j]+' · '+data.moves[j]
-    prompt=step===1?'按上方方向移动约 5～10°，让这个关节停一下再确认。其他关节可以跟着动。':'点击「记录起点」，看到提示后再动。只看当前舵机，其他关节可以自由活动。'
-    label=step===1?'确认方向':'记录起点'
-  }else{
-    title=data.names[j]+' · '+(step===2?'反向行程':data.moves[j])
-    prompt=!r?'请先完成该关节方向确认。':step===2?'缓慢越过零位，到反向可安全到达的位置，停稳后记录。':'只测选中的舵机。沿上方方向移动到安全位置，停稳后记录。不要硬顶。'+(j===9?'闭嘴端使用架上零位。':'')
-    label=step===2?'记录反向行程':'记录正向行程'
+    el('title').textContent='放入零位架'
+    el('prompt').textContent='头、躯干、双脚就位，嘴闭合后保持静止。'
+    el('mark').textContent='记录全身零位'
+    el('note').textContent='仅读取 15 台编码器，不写入舵机。'
+    return
   }
-  el('title').textContent=title;el('prompt').textContent=prompt
-  el('mark').textContent=label;el('note').textContent=note
+  history.replaceState(null,'','#'+[mode,j,side].join('/'))
+  el('joint').replaceChildren(...data.names.map((name,k)=>new Option((done(mode,k)?'✓ ':'')+name+' · ID '+data.ids[k],k)))
+  el('joint').value=j
+  for(const [id,key,label] of [['pos','positive','正向'],['neg','negative','反向']]){
+    el(id).setAttribute('aria-pressed',key===side)
+    el(id).textContent=label+(r?.[key]!=null?' '+deg((r[key]-zero(j))*r.sign*360/4096):'')
+  }
+  const src='/'+j+(positive?'-pos':'-neg')+'.webp'
+  if(el('motion').getAttribute('src')!==src)el('motion').src=src
+  el('caption').textContent=positive?'正向示意':'反向示意'
+  el('title').textContent=data.moves[j][positive?0:1]
+  el('jig_title').textContent='架上零位已保存 · 15/15'
+  el('grid').innerHTML=data.jig.ids.map((id,k)=>'<div><small>ID '+id+'</small>'+data.jig.pos[k]+'</div>').join('')
+  el('limits').textContent=dir?'':('站姿参考 '+deg(data.home[j])+(r?.span?'　已测 '+r.limit_rad.map(radians).join(' 至 '):''))
+  let message,label
+  if(!dir&&!r){
+    message='这个关节还没有方向记录。'
+    label='先测本关节方向'
+  }else if(finished&&!redo){
+    message=dir?'已确认方向 '+(r.sign>0?'+1':'−1')+'，本次移动 '+deg(Math.abs(r.delta)*360/4096)+'。':'这一端已记录。'
+    label=!dir&&!r.span?'测量另一端':remaining(mode)!==-1?'下一个未完成关节':dir?'进入行程测量':'行程已全部记录'
+    if(!dir&&remaining(mode)===-1)el('mark').disabled=true
+  }else if(dir){
+    message=start==null?'保持当前角度，点「记录起点」。其他关节可以自由活动。':'按动图方向移动约 5～10°，让这个关节停一下，再点确认。'
+    label=start==null?'记录起点':'确认方向'
+  }else{
+    message='从零位往图示方向缓慢摆到安全位置，停稳后记录。'+(mouth?'闭嘴端已采用架上零位。':'两端可分开记录。')
+    label=positive?'记录正向行程':'记录反向行程'
+  }
+  el('prompt').textContent=message
+  el('mark').textContent=busy?'正在读取…':label
+  el('note').textContent='绿色部分随关节摆动。左右以鸭子自身为准，动图只示方向，遇阻即停。'
+  const missed=data.names.filter((_,k)=>data.done[k]?.home_ok===false)
+  el('summary').textContent=dir?'':missed.length?'当前行程未覆盖站姿：'+missed.join('、')+'。保留实测值，不要强推。':count('range')===15?'15 个关节均覆盖站姿，数据已保存，未启用控制。':''
 }
-tabs.forEach((b,i)=>b.onclick=()=>select(i))
-el('joint').onchange=()=>select(mode,Number(el('joint').value))
-el('next').onclick=()=>{const ids=items(mode);select(mode,ids[(ids.indexOf(j)+1)%ids.length])}
-el('redo').onclick=()=>{step=mode===1?-1:1;el('result').textContent='';render()}
-el('mark').onclick=async()=>{
-  if(busy||!data)return
-  if(mode===0&&data.jig)return select(1)
-  if((mode===1||mode===2)&&!step&&done(mode,j))
-    return select(items(mode).every(i=>done(mode,i))?mode+1:mode)
-  const action=['jig',step===1?'direction':'start',step===2?'negative':'positive','imu'][mode]
-  busy=true;render()
-  el('result').textContent=mode===3?'正在采集，请按提示操作…':mode===0?'正在读取全身零位…':'正在读取 ID '+data.ids[j]+'…'
-  try{
-    const r=await (await fetch('/mark',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([j,action])})).json()
-    if(r.error)el('result').textContent=r.error
-    else if(mode===0){data.jig=r;el('result').textContent='已一次采集 15 台，取下后再测方向。'}
-    else if(r.ready){step=1;el('result').textContent='起点已读取，现在可以移动。'}
-    else{
-      data.done[j]=r
-      step=mode===2&&action==='positive'&&j!==9?2:0
-      el('result').textContent=step?'已记录正向。':mode===3?'已采集，请点下一项。':'已保存。'
+async function request(k,action){
+  const res=await fetch('/mark',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([k,action])})
+  const v=await res.json()
+  if(v.error)throw Error(v.error)
+  return v
+}
+async function poll(){
+  const k=j
+  if(data.jig&&!busy&&!document.hidden&&live){
+    try{
+      const {value}=await request(k,'live')
+      if(k===j&&!busy){
+        const start=data.pending[k], sign=data.done[k]?.sign
+        el('raw').textContent='编码器 '+value
+        el('angle').textContent=mode==='dir'&&start!=null?'已动 '+deg(Math.abs(value-start)*360/4096):sign?'关节 '+deg((value-zero(k))*sign*360/4096):'距零位 '+deg(Math.abs(value-zero(k))*360/4096)
+      }
+    }catch(e){
+      el('raw').textContent='读取中断'
+      el('angle').textContent='请刷新'
+      live=false
     }
-  }catch{el('result').textContent='读取失败，请停止操作并告知。'}
+  }
+  if(live)setTimeout(poll,250)
+}
+el('dir').onclick=()=>select('dir')
+el('range').onclick=()=>select('range')
+el('prev').onclick=()=>select(mode,(j+14)%15)
+el('next').onclick=()=>select(mode,(j+1)%15)
+el('joint').onchange=()=>select(mode,Number(el('joint').value))
+el('pos').onclick=()=>select(mode,j,'positive')
+el('neg').onclick=()=>select(mode,j,'negative')
+el('redo').onclick=()=>{
+  redo=true
+  if(mode==='dir')delete data.pending[j]
+  el('result').textContent=''
+  render()
+}
+el('mark').onclick=async()=>{
+  if(!data||busy)return
+  const dir=mode==='dir',r=data.done[j],start=data.pending[j]
+  if(data.jig&&!dir&&!r)return select('dir',j)
+  if(data.jig&&!redo&&(dir?r&&start==null:r?.[side]!=null)){
+    if(!dir&&!r.span)return select(mode,j,side==='positive'?'negative':'positive')
+    return select(remaining(mode)<0?'range':mode)
+  }
+  const action=!data.jig?'jig':dir?(start==null?'start':'direction'):side
+  busy=true;el('result').textContent='';render()
+  try{
+    const v=await request(j,action)
+    if(action==='jig')data.jig=v
+    else if(action==='start')data.pending[j]=v.start
+    else{
+      data.done[j]=v
+      if(dir)delete data.pending[j]
+      if(!dir&&!v.span)side=side==='positive'?'negative':'positive'
+      el('result').textContent=dir&&r?.span&&!v.span?'方向已改变，请重测该关节行程。':!dir&&!v.span?'已保存一端，请按新动图测另一端。':'已保存'
+    }
+    redo=false
+  }catch(e){el('result').textContent=e.message}
   finally{busy=false;render()}
 }
-document.querySelectorAll('button,select').forEach(x=>x.disabled=true)
-fetch('/list').then(r=>r.json()).then(x=>{
-  data=x
-  select(Object.keys(x.done).length?1:0)
+document.querySelectorAll('button,select').forEach(b=>b.disabled=true)
+fetch('/list').then(r=>r.json()).then(v=>{
+  data=v
+  const [m,k,s]=location.hash.slice(1).split('/')
+  if(['dir','range'].includes(m)&&data.ids[k])select(m,Number(k),s)
+  else select(remaining('dir')<0?'range':'dir')
+  poll()
 }).catch(()=>el('result').textContent='无法读取标定状态，请刷新页面。')
 </script></html>
