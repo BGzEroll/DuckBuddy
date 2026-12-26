@@ -123,6 +123,7 @@ Raw3 vector(const uint8_t *p) { return {int16_t(le16(p)), int16_t(le16(p + 2)), 
 void timestamp(const uint8_t *p) {
     uint32_t raw = le16(p) | (uint32_t(le16(p + 2)) << 16);
     uint32_t delta = raw - uint32_t(slot.ticks);
+    if(slot.ticks && (!delta || delta>92)) ++time_errors;
     slot.ticks += delta;
     slot.mask |= Time;
 }

@@ -1,0 +1,10 @@
+#pragma once
+#define PDB_FLASH 0x08000000
+#define PDB_APP 0x08001000
+#define PDB_INFO 0x0800f800
+#define PDB_PAGE 2048
+#define PDB_MARK 0x31333047
+#define PDB_STACK 0x20001ff0
+#define PDB_SRAM 0x20000000
+#define PDB_TAG_OFFSET 192
+#define PDB_COMMIT 0x54494d4d4f434244

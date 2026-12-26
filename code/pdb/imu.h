@@ -4,6 +4,8 @@
 namespace imu {
 // SYSCLK/APB 已设为 64 MHz。初始化一次，返回 WHO_AM_I 是否匹配。
 bool init();
+extern volatile uint32_t spi_errors;
+extern uint32_t overflows, time_errors;
 bool pending();
 void process(); // 前台单次最多解析一个 FIFO 批次，不等待硬件
 float tick_us();
