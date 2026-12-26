@@ -15,6 +15,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(root))
 import walk
 
@@ -58,6 +59,7 @@ def status():
         rest=rest,
         output=o,
         trace=g["frame"],
+        action=(g["frame"] or {}).get("action"),
         health=h,
         feedback_ms=g["feedback_age_ms"],
         phase=rest.get("phase") or f["policy"],
@@ -85,12 +87,14 @@ def seated(s):
     )
 
 
-def wait(test, label, duration=12, stable=0):
+def wait(test, label, duration=12, stable=0, allow_paused=False):
     begin = time.monotonic()
     since = None
     while True:
         s = status()
         now = time.monotonic()
+        if not allow_paused and s["policy"] == "paused":
+            raise RuntimeError(f"{label} 已中断，保持扭矩，{brief(s)}")
         if test(s):
             if since is None:
                 since = now
@@ -99,7 +103,7 @@ def wait(test, label, duration=12, stable=0):
         else:
             since = None
         if now - begin > duration:
-            raise RuntimeError(f"{label} 未确认，{brief(s)}")
+            raise RuntimeError(f"{label} 等待超时，未发送中断，{brief(s)}")
         time.sleep(0.04)
 
 
@@ -113,15 +117,23 @@ def stopped(s):
 
 def stop():
     walk.stop()
-    return wait(stopped, "收步")
+    return wait(stopped, "收步", allow_paused=True)
 
 
-def seat_head(on):
+def seat_head(on, *, lowering=False, landed=False):
     # This unit carries a supply converter behind the original battery.
     # Feed a neck request to the network. Never add to its joint targets.
     profile = json.loads((walk.profile / "profile.json").read_text())
     if profile.get("sit_neck_deg"):
         angle = profile["sit_neck_deg"] if on else 0.0
+        if lowering:
+            # r16 head request, not a servo target. Keep the head forward
+            # as the support changes from soles to folded lower legs.
+            angle = walk.LANDING_NECK
+        elif landed:
+            # Coming back from the forward trim, -36 left this neck near
+            # -20 degrees under load. Restore the old seated joint position.
+            angle = walk.SEATED_NECK
         command(
             "head",
             neck_pitch=math.radians(angle),
@@ -222,13 +234,36 @@ def sit():
         ):
             return brace()
         raise RuntimeError("当前卸力姿态无法直接坐下，先核实支撑及倒地姿态")
-    if s["policy"] != "sit" and not s["rest"]:
+    if s["rest"]:
+        return s
+
+    def landed(f):
+        # Failed landings kept tipping past -16 deg. Stable seats recovered to -4..-6.
+        return f["policy"] == "sit" and seated(f) and f["pitch"] > -10
+
+    if s["policy"] != "sit":
         if not standing(s):
             s = wait(standing, "等待起立")
+        mark = walk.stamp()
         seat_head(True)
         wait(standing, "下坐前站稳", stable=0.55)
-        command("do", skill="sit_toggle")
-    return wait(lambda f: f["policy"] == "sit" and seated(f), "坐稳", stable=0.45)
+        with walk.command_lock():
+            if walk.stamp() != mark:
+                raise RuntimeError("已取消下坐，仍由站立策略接管")
+            command("do", skill="sit_toggle")
+        # Leave the initial standing balance alone. Lead the ankle fold
+        # once squat is visible, then restore the verified seated trim.
+        wait(
+            lambda f: f["policy"] == "sit" and walk.folding(f["pitch"], f["joints"]),
+            "下蹲",
+        )
+        seat_head(True, lowering=True)
+        wait(
+            lambda f: f["policy"] == "sit" and walk.folded(f["pitch"], f["joints"]),
+            "腿架着地",
+        )
+        seat_head(True, landed=True)
+    return wait(landed, "坐稳", stable=0.45)
 
 
 def rest(deep):
@@ -240,6 +275,7 @@ def rest(deep):
     return wait(
         lambda f: (
             f["phase"] == "resting"
+            and math.hypot(*f["gyro"]) < 0.15
             and len(f["torque_ids"]) == (0 if f["rest"]["deep"] else 4)
         ),
         "休息",
@@ -261,6 +297,11 @@ def inactive():
 
 
 def start():
+    workdir = subprocess.check_output(
+        ["systemctl", "show", "-p", "WorkingDirectory", "--value", unit], text=True
+    ).strip()
+    if workdir != str(root):
+        raise RuntimeError("服务尚未指向当前内存目录，请先执行 install-core.sh")
     service("start")
     end = time.monotonic() + 12
     while time.monotonic() < end:
@@ -307,17 +348,13 @@ def deploy(path, resume):
         staged = root / "robotd.new"
         shutil.copyfile(path, staged)
         staged.chmod(0o755)
-        # The board mounts ext4 with commit=600. A power interruption
-        # previously left a renamed robotd with a zeroed ELF header.
         with staged.open("rb") as f:
-            os.fsync(f.fileno())
             if f.read(4) != b"\x7fELF":
                 raise ValueError("robotd 文件头损坏")
         subprocess.run([staged, "--help"], stdout=subprocess.DEVNULL, check=True)
     shutdown()
     if path:
         os.replace(staged, binary)
-        subprocess.run(["sync", "-f", binary], check=True)
     s = start()
     if resume:
         s = stand()
@@ -334,10 +371,24 @@ def run(a):
         return {"phase": "shutdown"} if inactive() else status()
     if action == "stop":
         return stop()
+    if action == "abort":
+        # Out of band: the command being interrupted owns motion.lock.
+        walk.stop()
+        walk.rpc("gateway.abort")
+        return wait(
+            lambda s: s["policy"] in ("paused", "stand"),
+            "起坐中断",
+            duration=1,
+            allow_paused=True,
+        )
     if action == "relax":
         walk.stop()
         command("relax")
-        return wait(lambda s: not s["enabled"] and not s["torque_ids"], "卸力")
+        return wait(
+            lambda s: not s["enabled"] and not s["torque_ids"],
+            "卸力",
+            allow_paused=True,
+        )
     if action == "capture" and a.ticks:
         # Stream immediately: a supply interruption can erase the board's tmpfs.
         with (
@@ -365,11 +416,11 @@ def run(a):
         return None if str(a.out) == "-" else status()
     if action == "capture":
         end = time.monotonic() + a.time
-        with a.out.open("x") as f:
+        with nullcontext(sys.stdout) if str(a.out) == "-" else a.out.open("x") as f:
             while time.monotonic() < end:
                 s = status()
-                print(json.dumps(s, separators=(",", ":")), file=f)
-        return status()
+                print(json.dumps(s, separators=(",", ":")), file=f, flush=True)
+        return None if str(a.out) == "-" else status()
     if action == "move":
         initial = status()
         if not standing(initial):
@@ -400,6 +451,17 @@ def run(a):
             raise RuntimeError(f"未确认行走反馈，{evidence}")
         return s
     with walk.claim():
+        if action == "rejoin":
+            s = status()
+            if s["policy"] != "paused" or not (seated(s) or s["home_distance"] < 0.25):
+                raise RuntimeError("没有可接管的暂停端姿，保持现状，检查支撑")
+            walk.rpc("gateway.rejoin")
+            return wait(
+                lambda f: standing(f) or (f["policy"] == "sit" and seated(f)),
+                "重新接管",
+                stable=1.0,
+                allow_paused=True,
+            )
         if action == "brace":
             return brace()
         if action == "hold":
@@ -452,6 +514,13 @@ def brief(f):
         return "控制服务已停止"
     h = f["health"]
     prefix = "移动被打断 " if f.get("interrupted") else ""
+    if progress := f.get("action"):
+        prefix += f"{progress['phase']} 参考进度 {progress['fraction']:.0%} "
+        if reason := progress["waiting_for"]:
+            unit_name = "°/s" if reason == "angular_speed" else "°"
+            prefix += f"等待 {reason} 差 {progress['gap']:.1f}{unit_name} 未改善 {progress['idle_ticks']} 拍 "
+        if progress["stopped"]:
+            prefix += f"{progress['stopped']} 保持实测姿态 "
     if "motion" in f:
         m = f["motion"]
         prefix += f"行走采样 {m['walk_samples']} 帧，腿部最大变化 {math.degrees(m['leg_change_rad']):.1f}°，位移需看画面 "
@@ -537,6 +606,8 @@ def main():
         "recover",
         "move",
         "stop",
+        "abort",
+        "rejoin",
         "head",
         "relax",
         "capture",
@@ -569,23 +640,40 @@ def main():
         if name == "capture":
             c.add_argument("--ticks", action="store_true", help="记录控制线程原始帧")
             c.add_argument("--time", type=float, required=True)
-            c.add_argument("--out", type=Path, required=True)
+            c.add_argument("--out", type=Path, default=Path("-"))
         if name == "deploy":
             c.add_argument("binary", type=Path)
         if name in ("deploy", "restart"):
             c.add_argument("--stand", action="store_true")
     a = p.parse_args()
     try:
+        if a.action in ("capture", "camera"):
+            if str(a.out) != "-":
+                walk.require_ram(a.out.resolve().parent)
+        elif a.action in ("start", "restart", "deploy"):
+            walk.require_ram(root)
         if a.action == "depth":
             print(json.dumps(depth()))
             return 0
         if a.action == "camera":
-            camera(a.out, a.time)
+            if str(a.out) == "-":
+                import tempfile
+
+                suffix = ".mp4" if a.time else ".jpg"
+                with tempfile.TemporaryDirectory(dir="/dev/shm") as folder:
+                    path = Path(folder) / ("camera" + suffix)
+                    camera(path, a.time)
+                    with path.open("rb") as f:
+                        shutil.copyfileobj(f, sys.stdout.buffer)
+            else:
+                camera(a.out, a.time)
             return 0
         s = run(a)
         if s is None:
             return 0
         print(json.dumps(s, ensure_ascii=False) if a.json else brief(s))
+        if s.get("fall_observed"):
+            return 1
     except (RuntimeError, OSError, ValueError, subprocess.CalledProcessError) as e:
         print(
             json.dumps({"error": str(e)}, ensure_ascii=False) if a.json else str(e),

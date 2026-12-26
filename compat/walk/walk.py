@@ -2,8 +2,8 @@
 """Local r16 controller. No startup torque, raw frame API or automatic restart."""
 
 import argparse
-import fcntl
 import contextlib
+import fcntl
 import json
 import math
 import os
@@ -15,7 +15,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent
 sock = root / "control.sock"
-stop_file = root / "stop"
+stop_file = Path("/dev/shm") / f"duck-stop-{os.getuid()}"
 profile = root / "current"
 
 
@@ -34,7 +34,31 @@ def rpc(method, **params):
     return res["result"]
 
 
+# The actuator trim is a policy input in degrees, not a position command.
+LANDING_NECK = -65.0
+SEATED_NECK = -24.0
+
+
+def folding(pitch, joints):
+    return pitch <= -7 or joints[3] - joints[13] >= math.radians(20)
+
+
+def folded(pitch, joints):
+    return pitch > -10 and joints[3] - joints[13] >= math.radians(120)
+
+
+def require_ram(folder):
+    filesystem = subprocess.check_output(
+        ["findmnt", "-n", "-o", "FSTYPE", "-T", folder.resolve()], text=True
+    ).strip()
+    if filesystem != "tmpfs":
+        raise RuntimeError(f"{folder} 不在内存盘，请使用 RAM 工作目录或通过 SSH 输出")
+
+
 def run(mode, record, six_face=None):
+    require_ram(root)
+    if record:
+        require_ram(record.resolve().parent)
     if six_face is None:
         six_face = json.loads((profile / "profile.json").read_text()).get(
             "six_face", False
@@ -99,7 +123,7 @@ def run(mode, record, six_face=None):
 
 
 def claim():
-    lease = (root / "motion.lock").open("a")
+    lease = (Path("/dev/shm") / f"duck-motion-{os.getuid()}.lock").open("a")
     try:
         fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:

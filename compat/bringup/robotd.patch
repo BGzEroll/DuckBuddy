@@ -382,7 +382,7 @@
 +                Ok(applied) => limits.extend(applied.limits),
 +                Err(e) => tracing::warn!(error = %e, "bus write failed"),
 +            }
-+            if monitor::live() && trace.timing(policy_raw,targets,stages,write_ns,policy_label,|| {
++            if monitor::live() && trace.timing(policy_raw,targets,stages,write_ns,policy_label,action.progress,|| {
 +                let Some(s)=sensors.as_ref() else { return serde_json::Value::Null; };
 +                serde_json::json!({
 +                    "model":detail.as_ref().map(|(obs,u,t,k)| serde_json::json!({"obs":obs.as_slice(),"unfiltered":u,"filtered":t,"scale":k})),
@@ -450,35 +450,42 @@
 @@ -1608,4 +1609,5 @@
      let limp_fall_pose = Duration::from_millis(params.safety.limp_fall_pose_ms);
      let mut limp_fall = LimpFall::Idle;
-+    let mut rise: Option<staged::Rise> = None;
++    let mut action = staged::Action::default();
      // After a hand-back: how long the robot has been upright since. While it is `Some` the
      // twist stays at zero, so the standing network — the stand-up — keeps the robot until
-@@ -2704,4 +2706,18 @@
+@@ -2704,4 +2706,26 @@
          };
 
-+        if !driving {
-+            rise = None;
-+        }
-+        if monitor::SESSION.get().is_some_and(|m| m.stage_requested.swap(false, Ordering::AcqRel))
-+            && driving && !rest.active() && shutdown_sit.is_none()
-+            && let (Some(c), Some(s)) = (controller.as_mut(), sensors.as_ref())
-+            && c.is_sitting() && s.imu.gravity[2] < -0.94
-+            && duck_control::leg_distance(&s.positions, &duck_control::SIT_POSITION) < SEATED_BOOT_RAD
-+        {
-+            c.begin_staged_rise();
-+            leg_blend = None;
-+            rise = Some(staged::Rise::default());
-+            tracing::info!("staged rise from seated support");
++        let request = monitor::SESSION.get().and_then(|m|m.action_request.swap(None));
++        let mut custom_step = None;
++        if !driving || rest.active() || shutdown_sit.is_some() {
++            action = staged::Action::default();
++        } else if let (Some(c), Some(s)) = (controller.as_mut(), sensors.as_ref()) {
++            let request = request.as_deref().map(String::as_str);
++            let seated = duck_control::leg_distance(&s.positions, &duck_control::SIT_POSITION) < SEATED_BOOT_RAD;
++            let upright = s.imu.gravity[2] < -0.94;
++            if request == Some("gateway.rejoin")
++                && let Some(seated) = action.rejoin(s, SEATED_BOOT_RAD)
++            {
++                c.begin_staged_rise();
++                if seated { c.begin_shutdown_sit(); }
++                leg_blend = Some((s.positions,0.0));
++            }
++            if request == Some("gateway.staged") && !action.paused() && c.is_sitting() && seated && upright {
++                c.begin_staged_rise();
++                leg_blend = None;
++                action.start();
++            }
++            custom_step = action.step(s, c.is_sitting(), request == Some("gateway.abort"));
 +        }
          let mut step_ms = 0.0;
          let mut stages = [0;3];
-@@ -2740,4 +2756,13 @@
+@@ -2740,4 +2756,12 @@
                  LimpFall::Idle => unreachable!("in_limp_fall excludes Idle"),
              },
-+            (true, Some(sensors)) if rise.is_some() => {
-+                let (target, label, done) = rise.as_mut().unwrap().target(sensors);
++            _ if custom_step.is_some() => {
++                let (target, label, done) = custom_step.unwrap();
 +                if done {
-+                    rise = None;
 +                    hold = target;
 +                    leg_blend = Some((hold,0.0));
 +                }

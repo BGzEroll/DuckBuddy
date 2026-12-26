@@ -34,6 +34,10 @@ struct Input {
     #[serde(default)]
     staged: bool,
     #[serde(default)]
+    abort: bool,
+    #[serde(default)]
+    rejoin: bool,
+    #[serde(default)]
     hold: bool,
 }
 
@@ -44,7 +48,7 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
     let mut controller = controller!(control, policy, p);
     controller.reset();
     let mut command = Command::default();
-    let mut rise = Some(staged::Rise::default());
+    let mut action = staged::Action::default();
     let mut resume_tick = ramp;
     let mut last_speed = None;
     let mut last_pos = None;
@@ -75,10 +79,23 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
         let first = *start.get_or_insert(positions);
         let prev = last_pos.unwrap_or(raw);
         let previous = decode(prev);
-        let (mut target, gain, label) = if u.staged && rise.is_some() {
-            let (q, label, done) = rise.as_mut().unwrap().target(&sensors);
+        if u.rejoin
+            && let Some(seat) = action.rejoin(&sensors, 0.25)
+        {
+            controller.reset();
+            if seat {
+                controller.begin_shutdown_sit();
+            }
+            brace = positions;
+            resume_tick = tick as u32;
+        }
+        if tick == 0 && u.staged {
+            action.start();
+        }
+        let (mut target, gain, label) = if let Some((q, label, done)) =
+            action.step(&sensors, controller.is_sitting(), u.abort)
+        {
             if done {
-                rise = None;
                 resume_tick = tick as u32 + 1;
                 brace = q;
             }
@@ -148,7 +165,7 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
         writeln!(
             out,
             "{}",
-            json!({"goal":by_id,"desired":desired,"limited":limited,"policy":label,
+            json!({"goal":by_id,"desired":desired,"limited":limited,"policy":label,"action":action.progress,
              "kp":c.position_kp.map(|v|kp_for_gain(gain,v))})
         )?;
     }

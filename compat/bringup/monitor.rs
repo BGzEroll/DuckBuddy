@@ -29,7 +29,7 @@ pub struct Monitor {
     powered: AtomicBool,
     pub hold_requested: AtomicU64,
     pub bracing: AtomicBool,
-    pub stage_requested: AtomicBool,
+    pub action_request: ArcSwapOption<String>,
     record_until: AtomicU64,
     pub locked: AtomicU64,
     pub info: OnceLock<Value>,
@@ -64,7 +64,7 @@ impl Monitor {
                     powered: false.into(),
                     hold_requested: 0.into(),
                     bracing: false.into(),
-                    stage_requested: false.into(),
+                    action_request: ArcSwapOption::empty(),
                     record_until: 0.into(),
                     locked: 0.into(),
                     info: OnceLock::new(),
@@ -104,8 +104,18 @@ impl Monitor {
                 self.hold_requested.store(kind, Ordering::Release);
                 Some(proto::Response::ok(id, &json!({"accepted":true})))
             }
-            "gateway.staged" if self.live.is_some() => {
-                self.stage_requested.store(true, Ordering::Release);
+            "gateway.staged" | "gateway.abort" | "gateway.rejoin" if self.live.is_some() => {
+                // Abort supersedes a queued start/rejoin, never the reverse.
+                let pending = Some(Arc::new(request.method.clone()));
+                if request.method == "gateway.abort" {
+                    self.action_request.store(pending);
+                } else if self
+                    .action_request
+                    .compare_and_swap(&None::<Arc<String>>, pending)
+                    .is_some()
+                {
+                    return err("action request already pending");
+                }
                 Some(proto::Response::ok(id, &json!({"accepted":true})))
             }
             "gateway.record" if self.live.is_some() && self.trace.is_none() => {
@@ -453,6 +463,7 @@ impl Trace {
         stage: [u64; 3],
         write: u64,
         policy: &str,
+        action: Option<staged::Progress>,
         details: impl FnOnce() -> Value,
     ) -> std::io::Result<()> {
         let m = SESSION.get().unwrap();
@@ -471,7 +482,7 @@ impl Trace {
             self.upstream_clipped[j] += u64::from((targets[j] - o.safe[j]).abs() > 1e-8);
         }
         m.last.store(Some(Arc::new(
-            json!({"seq":s.seq,"end_ns":end,"policy":policy,
+            json!({"seq":s.seq,"end_ns":end,"policy":policy,"action":action,
             "raw":raw,"author":targets,"clipped":self.clipped,"peak_rad":self.peak,
             "r16_clipped":self.upstream_clipped,"elapsed_us":(end-s.start_ns)/1000}),
         )));
@@ -504,7 +515,7 @@ impl Trace {
             "corrected_accel":gateway::tilt::corrected_accel(s.accel),
             "start":s.start_ns,"servo":s.servo_done_ns,"imu":s.finish_ns,
             "age_us":s.published.map(|v|s.granted.wrapping_sub(v)), "stage":stage,
-            "write":write,"end":end,"policy":policy,"raw":raw,"author":targets,"output":&*o,"pos":s.pos,"current":s.current,"target":s.target})
+            "write":write,"end":end,"policy":policy,"action":action,"raw":raw,"author":targets,"output":&*o,"pos":s.pos,"current":s.current,"target":s.target})
         );
         if let Err(e) = result {
             self.log = None;

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import mujoco as mj
 import numpy as np
+import walk
 
 root = Path(__file__).resolve().parents[2]
 src = root / "build/policy-r16"
@@ -94,6 +95,7 @@ def run(
     shin_mm=0.0,
     speed_lag=0,
     sit_neck=0.0,
+    landing=False,
     rise_neck=None,
     staged=None,
     rise_from=None,
@@ -192,6 +194,8 @@ def run(
     queue = deque([d.qpos[qa].copy()] * (lag + 1), maxlen=lag + 1)
     states = []
     velocities = deque([np.zeros(14)] * (speed_lag + 1), maxlen=speed_lag + 1)
+    lowering = False
+    landed = False
     rise_tick = 100 + round(duration * 50)
     if rise_from:
         rise_tick = (
@@ -229,6 +233,19 @@ def run(
                     raw[14] = round(2048 - pose["joints"][9] / unit)
                 speed[ids] = np.rint(velocities[0] * sign / speed_unit)
                 neck = sit_neck
+                if landing and sit and 100 <= tick - ramp < rise_tick:
+                    # The CLI observes every other 50 Hz frame.
+                    if tick % 2 == 0:
+                        pitch = np.degrees(np.arcsin(gravity[0]))
+                        joints = np.insert(q, 9, 0.0)
+                        if lowering and walk.folded(pitch, joints):
+                            lowering, landed = False, True
+                        elif not landed and walk.folding(pitch, joints):
+                            lowering = True
+                    if landed:
+                        neck = walk.SEATED_NECK
+                    elif lowering:
+                        neck = walk.LANDING_NECK
                 if rise_neck is not None and tick - ramp >= rise_tick:
                     neck = rise_neck
                 inputs = {
@@ -318,7 +335,7 @@ def run(
                     else:
                         d.ctrl[aids] = queue[0]
                     mj.mj_step(m, d)
-                    if (staged or rise_from) and tick:
+                    if (sit or staged or rise_from) and tick:
                         support = set()
                         for j, c in enumerate(d.contact):
                             if m.geom("floor").id in c.geom:
@@ -391,6 +408,9 @@ if __name__ == "__main__":
         "--shin-mm", type=float, default=0.0, help="下腿等效接触余量，单位 mm"
     )
     p.add_argument("--speed-lag", type=int, default=0, help="额外速度寄存器延迟拍数")
+    p.add_argument(
+        "--landing", action="store_true", help="与 --sit 一起复用实机下坐头颈时序"
+    )
     p.add_argument("--sit-neck", type=float, default=0.0)
     p.add_argument("--rise-neck", type=float)
     p.add_argument("--current", default=default_current, type=float)

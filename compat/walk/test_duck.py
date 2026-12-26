@@ -1,6 +1,7 @@
 """Agent command tests use recorded state shapes only. No IPC or hardware."""
 
 import unittest
+from contextlib import nullcontext
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
@@ -23,6 +24,7 @@ def pose(policy="stand", **fields):
             "safety": {"gravity": [0.0, 0.0, -1.0], "fallen": False},
             "torque_ids": list(range(10, 24)),
             "phase": policy,
+            "pitch": 0.0,
         },
         **fields,
     )
@@ -110,6 +112,66 @@ class Commands(unittest.TestCase):
         self.assertFalse(duck.standing(pose("lie_rise")))
         self.assertFalse(duck.standing(pose(torque_ids=[])))
         self.assertTrue(duck.standing(pose()))
+
+    def test_landing_depends_on_measured_progress(self):
+        self.stop.return_value = pose()
+        self.final = pose("sit", pitch=-4.0)
+        folded = [0.0] * 15
+        folded[3], folded[13] = 1.2, -1.2
+
+        def advance(test, label, **_):
+            if label == "下蹲":
+                self.assertFalse(test(pose("sit")))
+                self.assertTrue(test(pose("sit", pitch=-8.0)))
+            elif label == "腿架着地":
+                self.assertFalse(test(pose("sit", joints=folded, pitch=-19.0)))
+                self.assertTrue(test(pose("sit", joints=folded, pitch=-6.0)))
+            elif label == "坐稳":
+                self.assertFalse(test(pose("sit", pitch=-18.0)))
+                self.assertTrue(test(self.final))
+            return self.final
+
+        self.wait.side_effect = advance
+        with (
+            patch.object(duck.walk, "command_lock", return_value=nullcontext()),
+            patch.object(duck.walk, "stamp", return_value=b""),
+        ):
+            duck.sit()
+        self.command.assert_called_once_with("do", skill="sit_toggle")
+        self.assertEqual(
+            [c.kwargs for c in self.head.call_args_list],
+            [{}, {"lowering": True}, {"landed": True}],
+        )
+
+    def test_abort_does_not_need_the_running_tasks_lease(self):
+        self.final = pose("paused")
+        with (
+            patch.object(duck.walk, "claim", side_effect=AssertionError),
+            patch.object(duck.walk, "stop"),
+        ):
+            result = duck.run(duck.argparse.Namespace(action="abort"))
+        self.assertEqual(result["policy"], "paused")
+        self.rpc.assert_called_once_with("gateway.abort")
+        self.command.assert_not_called()
+
+    def test_capture_defaults_to_ssh_stdout(self):
+        with (
+            patch.object(
+                duck.sys, "argv", ["duck", "capture", "--ticks", "--time", "3"]
+            ),
+            patch.object(duck, "run", return_value=None) as run,
+        ):
+            self.assertEqual(duck.main(), 0)
+        self.assertEqual(run.call_args.args[0].out, Path("-"))
+
+    def test_ram_only(self):
+        with (
+            patch.object(duck.subprocess, "check_output", return_value="ext4\n"),
+            self.assertRaises(RuntimeError),
+        ):
+            duck.walk.require_ram(Path.cwd())
+        with patch.object(duck.subprocess, "check_output", return_value="tmpfs\n"):
+            duck.walk.require_ram(Path.cwd())
 
     def test_rest_masks(self):
         for deep, n in [(True, 0), (False, 4)]:
