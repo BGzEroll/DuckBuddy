@@ -38,6 +38,31 @@ pub fn readonly() -> bool {
 pub fn live() -> bool {
     SESSION.get().is_some_and(|m| m.live.is_some())
 }
+// The r16 ramp ends on a timer. Live engagement also needs the joints
+// to have reached Home to within one 80-count command step.
+pub fn home_refusal(homed: bool) -> Option<String> {
+    let m = SESSION.get()?;
+    let (profile, _) = m.live.as_ref()?;
+    if !homed || !m.powered.load(Ordering::Relaxed) {
+        return Some("support the robot and complete init first".into());
+    }
+    let sample = m.sample.load_full();
+    let Some(s) = sample.filter(|s| now().saturating_sub(s.finish_ns) < 40_000_000) else {
+        return Some("no fresh joint feedback".into());
+    };
+    let map = &profile.mapping;
+    let (error, id) = DEFAULT_POSITION
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| crate::gateway::DRIVEN & (1 << j) != 0)
+        .map(|(j, &angle)| {
+            let home = duck_control::feetech::rad_to_counts(angle, map.sign[j], map.offset[j]);
+            (home.abs_diff(s.pos[j] as u16), map.id[j])
+        })
+        .max()?;
+    (error > 80).then(|| format!("ID {id} is {error} counts from Home, still holding"))
+}
+
 impl Monitor {
     pub fn install(
         trace: Option<PathBuf>,

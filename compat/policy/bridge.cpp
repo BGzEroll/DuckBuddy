@@ -184,6 +184,17 @@ int live_goals(Reader *r, const uint16_t *pos) {
     previous[j] = m.last[j].position;
   }
   slew_counts(next, previous, m.active);
+  // Don't latch a target that already fails the next feedback check.
+  for (unsigned j = 0; j < direct::count; ++j) {
+    if (!(m.active & (1u << j)))
+      continue;
+    const auto measured = r->observation.joints[j].position;
+    if (std::abs(int(next[j]) - measured) > direct::drive::max_error) {
+      fprintf(stderr, "reject id=%u pos=%d next=%u before write\n",
+              r->hw.ids[j], measured, next[j]);
+      return -ERANGE;
+    }
+  }
   for (unsigned j = 0; j < direct::count; ++j)
     if (m.active & (1u << j))
       m.last[j].position = next[j];

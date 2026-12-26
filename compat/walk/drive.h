@@ -8,6 +8,7 @@
 namespace direct {
 // Joint bits follow the supplied ID list, never the numerical value of an ID.
 struct drive {
+  static constexpr int max_error = 320;
   hardware &hw;
   uint16_t active = 0;
   std::array<servo::goal, count> last{};
@@ -89,7 +90,7 @@ struct drive {
         continue;
       const auto &r = o.joints[j];
       if (r.target != last[j].position ||
-          std::abs(r.position - r.target) > 320 ||
+          std::abs(r.position - r.target) > max_error ||
           std::abs(r.current) > limit + limit / 2 || r.voltage < 60 ||
           r.voltage > 84 || r.temperature >= 70) {
         fprintf(stderr,

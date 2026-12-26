@@ -397,3 +397,13 @@
          let call = request.as_call();
 
          // Notifications get no reply, per the spec. Continuous intents arrive this way —
+@@ -3891,4 +3976,9 @@
+                 return proto::Response::ok(Some(id), &proto::IntentResult::refused(why));
+             }
++            if on && !intents.enabled()
++                && let Some(why) = monitor::home_refusal(state.homed.load(Ordering::Relaxed))
++            {
++                return proto::Response::ok(Some(id), &proto::IntentResult::refused(why));
++            }
+             // Never refused for being down. Start on a robot lying on the floor is exactly
+             // how someone asks it to stand back up, and it brings the robot up and hands it
