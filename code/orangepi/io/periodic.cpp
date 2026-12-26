@@ -39,6 +39,12 @@ bool Periodic::submit(const Target &command) {
 }
 void Periodic::run(Plan plan) {
   pthread_setname_np(pthread_self(), "duck-io");
+  if (plan.cpu >= 0) {
+    cpu_set_t cpus;
+    CPU_ZERO(&cpus);
+    CPU_SET(plan.cpu, &cpus);
+    pthread_setaffinity_np(pthread_self(), sizeof cpus, &cpus);
+  }
   const uint64_t step = 1000000000 / plan.hz;
   Observation next{};
   uint64_t due = now();
@@ -82,8 +88,8 @@ void Periodic::run(Plan plan) {
     if (next.tick == 1 && plan.slow)
       due = next.finish;
     auto end = now();
-    if (end >= due + step) {
-      auto skipped = (end - due) / step;
+    if (end >= due + 2 * step) {
+      auto skipped = (end - due) / step - 1;
       due += skipped * step;
       next.skipped += skipped;
     }

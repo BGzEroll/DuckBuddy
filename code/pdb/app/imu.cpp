@@ -21,7 +21,7 @@ static bool wait_spi(uint32_t mask, bool set) {
 float tick_us() { return tick_duration_us; }
 
 namespace {
-constexpr unsigned period = 64000000 / 6400;
+constexpr unsigned period = (64000000 + 4800) / 9600;
 constexpr unsigned cs = 1 << 4;
 constexpr uint8_t tx[1 + 7 * fifo_words] = {0xf8};
 constexpr uint8_t status_tx[3] = {0x9b};
