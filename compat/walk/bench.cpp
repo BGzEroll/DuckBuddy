@@ -24,10 +24,10 @@ static bool relax(hardware &hw) {
   return d.release(mask) && hw.finish();
 }
 
-static bool nudge(drive &d, int j, int delta, int lo, int hi) {
+static bool nudge(drive &d, int j, int delta, int lo, int hi, int gain) {
   observation o{};
   uint8_t kp[count]{};
-  kp[j] = 5;
+  kp[j] = gain;
   uint16_t mask = 1u << j;
   if (!d.hw.sample(o, {}))
     return false;
@@ -74,15 +74,18 @@ int main(int argc, char **argv) {
     signal(sig, stop);
   if (argc == 2 && !strcmp(argv[1], "relax"))
     return relax(hw) ? 0 : 1;
-  if (argc != 7 || strcmp(argv[1], "nudge")) {
-    fprintf(stderr,
-            "bench nudge ID DELTA LOWER UPPER CURRENT_COUNTS | bench relax\n");
+  if ((argc != 7 && argc != 8) || strcmp(argv[1], "nudge")) {
+    fprintf(
+        stderr,
+        "bench nudge ID DELTA LOWER UPPER CURRENT_COUNTS [KP] | bench relax\n");
     return 2;
   }
   int id = atoi(argv[2]), delta = atoi(argv[3]), lo = atoi(argv[4]),
       hi = atoi(argv[5]), limit = atoi(argv[6]);
-  if (id < 10 || id > 24 || delta < -36 || delta > 36 || !delta || lo < 0 ||
-      hi > 4095 || lo >= hi || limit < 1 || limit > hd1910_max_current_counts)
+  int gain = argc == 8 ? atoi(argv[7]) : 5;
+  if (gain < 1 || gain > 10 || id < 10 || id > 24 || delta < -36 ||
+      delta > 36 || !delta || lo < 0 || hi > 4095 || lo >= hi || limit < 1 ||
+      limit > hd1910_max_current_counts)
     return 2;
   servo_ids ids{};
   std::iota(ids.begin(), ids.end(), 10);
@@ -96,7 +99,7 @@ int main(int argc, char **argv) {
   d.limit = limit;
   d.speed = 16;
   puts("tick,next,target,position,speed,current_raw,voltage_raw,temp_c");
-  bool ok = nudge(d, id - 10, delta, lo, hi);
+  bool ok = nudge(d, id - 10, delta, lo, hi, gain);
   if (!d.release(d.active) || !hw.finish()) {
     fprintf(stderr, "Torque OFF unconfirmed. Support and disconnect power!\n");
     return 1;
