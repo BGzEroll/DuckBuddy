@@ -1,0 +1,577 @@
+{
+  "transactions": 1121,
+  "writes": 45,
+  "screened": 225,
+  "servos": {
+    "10": {
+      "start": {
+        "index": 253,
+        "rate": 0,
+        "lock": 1,
+        "torque": 0
+      },
+      "writes": [
+        {
+          "index": 299,
+          "rate": 0,
+          "address": 55,
+          "value": 0,
+          "ack": "ffff0a0200f3"
+        },
+        {
+          "index": 301,
+          "rate": 0,
+          "address": 6,
+          "value": 1,
+          "ack": "ffff0a0200f3"
+        },
+        {
+          "index": 303,
+          "rate": 1,
+          "address": 55,
+          "value": 1,
+          "ack": "ffff0a0200f3"
+        }
+      ],
+      "end": {
+        "index": 1106,
+        "rate": 1,
+        "lock": 1,
+        "torque": 0
+      },
+      "other_bytes_equal": true
+    },
+    "11": {
+      "start": {
+        "index": 254,
+        "rate": 0,
+        "lock": 1,
+        "torque": 0
+      },
+      "writes": [
+        {
+          "index": 351,
+          "rate": 0,
+          "address": 55,
+          "value": 0,
+          "ack": "ffff0b0200f2"
+        },
+        {
+          "index": 353,
+          "rate": 0,
+          "address": 6,
+          "value": 1,
+          "ack": "ffff0b0200f2"
+        },
+        {
+          "index": 355,
+          "rate": 1,
+          "address": 55,
+          "value": 1,
+          "ack": "ffff0b0200f2"
+        }
+      ],
+      "end": {
+        "index": 1107,
+        "rate": 1,
+        "lock": 1,
+        "torque": 0
+      },
+      "other_bytes_equal": true
+    },
+    "12": {
+      "start": {
+        "index": 255,
+        "rate": 0,
+        "lock": 1,
+        "torque": 0
+      },
+      "writes": [
+        {
+          "index": 388,
+          "rate": 0,
+          "address": 55,
+          "value": 0,
+          "ack": "ffff0c0200f1"
+        },
+        {
+          "index": 390,
+          "rate": 0,
+          "address": 6,
+          "value": 1,
+          "ack": "ffff0c0200f1"
+        },
+        {
+          "index": 392,
+          "rate": 1,
+          "address": 55,
+          "value": 1,
+          "ack": "ffff0c0200f1"
+        }
+      ],
+      "end": {
+        "index": 1108,
+        "rate": 1,
+        "lock": 1,
+        "torque": 0
+      },
+      "other_bytes_equal": true
+    },
+    "13": {
+      "start": {
+        "index": 256,
+        "rate": 0,
+        "lock": 1,
+        "torque": 0
+      },
+      "writes": [
+        {
+          "index": 425,
+          "rate": 0,
+          "address": 55,
+          "value": 0,
+          "ack": "ffff0d0200f0"
+        },
+        {
+          "index": 427,
+          "rate": 0,
+          "address": 6,
+          "value": 1,
+          "ack": "ffff0d0200f0"
+        },
+        {
+          "index": 429,
+          "rate": 1,
+          "address": 55,
+          "value": 1,
+          "ack": "ffff0d0200f0"
+        }
+      ],
+      "end": {
+        "index": 1109,
+        "rate": 1,
+        "lock": 1,
+        "torque": 0
+      },
+      "other_bytes_equal": true
+    },
+    "14": {
+      "start": {
+        "index": 257,
+        "rate": 0,
+        "lock": 1,
+        "torque": 0
+      },
+      "writes": [
+        {
+          "index": 462,
+          "rate": 0,
+          "address": 55,
+          "value": 0,
+          "ack": "ffff0e0200ef"
+        },
+        {
+          "index": 464,
+          "rate": 0,
+          "address": 6,
+          "value": 1,
+          "ack": "ffff0e0200ef"
+        },
+        {
+          "index": 466,
+          "rate": 1,
+          "address": 55,
+          "value": 1,
+          "ack": "ffff0e0200ef"
+        }
+      ],
+      "end": {
+        "index": 1110,
+        "rate": 1,
+        "lock": 1,
+        "torque": 0
+      },
+      "other_bytes_equal": true
+    },
+    "15": {
+      "start": {
+        "index": 258,
+        "rate": 0,
+        "lock": 1,
+        "torque": 0
+      },
+      "writes": [
+        {
+          "index": 499,
+          "rate": 0,
+          "address": 55,
+          "value": 0,
+          "ack": "ffff0f0200ee"
+        },
+        {
+          "index": 501,
+          "rate": 0,
+          "address": 6,
+          "value": 1,
+          "ack": "ffff0f0200ee"
+        },
+        {
+          "index": 503,
+          "rate": 1,
+          "address": 55,
+          "value": 1,
+          "ack": "ffff0f0200ee"
+        }
+      ],
+      "end": {
+        "index": 1111,
+        "rate": 1,
+        "lock": 1,
+        "torque": 0
+      },
+      "other_bytes_equal": true
+    },
+    "16": {
+      "start": {
+        "index": 259,
+        "rate": 0,
+        "lock": 1,
+        "torque": 0
+      },
+      "writes": [
+        {
+          "index": 536,
+          "rate": 0,
+          "address": 55,
+          "value": 0,
+          "ack": "ffff100200ed"
+        },
+        {
+          "index": 538,
+          "rate": 0,
+          "address": 6,
+          "value": 1,
+          "ack": "ffff100200ed"
+        },
+        {
+          "index": 540,
+          "rate": 1,
+          "address": 55,
+          "value": 1,
+          "ack": "ffff100200ed"
+        }
+      ],
+      "end": {
+        "index": 1112,
+        "rate": 1,
+        "lock": 1,
+        "torque": 0
+      },
+      "other_bytes_equal": true
+    },
+    "17": {
+      "start": {
+        "index": 260,
+        "rate": 0,
+        "lock": 1,
+        "torque": 0
+      },
+      "writes": [
+        {
+          "index": 573,
+          "rate": 0,
+          "address": 55,
+          "value": 0,
+          "ack": "ffff110200ec"
+        },
+        {
+          "index": 575,
+          "rate": 0,
+          "address": 6,
+          "value": 1,
+          "ack": "ffff110200ec"
+        },
+        {
+          "index": 577,
+          "rate": 1,
+          "address": 55,
+          "value": 1,
+          "ack": "ffff110200ec"
+        }
+      ],
+      "end": {
+        "index": 1113,
+        "rate": 1,
+        "lock": 1,
+        "torque": 0
+      },
+      "other_bytes_equal": true
+    },
+    "18": {
+      "start": {
+        "index": 261,
+        "rate": 0,
+        "lock": 1,
+        "torque": 0
+      },
+      "writes": [
+        {
+          "index": 610,
+          "rate": 0,
+          "address": 55,
+          "value": 0,
+          "ack": "ffff120200eb"
+        },
+        {
+          "index": 612,
+          "rate": 0,
+          "address": 6,
+          "value": 1,
+          "ack": "ffff120200eb"
+        },
+        {
+          "index": 614,
+          "rate": 1,
+          "address": 55,
+          "value": 1,
+          "ack": "ffff120200eb"
+        }
+      ],
+      "end": {
+        "index": 1114,
+        "rate": 1,
+        "lock": 1,
+        "torque": 0
+      },
+      "other_bytes_equal": true
+    },
+    "19": {
+      "start": {
+        "index": 262,
+        "rate": 0,
+        "lock": 1,
+        "torque": 0
+      },
+      "writes": [
+        {
+          "index": 647,
+          "rate": 0,
+          "address": 55,
+          "value": 0,
+          "ack": "ffff130200ea"
+        },
+        {
+          "index": 649,
+          "rate": 0,
+          "address": 6,
+          "value": 1,
+          "ack": "ffff130200ea"
+        },
+        {
+          "index": 651,
+          "rate": 1,
+          "address": 55,
+          "value": 1,
+          "ack": "ffff130200ea"
+        }
+      ],
+      "end": {
+        "index": 1115,
+        "rate": 1,
+        "lock": 1,
+        "torque": 0
+      },
+      "other_bytes_equal": true
+    },
+    "20": {
+      "start": {
+        "index": 263,
+        "rate": 0,
+        "lock": 1,
+        "torque": 0
+      },
+      "writes": [
+        {
+          "index": 684,
+          "rate": 0,
+          "address": 55,
+          "value": 0,
+          "ack": "ffff140200e9"
+        },
+        {
+          "index": 686,
+          "rate": 0,
+          "address": 6,
+          "value": 1,
+          "ack": "ffff140200e9"
+        },
+        {
+          "index": 688,
+          "rate": 1,
+          "address": 55,
+          "value": 1,
+          "ack": "ffff140200e9"
+        }
+      ],
+      "end": {
+        "index": 1116,
+        "rate": 1,
+        "lock": 1,
+        "torque": 0
+      },
+      "other_bytes_equal": true
+    },
+    "21": {
+      "start": {
+        "index": 264,
+        "rate": 0,
+        "lock": 1,
+        "torque": 0
+      },
+      "writes": [
+        {
+          "index": 721,
+          "rate": 0,
+          "address": 55,
+          "value": 0,
+          "ack": "ffff150200e8"
+        },
+        {
+          "index": 723,
+          "rate": 0,
+          "address": 6,
+          "value": 1,
+          "ack": "ffff150200e8"
+        },
+        {
+          "index": 725,
+          "rate": 1,
+          "address": 55,
+          "value": 1,
+          "ack": "ffff150200e8"
+        }
+      ],
+      "end": {
+        "index": 1117,
+        "rate": 1,
+        "lock": 1,
+        "torque": 0
+      },
+      "other_bytes_equal": true
+    },
+    "22": {
+      "start": {
+        "index": 265,
+        "rate": 0,
+        "lock": 1,
+        "torque": 0
+      },
+      "writes": [
+        {
+          "index": 758,
+          "rate": 0,
+          "address": 55,
+          "value": 0,
+          "ack": "ffff160200e7"
+        },
+        {
+          "index": 760,
+          "rate": 0,
+          "address": 6,
+          "value": 1,
+          "ack": "ffff160200e7"
+        },
+        {
+          "index": 762,
+          "rate": 1,
+          "address": 55,
+          "value": 1,
+          "ack": "ffff160200e7"
+        }
+      ],
+      "end": {
+        "index": 1118,
+        "rate": 1,
+        "lock": 1,
+        "torque": 0
+      },
+      "other_bytes_equal": true
+    },
+    "23": {
+      "start": {
+        "index": 266,
+        "rate": 0,
+        "lock": 1,
+        "torque": 0
+      },
+      "writes": [
+        {
+          "index": 795,
+          "rate": 0,
+          "address": 55,
+          "value": 0,
+          "ack": "ffff170200e6"
+        },
+        {
+          "index": 797,
+          "rate": 0,
+          "address": 6,
+          "value": 1,
+          "ack": "ffff170200e6"
+        },
+        {
+          "index": 799,
+          "rate": 1,
+          "address": 55,
+          "value": 1,
+          "ack": "ffff170200e6"
+        }
+      ],
+      "end": {
+        "index": 1119,
+        "rate": 1,
+        "lock": 1,
+        "torque": 0
+      },
+      "other_bytes_equal": true
+    },
+    "24": {
+      "start": {
+        "index": 267,
+        "rate": 0,
+        "lock": 1,
+        "torque": 0
+      },
+      "writes": [
+        {
+          "index": 832,
+          "rate": 0,
+          "address": 55,
+          "value": 0,
+          "ack": "ffff180200e5"
+        },
+        {
+          "index": 834,
+          "rate": 0,
+          "address": 6,
+          "value": 1,
+          "ack": "ffff180200e5"
+        },
+        {
+          "index": 836,
+          "rate": 1,
+          "address": 55,
+          "value": 1,
+          "ack": "ffff180200e5"
+        }
+      ],
+      "end": {
+        "index": 1120,
+        "rate": 1,
+        "lock": 1,
+        "torque": 0
+      },
+      "other_bytes_equal": true
+    }
+  }
+}

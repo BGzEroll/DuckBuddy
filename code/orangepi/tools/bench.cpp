@@ -1,14 +1,16 @@
 #include "direct.h"
 #include <cstdio>
 #include <cstdlib>
-#include <sys/resource.h>
+
 #include <time.h>
 using namespace direct;
 int main(int argc, char **argv) {
-  if (argc != 4)
+  if (argc != 4 && argc != 5)
     return 2;
   unsigned hz = atoi(argv[1]), width = atoi(argv[2]), num = atoi(argv[3]);
-  if (!hz || hz > 200 || (width && width != 4 && width != 15) || !num)
+  unsigned stride = argc == 5 ? atoi(argv[4]) : 0;
+  if ((stride && width != 4) || !hz || hz > 200 ||
+      (width && width != 4 && width != 15) || !num)
     return 2;
   Bus bus;
   uint8_t ids[count], regs[count * 71], data[count * 15], info[36];
@@ -16,6 +18,9 @@ int main(int argc, char **argv) {
     ids[i] = 10 + i;
   if (!bus.open_port() || !bus.call(Info, info, 36) || word(info) != 1 ||
       !bus.inventory(ids, regs))
+    return 1;
+  uint32_t health[9];
+  if (!bus.call(Health, health, sizeof health) || health[0])
     return 1;
   printf("scheduled,start,servo,end,snapshot,status,tick_us,at,ft,ap,fp,as,fs,"
          "adt,fdt,ax,ay,az,gx,gy,gz,qw,qx,qy,qz,feedback\n");
@@ -28,6 +33,12 @@ int main(int argc, char **argv) {
     if (width && !bus.read(ids, count, 56, width, data))
       return 1;
     auto servo = now();
+    if (stride && i % stride == 0) {
+      uint8_t slow[9];
+      if (!bus.read(ids + (i / stride) % count, 1, 62, sizeof slow, slow) ||
+          slow[0] < 66 || slow[2] || slow[3])
+        return 1;
+    }
     Sample s;
     if (!bus.snapshot(s))
       return 1;
@@ -39,6 +50,11 @@ int main(int argc, char **argv) {
               int32_t(f.sequence - last.f.sequence) <= 0 ||
               int32_t(s.snapshot_us - last.snapshot_us) <= 0))
       return 1;
+    for (unsigned j = 0; width && j < count; ++j) {
+      auto r = data + width * j;
+      if (r[1] >= 16 || (width == 15 && (r[6] < 66 || r[8] || r[9])))
+        return 1;
+    }
     last = s;
     printf("%lu,%lu,%lu,%lu,%u,%u,%.9g,%lu,%lu,%u,%u,%u,%u,%.9g,%.9g,%.9g,%.9g,"
            "%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,",
@@ -54,6 +70,14 @@ int main(int argc, char **argv) {
     if (end > slot + step)
       slot += (end - slot) / step * step;
   }
+  uint32_t after[9];
+  if (!bus.call(Health, after, sizeof after))
+    return 1;
+  for (unsigned k = 0; k < 6; k++)
+    if (after[k] != health[k])
+      return 1;
+  fprintf(stderr, "health=%u,%u,%u,%u,%u,%u stack=%u\n", after[0], after[1],
+          after[2], after[3], after[4], after[5], after[8]);
   uint64_t stats[8];
   if (!bus.inventory(ids, regs) || !bus.stats(stats))
     return 1;

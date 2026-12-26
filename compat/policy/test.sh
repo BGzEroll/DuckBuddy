@@ -5,7 +5,7 @@ source ./env.sh
 mkdir -p build/fixtures
 for test in guard_test mock frames faults periodic_test; do
     g++ -std=c++17 -O2 -Wall -Wextra -Werror "$test.cpp" ../legacy/orangepi/io/{uart,pdb,periodic}.cpp -o "build/$test"
-    "build/$test" ../../docs/GATEWAY.md
+    "build/$test" ../../docs/GATEWAY-legacy.md
 done
 tar xJf ../../docs/measurements/policy/raw.tar.xz -C build/fixtures
 python3 check_records.py build/fixtures

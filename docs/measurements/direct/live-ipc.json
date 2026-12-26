@@ -1,0 +1,1 @@
+{"source": "gateway-read-only", "shadow": true, "allowed": false, "age": 18705, "startup": true, "seq": 11956, "count": 15, "policy": "read_only", "health": true, "loop": {"achieved_hz": 49.99402507682457, "last_tick_age_ms": 18, "missed": 0, "target_hz": 50.0, "ticks": 11955}}

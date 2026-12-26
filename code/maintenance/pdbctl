@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 import argparse
 import ctypes
-import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import struct
 import sys
 import time
+from pathlib import Path
+
 import image
 
 root = Path(__file__).resolve().parent
-store = Path.home()/'.local/state/pdb'
+store = Path.home() / ".local/state/pdb"
 ids = bytes(range(10, 25))
 INFO, ENTER, BEGIN, WRITE, FINISH, RUN = 0x71, 0x70, 0x72, 0x73, 0x74, 0x75
 
@@ -23,155 +23,251 @@ def require(condition, why):
 
 
 def save(name, data):
-    tmp = store/(name+'.tmp')
-    with tmp.open('wb') as f:
+    tmp = store / (name + ".tmp")
+    with tmp.open("wb") as f:
         f.write(data)
         f.flush()
         os.fsync(f.fileno())
-    tmp.replace(store/name)
+    tmp.replace(store / name)
     d = os.open(store, os.O_DIRECTORY)
     os.fsync(d)
     os.close(d)
 
 
 def checked(entry):
-    data = (store/entry['sha256']).read_bytes()
-    require(image.check(data) == entry, 'archive mismatch')
+    data = (store / entry["sha256"]).read_bytes()
+    require(image.check(data) == entry, "archive mismatch")
     return data
+
+
+class InventoryError(RuntimeError):
+    pass
 
 
 class Controller:
     def __init__(self):
-        self.lib = ctypes.CDLL(str(root/'libpdb.so'))
-        require(self.lib.connect_pdb(), 'UART busy, driver unavailable or interlocked')
+        self.lib = ctypes.CDLL(str(root / "libpdb.so"))
+        require(self.lib.connect_pdb(), "UART busy, driver unavailable or interlocked")
         store.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.state = json.loads((store/'state.json').read_text()) if (store/'state.json').exists() else {}
+        self.state = (
+            json.loads((store / "state.json").read_text())
+            if (store / "state.json").exists()
+            else {}
+        )
 
     def record(self, phase, **kw):
         self.state.update(phase=phase, time_ns=time.time_ns(), **kw)
-        save('state.json', json.dumps(self.state, indent=2).encode())
+        save("state.json", json.dumps(self.state, indent=2).encode())
 
-    def call(self, op, data=b'', length=1):
+    def call(self, op, data=b"", length=1):
         out = ctypes.create_string_buffer(length)
-        require(self.lib.invoke(op, out, length, data, len(data)), f'unknown transaction {op:#x}')
+        require(
+            self.lib.invoke(op, out, length, data, len(data)),
+            f"unknown transaction {op:#x}",
+        )
         if length == 1:
-            require(out.raw == b'\0', f'NAK {op:#x}')
+            require(out.raw == b"\0", f"NAK {op:#x}")
         return out.raw
 
     def info(self):
-        values = struct.unpack('<9I', self.call(INFO, length=36))
-        info = dict(zip('app valid reset size crc done board address build'.split(), values))
-        require((info['board'], info['address']) == (image.tag, image.app), 'unexpected board')
+        values = struct.unpack("<9I", self.call(INFO, length=36))
+        info = dict(
+            zip(
+                [
+                    "app",
+                    "valid",
+                    "reset",
+                    "size",
+                    "crc",
+                    "done",
+                    "board",
+                    "address",
+                    "build",
+                ],
+                values,
+            )
+        )
+        require(
+            (info["board"], info["address"]) == (image.tag, image.app),
+            "unexpected board",
+        )
         return info
 
     def inventory(self):
-        buf = ctypes.create_string_buffer(71*15)
-        require(self.lib.inventory(ids, buf), 'servo inventory failed')
-        return [buf.raw[i:i+71].hex() for i in range(0, 71*15, 71)]
+        buf = ctypes.create_string_buffer(71 * 15)
+        if not self.lib.inventory(ids, buf):
+            raise InventoryError("servo inventory failed, no recovery writes")
+        return [buf.raw[i : i + 71].hex() for i in range(0, 71 * 15, 71)]
 
     def health(self):
-        return struct.unpack('<9I', self.call(0x22, length=36))
+        return struct.unpack("<9I", self.call(0x22, length=36))
 
     def verify(self, meta):
         info = self.info()
-        require(info['app'] and info['valid'] and all(info[k] == meta[k] for k in
-                ('board', 'address', 'size', 'crc', 'build')), f'image mismatch {info}')
+        require(
+            info["app"]
+            and info["valid"]
+            and all(
+                info[k] == meta[k] for k in ("board", "address", "size", "crc", "build")
+            ),
+            f"image mismatch {info}",
+        )
         start = self.health()
+        prev = None
         for i in range(31):
             b = self.call(0x23, length=116)
-            tick, stamp, status = struct.unpack_from('<fII', b)
-            a = struct.unpack_from('<QI7fI', b, 12)
-            f = struct.unpack_from('<QI11fI', b, 56)
-            require(not status and 20 < tick < 24 and all(map(math.isfinite, a+f)) and
-                    abs(sum(q*q for q in f[3:7])-1) < .001 and
-                    (stamp-a[1]) % 2**32 <= 3000 and (stamp-f[1]) % 2**32 <= 6000 and
-                    0 < a[2] < .01 and 0 < f[2] < .01, f'IMU health {status}')
-            if not i:
+            tick, stamp, status = struct.unpack_from("<fII", b)
+            a = struct.unpack_from("<QI7fI", b, 12)
+            f = struct.unpack_from("<QI11fI", b, 56)
+            require(
+                not status
+                and 20 < tick < 24
+                and all(map(math.isfinite, a + f))
+                and abs(sum(q * q for q in f[3:7]) - 1) < 0.001
+                and (stamp - a[1]) % 2**32 <= 3000
+                and (stamp - f[1]) % 2**32 <= 6000
+                and 0 < a[2] < 0.01
+                and 0 < f[2] < 0.01,
+                f"IMU health {status}",
+            )
+            if prev is None:
                 first = stamp, a, f
             else:
-                require(all(x[0] > y[0] and 0 < (x[-1]-y[-1]) % 2**32 < 2**31
-                            for x, y in zip((a, f), prev)), 'frozen sample')
+                require(
+                    all(
+                        x[0] > y[0] and 0 < (x[-1] - y[-1]) % 2**32 < 2**31
+                        for x, y in zip((a, f), prev)
+                    ),
+                    "frozen sample",
+                )
             prev = a, f
-            time.sleep(.012)
+            time.sleep(0.012)
         h = self.health()
-        require(not any(h[:6]), f'health {h}')
-        elapsed = (stamp-first[0]) % 2**32
-        hz = [(x[-1]-y[-1]) % 2**32*1e6/elapsed for x, y in zip((a, f), first[1:])]
-        require(970 < hz[0] < 1020 and 480 < hz[1] < 515, f'ODR {hz}')
-        return dict(info=info, health=h, hz=hz, active=(h[7]-start[7]) % 2**32/64/((h[6]-start[6]) % 2**32),
-                    accel=a[3:6], gyro=a[6:9], q=f[3:7], registers=self.inventory())
+        require(not any(h[:6]), f"health {h}")
+        elapsed = (stamp - first[0]) % 2**32
+        hz = [
+            (x[-1] - y[-1]) % 2**32 * 1e6 / elapsed for x, y in zip((a, f), first[1:])
+        ]
+        require(970 < hz[0] < 1020 and 480 < hz[1] < 515, f"ODR {hz}")
+        return {
+            "info": info,
+            "health": h,
+            "hz": hz,
+            "active": (h[7] - start[7]) % 2**32 / 64 / ((h[6] - start[6]) % 2**32),
+            "accel": a[3:6],
+            "gyro": a[6:9],
+            "q": f[3:7],
+            "registers": self.inventory(),
+        }
 
     def program(self, meta):
         data = checked(meta)
         self.inventory()
-        if self.info()['app']:
+        prior = self.info()
+        if (
+            prior["app"]
+            and prior["valid"]
+            and all(prior[k] == meta[k] for k in ("size", "crc", "build"))
+        ):
+            return self.verify(meta)
+        if prior["app"]:
             self.call(ENTER)
-            time.sleep(.2)
-        require(not self.info()['app'], 'not in boot')
-        self.call(BEGIN, struct.pack('<4I', image.tag, image.app, len(data), meta['crc']))
+            time.sleep(0.2)
+        require(not self.info()["app"], "not in boot")
+        self.call(
+            BEGIN, struct.pack("<4I", image.tag, image.app, len(data), meta["crc"])
+        )
         for off in range(0, len(data), 256):
-            self.call(WRITE, struct.pack('<I', off)+data[off:off+256].ljust(256, b'\xff'))
+            self.call(
+                WRITE,
+                struct.pack("<I", off) + data[off : off + 256].ljust(256, b"\xff"),
+            )
         self.call(FINISH)
-        time.sleep(.6)
+        # Wait through one full IWDG period before the first mode query.
+        time.sleep(3.5)
         return self.verify(meta)
 
     def deploy(self, action, path):
-        last = self.state.get('current')
-        if action == 'rollback':
-            meta = self.state['previous']
+        last = self.state.get("current")
+        if action == "recover":
+            meta = last
+        elif action == "rollback":
+            meta = self.state["previous"]
         elif path:
             data = path.read_bytes()
             meta = image.check(data)
-            save(meta['sha256'], data)
+            save(meta["sha256"], data)
         else:
             meta = last
-        require(meta, 'provide a verified APP')
+        require(meta, "provide a verified APP")
         checked(meta)
-        if action == 'verify':
-            return self.verify(meta)
-        if action == 'adopt':
-            require(not last, 'already provisioned')
+        if action == "verify":
+            result = self.verify(meta)
+            if last == meta and self.state.get("phase") != "verified":
+                self.record("verified", staging=None, error=None)
+            return result
+        if action == "adopt":
+            require(not last, "already provisioned")
             report = self.verify(meta)
         else:
-            require(last, 'adopt factory first')
+            require(last, "adopt factory first")
             checked(last)
             self.inventory()
-            self.record('staging', staging=meta)
+            self.record("staging", staging=meta)
             try:
                 report = self.program(meta)
-            except Exception as exc:
-                self.record('failed', error=str(exc))
-                if not self.lib.blocked() and last != meta:
-                    self.record('recovering')
+            except RuntimeError as exc:
+                self.record("failed", error=str(exc))
+                if (
+                    not isinstance(exc, InventoryError)
+                    and not self.lib.blocked()
+                    and last != meta
+                ):
+                    self.record("recovering")
                     self.program(last)
-                    self.record('recovered', staging=None)
+                    self.record("recovered", staging=None)
                 raise
-        self.record('verified', current=meta, previous=last if last and last != meta else
-                    self.state.get('previous', meta), staging=None, error=None)
+        self.record(
+            "verified",
+            current=meta,
+            previous=last
+            if last and last != meta
+            else self.state.get("previous", meta),
+            staging=None,
+            error=None,
+        )
         return report
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument('action', choices='info verify adopt flash rollback'.split())
-    p.add_argument('path', nargs='?', type=Path)
-    p.add_argument('--json', action='store_true')
+    p.add_argument(
+        "action", choices=["info", "verify", "adopt", "flash", "rollback", "recover"]
+    )
+    p.add_argument("path", nargs="?", type=Path)
+    p.add_argument("--json", action="store_true")
     args = p.parse_args()
-    if args.action in ('flash', 'adopt') and not args.path:
-        p.error('APP required')
+    if args.path and args.action not in ("verify", "flash", "adopt"):
+        p.error("unexpected APP argument")
+    if args.action in ("flash", "adopt") and not args.path:
+        p.error("APP required")
     os.umask(0o077)
     c = Controller()
-    if args.action == 'info':
+    if args.action == "info":
         info = c.info()
-        result = dict(info=info, state=c.state, health=c.health() if info['app'] else None)
+        result = {
+            "info": info,
+            "state": c.state,
+            "health": c.health() if info["app"] else None,
+        }
     else:
         result = c.deploy(args.action, args.path)
     print(json.dumps(result, indent=None if args.json else 2))
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     try:
         main()
-    except Exception as e:
-        print(json.dumps({'error': str(e)}), file=sys.stderr)
+    except (OSError, RuntimeError, ValueError, KeyError, struct.error) as e:
+        print(json.dumps({"error": str(e)}), file=sys.stderr)
         sys.exit(1)

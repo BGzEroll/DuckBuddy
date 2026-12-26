@@ -1,39 +1,30 @@
 # DuckBuddy
 
-DuckBuddy 的硬件接口由 Orange Pi Zero 3W（A733）、HAT、STM32G031F8P6 PDB、LSM6DSV16X 和 15 台 HD-1910 组成。ARM Linux 负责发起访问，在独立 I/O 线程中按 100 Hz 交换数据。PDB 接到一次授权后才操作共享单线总线，以完整回复交还总线。IMU 采集和片上姿态融合独立运行，分别约 997 Hz 和 498.5 Hz。
+Orange Pi Zero 3W 经 HAT 和 UART7 独占一根 **500000 bps、8N1 半双工**总线。15 台 HD-1910 2S 用原生飞特协议，PDB 地址 200，只在收到请求后提供 IMU 数据或执行固件维护。原厂 SCP 保持运行。
 
-PDB 只提供传感器数据、舵机寄存器访问和时间戳。机械零点、关节映射、轨迹与机器人控制留给上层。正式启动保留原厂 SCP，E902 目前仅支持台架短时接管。
+**本分支仅供有机械支撑的只读台架。** 已实测的关节 ID 是 10–24，全部在 500 kbps。加速度计存在明显静态偏差，机械零位、限位和电流比例未获运动准入。禁止运行作者原版自检、标定、回中、上力及运动服务。即使写当前位置也有上力风险。
 
-## 工程入口
+- [本轮实测、原始数据和遗留问题](docs/measurements/direct/README.md)
+- [PDB 固件与构建](docs/PDB.md) · [协议与寄存器](docs/GATEWAY.md) · [在线升级及 SWD 救援](docs/IAP.md)
+- [一次性双速迁移](docs/MIGRATION.md) · [香橙派驱动、时钟、互锁](docs/ORANGEPI.md)
+- [r16 只读 robotd 和装机工作台](compat/bringup/README.md) · [模型和 15 关节动力学](model/README.md)
 
-本分支提供 [r16 完整 robotd 与只读装机工作台](compat/bringup/README.md)、[本轮实机报告](docs/measurements/bringup/README.md)及[独立策略回放](compat/policy/README.md)。最近一次 50 Hz 实机测试发生 UART 接收溢出，PDB 交接未知。人工处理前只用隔离回放，勿执行下方硬件命令。
+## 常用命令
 
-平台选型与性能边界见 [Orange Pi Zero 3W / A733 能力报告](docs/ORANGEPI_CAPABILITIES.md)，其中区分主线实现、台架实测和仅在实验分支验证的方案。
-
-|目录|内容|详细说明|
-|---|---|---|
-|[code/pdb/](code/pdb/)|唯一 STM32 裸机固件，C++17、64 MHz、DMA 与 WFI|[引脚、执行流程与烧录](docs/PDB.md) · [IMU 数据与时间](docs/PDB.md#imu-数据与时间)|
-|[code/protocol/](code/protocol/)|跨处理器的 Gateway 定义、IMU 类型与主机编解码|[通信协议](docs/GATEWAY.md) · [舵机寄存器](docs/GATEWAY.md#hd-1910-寄存器)|
-|[code/orangepi/driver/](code/orangepi/driver/)|BSP 内核模块、设备树覆盖层与 systemd 服务|[安装与设备所有权](docs/ORANGEPI.md)|
-|[code/orangepi/io/](code/orangepi/io/) · [tools/](code/orangepi/tools/)|ARM C++ 硬件访问库、周期线程、验证与部署工具|[用户态接口和只读检查](docs/ORANGEPI.md#arm-用户态接口)|
-|[code/orangepi/e902/](code/orangepi/e902/) · [firmware/](code/orangepi/e902/firmware/)|ARM 加载接口与共享内存，裸机 RISC-V 程序单独构建|[E902 能力与限制](docs/E902.md)|
-|[model/](model/README.md)|HD-1910 机械装配、质量属性与 15 关节动力学|[FreeCAD 整机](model/cad/DuckBuddy.FCStd) · [刚体数据](model/dynamics/links.json) · [MuJoCo 场景](model/mjcf/scene.xml)|
-|[docs/measurements/](docs/measurements/)|实机记录和原始数据|[机械尺寸与称重](docs/measurements/mechanical/README.md) · [PDB 验收](docs/measurements/pdb/README.md) · [异步调度](docs/measurements/orangepi/README.md)|
-
-## 快速使用
-
-在仓库根目录运行。首次编译需联网获取 CMSIS 头文件。烧录前停止主机总线访问并接入 CMSIS-DAP。
+在仓库根目录执行。将环境变量 `BOARD` 设为目标板 SSH 别名。先确认电源、固定和唯一控制者。维护时只读 robotd 也须停用。遇到交接未知应保留现场，遵循[互锁流程](docs/ORANGEPI.md)，不要重试。
 
 ```sh
 make -C code/pdb -j4
-make -C code/pdb flash
+make -C code/orangepi CXX=aarch64-linux-gnu-g++ -j4
+bash code/tests/run.sh
+ssh "$BOARD" 'cd ~/pdb-direct/active && ./pdbctl info --json'
+ssh "$BOARD" 'cd ~/pdb-direct/active && ./pdbctl verify --json'
+code/maintenance/upgrade.sh "$BOARD"
+ssh "$BOARD" 'cd ~/pdb-direct/active && ./pdbctl rollback --json'
 ```
 
-在已安装专用驱动的香橙派上，使用同一提交构建 ARM 程序。以下命令适用于 100 至 86 号舵机全接入的台架，只读取反馈。
+这些命令按需单独使用。普通 make 不烧录。首次安装及 SWD 救援另见 [IAP](docs/IAP.md)。本轮迁移已完成，勿再运行迁移写入。
 
-```sh
-make -C code/orangepi -j2
-code/orangepi/tools/build/test-io read:6:2:0:1:20
-```
+## 历史数据
 
-**写目标位置可能使舵机上力。** 操作前阅读[总线授权与事务边界](docs/GATEWAY.md#授权与事务边界)。本板加速度 Z 轴存在已测静态偏移，固件保留原始观测，详见[测量记录](docs/measurements/pdb/README.md)。
+[原网关协议](docs/GATEWAY-legacy.md)、[上轮实机故障](docs/measurements/bringup/README.md)、[PDB 历史测量](docs/measurements/pdb/README.md)、[A733 实验报告](docs/ORANGEPI_CAPABILITIES.md)属于此前的时钟、驱动或协议。可在 53b70a8 查看当时的完整代码。当前正式硬件路径只有 code/orangepi/io/direct.cpp，旧网关保留离线夹具。
