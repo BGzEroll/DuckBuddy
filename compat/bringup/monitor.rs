@@ -25,6 +25,7 @@ pub struct Monitor {
     pub shadow: bool,
     pub failed: AtomicBool,
     powered: AtomicBool,
+    pub hold_requested: AtomicBool,
     pub locked: AtomicU64,
     pub info: OnceLock<Value>,
     sample: ArcSwapOption<Sample>,
@@ -53,6 +54,7 @@ impl Monitor {
                     shadow,
                     failed: false.into(),
                     powered: false.into(),
+                    hold_requested: false.into(),
                     locked: 0.into(),
                     info: OnceLock::new(),
                     sample: ArcSwapOption::empty(),
@@ -81,6 +83,10 @@ impl Monitor {
                 if self.live.is_some() =>
             {
                 None
+            }
+            "gateway.hold" if self.live.is_some() => {
+                self.hold_requested.store(true, Ordering::Release);
+                Some(proto::Response::ok(id, &json!({"accepted":true})))
             }
             "gateway.status" => {
                 let feedback_age = self

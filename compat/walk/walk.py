@@ -107,7 +107,7 @@ def main():
     go.add_argument("vx", type=float)
     go.add_argument("seconds", type=float)
     go.add_argument("--yaw", type=float, default=0.0)
-    for name in ("init", "enable", "disable", "stop", "relax", "status"):
+    for name in ("hold", "init", "enable", "disable", "stop", "relax", "status"):
         cmd.add_parser(name)
     args = parser.parse_args()
     if args.action == "run":
@@ -140,7 +140,9 @@ def main():
         return
     if args.action in ("stop", "disable", "relax"):
         stop_file.touch()
-    if args.action in ("enable", "disable"):
+    if args.action == "hold":
+        reply = rpc("gateway.hold")
+    elif args.action in ("enable", "disable"):
         reply = rpc("robot.enable", on=args.action == "enable")
     else:
         reply = rpc("robot." + args.action)

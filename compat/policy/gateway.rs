@@ -294,6 +294,11 @@ impl GatewayIo {
                 let [lo, hi] = d.limits[j];
                 // One count of jitter was observed on the jig after a power cycle.
                 let tick = std::f64::consts::TAU / 4096.;
+                // The passive beak rests a few counts past zero when closed.
+                // This only affects the start check, never a driven target.
+                if j == 9 && self.config.limp[j] && (-4. * tick..0.).contains(&angle) {
+                    continue;
+                }
                 if angle < lo - tick || angle > hi + tick || (bounded[j] - angle).abs() > tick {
                     return Err(IoError::Bus(format!(
                         "{} outside calibrated range",

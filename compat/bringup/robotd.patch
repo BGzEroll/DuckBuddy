@@ -194,7 +194,14 @@
 +#[cfg(test)]
  fn open_bus(bus: &params::Bus, attempt: u32) -> Option<BusIo> {
      // First attempt and every thirtieth — about one line per 30 s while waiting.
-@@ -1313,4 +1296,8 @@
+@@ -1258,4 +1241,6 @@
+     /// robot do anything, which is the correct state for a robot nobody has asked to move.
+     Limp,
++    /// Holding a supported, near-zero pose until an explicit init or relax.
++    Holding,
+     /// Torque is on and the joints are ramping to the home pose. The policy does not drive yet: it
+     /// would be stepping from wherever the robot was slumped, which is exactly the lurch the ramp
+@@ -1313,4 +1298,8 @@
              }
              Err(e) => {
 +                if monitor::SESSION.get().is_some() {
@@ -203,7 +210,7 @@
 +                }
                  attempt += 1;
                  // Published before sleeping, so `robot.health` can name the cause on the
-@@ -1485,8 +1472,15 @@
+@@ -1485,8 +1474,15 @@
          joints = NUM_JOINTS,
          hz = 1.0 / period.as_secs_f64(),
 -        driving = controller.is_some(),
@@ -220,13 +227,13 @@
 +    };
      let mut ticker = tokio::time::interval(period);
      // `Skip`, not `Burst` and not `Delay`.
-@@ -1700,4 +1694,5 @@
+@@ -1700,4 +1696,5 @@
      }
 
 +    let mut late_completions = 0;
      while !state.shutdown.load(Ordering::Relaxed) {
          ticker.tick().await;
-@@ -1710,4 +1705,19 @@
+@@ -1710,4 +1707,19 @@
              }
              Err(e) => {
 +                if let Some(m) = monitor::SESSION.get() {
@@ -246,13 +253,45 @@
 +                }
                  let n = state.consecutive_errors.fetch_add(1, Ordering::Relaxed) + 1;
                  // One dropped transaction is ordinary on a serial bus; a run of them is not.
-@@ -2653,4 +2663,5 @@
+@@ -1750,5 +1762,23 @@
+         // still-set `enabled` flag wins — `request_relax` clears that flag, and reading the request
+         // first means the order cannot invert.
+-        match intents.take_power_request() {
++        let power_request = intents.take_power_request();
++        if monitor::SESSION.get().is_some_and(|m|m.hold_requested.swap(false, Ordering::Acquire))
++            && power_request.is_none() && !snapshot.enabled && bringup == Bringup::Limp
++            && let Some(s) = fresh.as_ref()
++        {
++            if state.battery_refusal().is_some() || !safety.imu_ready()
++                || s.positions.iter().any(|v| v.abs() > 10_f64.to_radians()) {
++                tracing::warn!("hold refused: check battery, feedback and jig position");
++            } else {
++                if let Err(e) = safety.set_torque(true) {
++                    tracing::error!(%e, "cannot hold pose");
++                    return;
++                }
++                hold = s.positions;
++                bringup = Bringup::Holding;
++                tracing::info!("holding measured pose; explicit init required");
++            }
++        }
++        match power_request {
+             Some(intents::PowerRequest::Init) => match (bringup, sensors.as_ref()) {
+                 // Unlike `enable`, this needs no policy: "stand up" is a reasonable thing to ask of
+@@ -1789,5 +1819,5 @@
+                 // mid-crouch must not hand the policy that crouch as its starting pose.
+                 // The policy holds off while Homing runs and resumes at Ready.
+-                (Bringup::Ready, Some(sensors)) => {
++                (Bringup::Holding | Bringup::Ready, Some(sensors)) => {
+                     tracing::warn!(?HOME_RAMP, "robot.init: re-homing from the current pose");
+                     bringup = Bringup::Homing {
+@@ -2653,4 +2683,5 @@
 
          let mut step_ms = 0.0;
 +        let mut stages = [0;3];
          let (mut targets, gain, moving, policy_label) = match (driving, sensors.as_ref()) {
              // The limp-fall sequence, before anything else — `driving` is false throughout,
-@@ -2695,4 +2706,9 @@
+@@ -2695,4 +2726,9 @@
                      Ok(mut step) => (
                          {
 +                            stages = step.stage_ns;
@@ -262,7 +301,7 @@
 +                            }
                              if params.safety.head_band_deg > 0.0 {
                                  band_head(
-@@ -2723,4 +2739,8 @@
+@@ -2723,4 +2759,8 @@
                      ),
                      Err(e) => {
 +                        if monitor::live() {
@@ -271,14 +310,14 @@
 +                        }
                          tracing::warn!(error = %e, "inference failed; holding");
                          (hold, policy_cfg.gain, false, "held")
-@@ -2926,5 +2946,5 @@
+@@ -2926,5 +2966,5 @@
              last_speech = Some(tick_start);
          }
 -        if mouth_wakes {
 +        if !monitor::readonly() && mouth_wakes {
              let asleep = !driving
                  || last_speech.is_none_or(|t| tick_start.duration_since(t) > MOUTH_WAKE_HOLD);
-@@ -2942,9 +2962,40 @@
+@@ -2942,9 +2982,40 @@
 
          let write_start = Instant::now();
 -        match safety.apply(targets, hold, gain) {
@@ -323,7 +362,7 @@
 +        };
          for (worst, ms) in worst_ms.iter_mut().zip([read_ms, step_ms, write_ms]) {
              *worst = worst.max(ms);
-@@ -2965,5 +3016,11 @@
+@@ -2965,5 +3036,11 @@
                  },
                  head: command.head,
 -                policy: policy_label.to_owned(),
@@ -336,14 +375,14 @@
 +                },
                  safety: proto::SafetyState {
                      fallen: safety.fallen(),
-@@ -2971,5 +3028,5 @@
+@@ -2971,5 +3048,5 @@
                      // in exactly one place, the limp-fall sequence riding a fall down. A
                      // bare fall verdict is a report, not a state.
 -                    limp: matches!(limp_fall, LimpFall::Limp { .. }),
 +                    limp: monitor::readonly() || matches!(limp_fall, LimpFall::Limp { .. }),
                      gravity: sensors.imu.gravity,
                      gain: safety.gain(),
-@@ -3485,6 +3542,14 @@
+@@ -3485,6 +3562,14 @@
              }
          };
 
