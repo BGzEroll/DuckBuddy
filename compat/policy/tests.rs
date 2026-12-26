@@ -263,3 +263,20 @@ fn discard_late_completed_sample_without_losing_sequence() {
     io.accept(c).unwrap();
     io.read().unwrap();
 }
+
+#[test]
+fn direct_snapshot_uses_separate_clock_domains() {
+    let mut io = gateway();
+    for i in 1..=4 {
+        let mut s = synthetic(i, &io.config);
+        s.direct = true;
+        s.granted = (i * 20000).wrapping_sub(41000);
+        s.published = [s.granted.wrapping_sub(900), s.granted.wrapping_sub(1200)];
+        io.accept(s).unwrap();
+    }
+    let mut bad = synthetic(5, &io.config);
+    bad.direct = true;
+    bad.granted = 59000;
+    bad.published = [58000, 52000];
+    assert!(io.accept(bad).is_err());
+}

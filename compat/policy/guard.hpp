@@ -1,5 +1,5 @@
 #pragma once
-#include "../../code/orangepi/io/uart.h"
+#include "../legacy/orangepi/io/uart.h"
 #include <cerrno>
 #include <cinttypes>
 #include <cstdio>
@@ -157,16 +157,6 @@ struct Session {
         if (info.capacity != maximum || info.max_reply != max_frame || info.baud != 1000000)
             return -EPROTO;
         return 0;
-    }
-    int open_board() {
-        const char *marker = "/dev/shm/duck-policy.transaction";
-        const char *legacy = "/run/duck-gateway/transaction";
-        const char *paths[] = {marker, legacy};
-        struct stat st{};
-        for (auto path : paths)
-            if (stat(path, &st) == 0 ? st.st_size != 0 : errno != ENOENT)
-                return 255;
-        return open_device("/dev/pdb-uart7", marker, legacy);
     }
     int read(uint8_t id, unsigned width, uint8_t *out) {
         guard.probe = id;

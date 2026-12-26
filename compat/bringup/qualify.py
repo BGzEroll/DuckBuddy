@@ -71,12 +71,13 @@ def measure(file):
             stats["transaction_us"].append(dt)
             stats["end_to_end_us"].append(latency)
             stats["first_servo_age_bound_us"].append(
-                latency - diff(s["fast"][0], s["granted"])
+                latency if s.get("direct") else latency - diff(s["fast"][0], s["granted"])
             )
             stats["fusion_age_bound_us"].append(
                 latency - diff(s["published"][1], s["granted"])
             )
-            stats["servo_span_us"].append(diff(s["fast"][-1], s["fast"][0]))
+            if not s.get("direct"):
+                stats["servo_span_us"].append(diff(s["fast"][-1], s["fast"][0]))
             stats["volts"].append(statistics.fmean(s["voltage"]) / 10)
             stats["servo_c"].append(max(s["temp"]))
             errors["nonzero_write"] += s["written"] != 0
@@ -111,6 +112,7 @@ def measure(file):
                 stats["ort_us"].append(sh["stage_ns"][1] / 1000)
     seconds = (prev["start_ns"] - first["start_ns"]) / 1e9 if count > 1 else 0
     return info, dict(
+        direct=bool(first and first.get("direct")),
         frames=count,
         inferences=valid,
         duration_s=seconds,
@@ -275,7 +277,7 @@ def evaluate(directory, profile=None):
                 and all(
                     j["model"] == 0x1F0A
                     and j["id"] == m["id"][i]
-                    and j["baud"] == j["mode"] == 0
+                    and j["baud"] == int(results["direct"]) and j["mode"] == 0
                     and j["bounds"] == [0, 4095]
                     for i, j in enumerate(js)
                 )

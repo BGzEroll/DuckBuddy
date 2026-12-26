@@ -10,7 +10,7 @@ root=$(realpath ../..)
 export RO_LIB="$root/build/bring/x86_64-unknown-linux-gnu"
 (cd "$root/build/bring/src"; cargo test --release --locked -p robotd --bin robotd
  cargo test --release --locked -p duck-control -p robotd-params)
-g++ -std=c++17 -O2 -Wall -Werror wire_test.cpp ../../code/orangepi/io/{uart,pdb}.cpp -pthread -lutil -o build/wire
+g++ -std=c++17 -O2 -Wall -Werror wire_test.cpp ../legacy/orangepi/io/{uart,pdb}.cpp -pthread -lutil -o build/wire
 g++ -std=c++17 -O2 -Wall -Werror ring_test.cpp -o build/ring
 build/wire
 build/ring

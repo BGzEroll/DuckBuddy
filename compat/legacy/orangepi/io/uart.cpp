@@ -1,4 +1,6 @@
 #include "uart.h"
+#include <climits>
+#include <cstdlib>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
@@ -11,7 +13,10 @@
 
 namespace pdb {
 bool Uart::open_port(const char *name) {
-    fd = open(name, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+    char path[PATH_MAX];
+    if (!realpath(name, path) || (strncmp(path, "/dev/pts/", 9) && strncmp(path, "/tmp/policy.", 12)))
+        return false;
+    fd = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB)) return false;
     return true;
 }

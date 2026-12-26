@@ -253,7 +253,7 @@ def evaluate(path, csv_out=None):
             stats["end_to_end_us"].append((end - s["start_ns"]) / 1000)
             stats["completion_age_us"].append((row["read_ns"] - s["finish_ns"]) / 1000)
             stats["oldest_servo_age_bound_us"].append(
-                (end - s["start_ns"]) / 1000 - diff(s["fast"][0], s["granted"])
+                (end - s["start_ns"]) / 1000 - (0 if s.get("direct") else diff(s["fast"][0], s["granted"]))
             )
         if writer:
             writer.writerow(
@@ -338,7 +338,7 @@ def evaluate(path, csv_out=None):
             ),
             gateway_mode=verdict(
                 all(
-                    j["mode"] == j["baud"] == 0
+                    j["mode"] == 0 and j["baud"] == int(bool(prev and prev.get("direct")))
                     and j["bounds"] == [0, 4095]
                     and j["lock"] == 1
                     for j in js

@@ -1,5 +1,5 @@
 #include "../../code/orangepi/driver/rx_window.h"
-#include "../../code/protocol/codec.h"
+#include "../legacy/protocol/codec.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>

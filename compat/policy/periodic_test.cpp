@@ -1,5 +1,6 @@
-// Exercise the same worker and ABI with a memory-only transport.
-#include "bridge.cpp"
+// Legacy worker with memory-only transport.
+#include "guard.hpp"
+#include "../legacy/orangepi/io/periodic.h"
 #include <cassert>
 #include <cstdlib>
 using namespace shadow;
@@ -42,7 +43,7 @@ struct Sim {
 };
 int main() {
     Sim sim{32};
-    Reader r;
+    Session r;
     char tmp[] = "/tmp/periodic.XXXXXX";
     r.guard.mark = mkstemp(tmp);
     unlink(tmp);
@@ -51,14 +52,23 @@ int main() {
         r.guard.ids[i] = 10 + i;
     r.guard.armed_reads = true;
     assert(r.hw.init(r.guard.ids, 15));
-    Sample v{};
-    assert(!ro_seed_v1(&r, &v));
-    for (unsigned i = 1; i < sim.stop_after; i++) {
-        assert(!ro_next_v1(&r, &v, 0));
-        assert(v.ticket == i && v.tick == i && v.seq == i + 1 && !v.written);
+    Cycle seed;
+    seed.range = Range::full;
+    assert(r.hw.exchange(seed));
+    Periodic periodic{r.hw};
+    assert(periodic.start());
+    for (unsigned i = 1; i <= sim.stop_after; i++) {
+        Cycle next;
+        auto j = (i-1)*2%15;
+        next.slow_mask = (1u << j) | (1u << ((j+1)%15));
+        auto ticket = periodic.submit(next);
+        assert(ticket && periodic.wait(80));
+        if(i < sim.stop_after) {
+            assert(periodic.timing.ticket == ticket && r.hw.latest().sequence == i+1);
+            assert(!r.hw.latest().written);
+        }
     }
-    assert(ro_next_v1(&r, &v, 0) == 255);
-    assert(ro_finish_v1(&r) == 255);
+    periodic.stop();
     assert(sim.tx == 33 && r.guard.blocked);
-    puts("periodic submit, completion, rotation and lost handover OK");
+    puts("legacy periodic submit, completion, rotation and lost handover OK");
 }

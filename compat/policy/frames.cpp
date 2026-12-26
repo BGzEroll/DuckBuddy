@@ -1,4 +1,4 @@
-#include "../../code/orangepi/io/pdb.h"
+#include "../legacy/orangepi/io/pdb.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>

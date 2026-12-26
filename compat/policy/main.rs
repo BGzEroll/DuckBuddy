@@ -169,7 +169,7 @@ fn temp() -> Option<i32> {
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     if args.len() < 5 {
-        return Err("policy-shadow synthetic|paced|sync|async|replay N zero|sweep|skills|handoff OUT [samples.jsonl]".into());
+        return Err("policy-shadow synthetic|paced|sync|replay N zero|sweep|skills|handoff OUT [samples.jsonl]".into());
     }
     let mode = args[1].as_str();
     let frames: u32 = args[2].parse()?;
@@ -178,7 +178,7 @@ fn run() -> Result<()> {
     if frames == 0
         || frames > u32::MAX - 24
         || !matches!(script, "zero" | "sweep" | "skills" | "handoff")
-        || !matches!(mode, "synthetic" | "paced" | "sync" | "async" | "replay")
+        || !matches!(mode, "synthetic" | "paced" | "sync" | "replay")
     {
         return Err("invalid scenario".into());
     }
@@ -216,7 +216,7 @@ fn record(
     map: Map,
     cfg: FeetechConfig,
 ) -> Result<()> {
-    let live = matches!(mode, "sync" | "async");
+    let live = mode == "sync";
     let mut samples = BufWriter::with_capacity(262144, File::create(out.join("samples.jsonl"))?);
     let mut trace = BufWriter::with_capacity(262144, File::create(out.join("trace.jsonl"))?);
     let t = now();
@@ -263,10 +263,6 @@ fn record(
     let start_cpu = cpu_seconds();
     let mut due = now();
     let start = due;
-    if mode == "async" {
-        let seed = io.board.as_mut().unwrap().seed()?;
-        fs::write(out.join("seed.json"), serde_json::to_vec(&seed)?)?;
-    }
     for k in 0..frames + 24 {
         if matches!(mode, "sync" | "paced") && due > now() {
             std::thread::sleep(Duration::from_nanos(due.saturating_sub(now())))
@@ -282,13 +278,7 @@ fn record(
                 first
             }
         } else if let Some(b) = io.board.as_mut() {
-            if mode == "async" {
-                let mid = b.next(false)?;
-                serde_json::to_writer(&mut samples, &mid)?;
-                samples.write_all(b"\n")?;
-                io.accept(mid)?;
-            }
-            io.board.as_mut().unwrap().next(k == frames + 23)?
+            b.next(k == frames + 23)?
         } else {
             synthetic(k + 1, &io.config)
         };
