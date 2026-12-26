@@ -1,6 +1,6 @@
 # r16 只读策略中间件
 
-[当前硬件](../../docs/ORANGEPI.md) · [测量](../../docs/measurements/direct/README.md) · [Rust 适配](gateway.rs) · [候选映射](mapping.toml)
+[当前硬件](../../docs/ORANGEPI.md) · [测量](../../docs/measurements/direct/README.md) · [Rust 适配](gateway.rs) · [关节映射](mapping.toml)
 
 独立 policy-shadow 使用 [直连 hardware 和独立 I/O 线程](bridge.cpp)，不能启用写入。Rust 保留 GatewayIo 作为上层类型名，旧记录默认 direct=false。直连快照从原始角速度扣除板载零偏，再做机身旋转。只有[整机实验入口](../walk/README.md)使用显式控制模式。
 

@@ -1,12 +1,12 @@
-# r16 duck.toml 的候选符号和中心。ID 依据本项目 CAD 编号，按上游顺序排列。
-# 没有经过人工校准。每个关节的物理安全行程未知，禁止把模型范围当作实测值。
+# r16 duck.toml 的关节顺序，ID 与 2026-12-26 实测方向见 docs/measurements/direct/joints.csv。
+# 零位架校准后全部为 2048。IMU 安装与电流比例仍待确认。
 axes = "y,x,-z"
 median = false
 id = [10,11,12,13,14,20,21,22,23,24,15,16,17,18,19]
 joint = ["left_hip_yaw","left_hip_roll","left_hip_pitch","left_knee","left_ankle","neck_pitch","head_pitch","head_yaw","head_roll","mouth","right_hip_yaw","right_hip_roll","right_hip_pitch","right_knee","right_ankle"]
 cad = ["left_yaw","left_roll","left_pitch","left_knee","left_ankle","neck","nod","pan","tilt","beak","right_yaw","right_roll","right_pitch","right_knee","right_ankle"]
 offset = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
-sign = [-1,-1,-1,-1,-1,-1,-1,-1,1,-1,-1,-1,-1,-1,-1]
+sign = [-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1]
 kp = [8,8,8,10,8,10,8,5,5,5,8,8,8,10,8]
 kd = 0
 ma_per_count = 0.65

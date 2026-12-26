@@ -1,6 +1,7 @@
 """Build immutable robotd and policy-shadow views of one calibration revision."""
 
 import argparse
+import csv
 import hashlib
 import json
 import math
@@ -158,6 +159,43 @@ def draft(ids, signs, offsets, base, replay=False):
     return generate(profile, preview(replay))
 
 
+def measured(path):
+    """Import hand measurements for read-only/Shadow use, without motion approval."""
+    profile = read()
+    m = profile["mapping"]
+    with path.open() as file:
+        rows = list(csv.DictReader(file))
+    limits = []
+    for j, (name, row) in enumerate(zip(m["joint"], rows, strict=True)):
+        zero = int(row["zero"])
+        sign = int(row["sign"])
+        if (
+            row["joint"] != name
+            or int(row["id"]) != m["id"][j]
+            or sign * int(row["delta"]) < 20
+        ):
+            raise ValueError(name)
+        ends = [int(row[k]) for k in ("negative", "positive")]
+        lo, hi = [(v - zero) * sign * math.tau / 4096 for v in ends]
+        if not (
+            0 <= min(ends) <= zero <= max(ends) <= 4095
+            and lo < hi
+            and lo <= profile["model"]["home"][j] <= hi
+        ):
+            raise ValueError(name)
+        m["sign"][j] = sign
+        m["offset"][j] = zero - 2048
+        limits.append([lo, hi])
+    profile.update(
+        state="measured",
+        source="physical",
+        confidence="manual",
+        evidence={"joints": rows},
+        physical_limits=limits,
+    )
+    return generate(profile, CURRENT)
+
+
 def verify(rev, record):
     data = read(DRAFT)
     if (
@@ -187,9 +225,8 @@ def verify(rev, record):
         ):
             raise ValueError(name)
         lo, hi = r["limit_rad"]
-        if (
-            not all(map(math.isfinite, [lo, hi]))
-            or not (lo < hi and lo <= data["model"]["home"][j] <= hi)
+        if not all(map(math.isfinite, [lo, hi])) or not (
+            lo < hi and lo <= data["model"]["home"][j] <= hi
         ):
             raise ValueError(name)
         limits.append([lo, hi])
@@ -202,7 +239,8 @@ def verify(rev, record):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
     cli.add_argument(
-        "action", choices=["init", "show", "restore", "restore-draft", "verify"]
+        "action",
+        choices=["init", "show", "restore", "restore-draft", "verify", "measured"],
     )
     cli.add_argument("revision", nargs="?")
     cli.add_argument("record", type=Path, nargs="?")
@@ -211,6 +249,8 @@ if __name__ == "__main__":
         result = initialize()
     elif args.action == "show":
         result = read()
+    elif args.action == "measured":
+        result = measured(Path(args.revision))
     elif args.action == "verify":
         result = verify(args.revision, json.loads(args.record.read_text()))
     else:

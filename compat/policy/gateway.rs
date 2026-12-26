@@ -2,6 +2,9 @@ use duck_control::{JOINT_NAMES, feetech::*, imu::SflpDecoder, io::*};
 use serde::{Deserialize, Serialize};
 use std::{array::from_fn, ffi::c_void, ptr::NonNull};
 
+#[path = "travel.rs"]
+pub mod travel;
+
 pub const N: usize = 15;
 pub const ALL: u16 = 0x7fff;
 pub const DRIVEN: u16 = ALL ^ (1 << 9);
@@ -279,17 +282,19 @@ impl GatewayIo {
             if !self.imu.ready() || now() - s.start_ns > 20_000_000 {
                 return Err(error("not ready to arm"));
             }
-            for j in 0..N {
-                if (mask & !old) & (1 << j) == 0 {
-                    continue;
-                }
-                let angle = counts_to_rad(
+            let angles = from_fn(|j| {
+                counts_to_rad(
                     s.pos[j] as u16,
                     self.config.signs[j],
                     self.config.offsets[j],
-                );
+                )
+            });
+            let bounded = travel::constrain(angles);
+            for (j, angle) in angles.into_iter().enumerate() {
                 let [lo, hi] = d.limits[j];
-                if !(lo..=hi).contains(&angle) {
+                // One count of jitter was observed on the jig after a power cycle.
+                let tick = std::f64::consts::TAU / 4096.;
+                if angle < lo - tick || angle > hi + tick || (bounded[j] - angle).abs() > tick {
                     return Err(IoError::Bus(format!(
                         "{} outside calibrated range",
                         JOINT_NAMES[j]
@@ -451,10 +456,26 @@ impl RobotIo for GatewayIo {
         if !targets.positions.iter().all(|v| v.is_finite()) {
             return Err(error("invalid target"));
         }
-        let pos = self.counts(from_fn(|j| {
-            let [lo, hi] = d.limits[j];
-            targets.positions[j].clamp(lo, hi)
-        }))?;
+        let sample = self.sample.ok_or_else(|| error("no feedback"))?;
+        let angles = |counts: [i16; N]| {
+            from_fn(|j| {
+                counts_to_rad(
+                    counts[j] as u16,
+                    self.config.signs[j],
+                    self.config.offsets[j],
+                )
+            })
+        };
+        let bounded =
+            travel::transition(targets.positions, angles(sample.pos), angles(sample.target));
+        if bounded
+            .iter()
+            .zip(d.limits)
+            .any(|(angle, [lo, hi])| !(lo..=hi).contains(angle))
+        {
+            return Err(error("target outside measured travel"));
+        }
+        let pos = self.counts(bounded)?;
         check(unsafe { live_goals(self.board.as_ref().unwrap().0.as_ptr(), pos.as_ptr()) })
     }
 }

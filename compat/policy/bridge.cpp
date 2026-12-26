@@ -161,11 +161,19 @@ int live_goals(Reader *r, const uint16_t *pos) {
     return 0;
   if (direct::now() - r->observation.start > 17000000)
     return -ETIMEDOUT;
-  for (unsigned j = 0; j < direct::count; j++) {
-    if (!(m.active & (1u << j)))
-      continue;
-    int prev = m.last[j].position;
-    m.last[j].position = std::clamp(int(pos[j]), prev - 80, prev + 80);
+  // Interpolate along the line between two admissible poses of a chain.
+  // Independent per-axis slew limits can violate the coupled constraints.
+  for (unsigned first = 0; first < direct::count; first += 5) {
+    int span = 80;
+    for (unsigned j = first; j < first + 5; ++j)
+      if (m.active & (1u << j))
+        span = std::max(span, std::abs(int(pos[j]) - m.last[j].position));
+    for (unsigned j = first; j < first + 5; ++j) {
+      if (!(m.active & (1u << j)))
+        continue;
+      auto &prev = m.last[j].position;
+      prev += std::lround((int(pos[j]) - prev) * 80.0 / span);
+    }
   }
   return m.goals(m.active) ? 0 : -EIO;
 }

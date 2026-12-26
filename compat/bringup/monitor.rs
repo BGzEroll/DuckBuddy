@@ -398,10 +398,16 @@ impl Trace {
                 return Err("nonfinite shadow".into());
             }
             let applied = self.sink.apply(step.targets, self.held, step.gain)?;
-            self.held = self.sink.virtual_output().unwrap().positions;
+            let requested = self.sink.virtual_output().unwrap().positions;
+            self.held = crate::gateway::travel::transition(requested, s.positions, self.held);
+            let travel_limited = self
+                .held
+                .iter()
+                .zip(requested)
+                .any(|(v, u)| (v - u).abs() > 1e-9);
             output = json!({"obs":step.obs.as_slice(),"action":step.raw,"policy":step.label,"scale":step.scale,
                 "unfiltered":step.unfiltered,"filtered":step.targets,"virtual":self.held,
-                "limited":!applied.limits.is_empty(),"stage_ns":step.stage_ns});
+                "limited":travel_limited || !applied.limits.is_empty(),"travel_limited":travel_limited,"stage_ns":step.stage_ns});
         }
         let frame = json!({"sample":raw.as_ref(),"ready":ready,"fallen":fallen,"hot":hot,
             "joints":s.positions,"velocity":s.velocities,"gravity":s.imu.gravity,"gyro":s.imu.gyro,
