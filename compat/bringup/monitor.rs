@@ -24,6 +24,7 @@ pub struct Monitor {
     pub replay: Option<PathBuf>,
     pub shadow: bool,
     pub balance: bool,
+    pub six_face: bool,
     pub failed: AtomicBool,
     powered: AtomicBool,
     pub hold_requested: AtomicBool,
@@ -70,6 +71,7 @@ impl Monitor {
         trace: Option<PathBuf>,
         shadow: bool,
         balance: bool,
+        six_face: bool,
         replay: Option<PathBuf>,
         live: Option<(Profile, bool)>,
     ) {
@@ -81,6 +83,7 @@ impl Monitor {
                     replay,
                     shadow,
                     balance,
+                    six_face,
                     failed: false.into(),
                     powered: false.into(),
                     hold_requested: false.into(),
@@ -135,7 +138,7 @@ impl Monitor {
                     id,
                     &json!({"backend":if self.live.is_some(){"direct-live"}else if self.replay.is_some(){"recording-replay"}else{"gateway-read-only"},"shadow":self.shadow,
                     "feedback_age_ms":feedback_age,"powered":self.powered.load(Ordering::Relaxed),
-                    "motion_allowed":self.live.is_some(),"balance":self.balance,"writes_blocked":self.locked.load(Ordering::Relaxed),
+                    "motion_allowed":self.live.is_some(),"balance":self.balance,"six_face":self.six_face,"writes_blocked":self.locked.load(Ordering::Relaxed),
                     "startup":self.info.get(),"age_us":age,"frame":last.as_deref()}),
                 ))
             }
@@ -237,6 +240,9 @@ impl Reader {
             Some(board)
         };
         let mut io = GatewayIo::new(c, board);
+        if SESSION.get().unwrap().six_face {
+            io.tilt = Some(Default::default());
+        }
         Self::check_registers(&io, &regs)?;
         if let Some((p, ground)) = &SESSION.get().unwrap().live {
             let expected = p.mapping.config()?;
@@ -294,7 +300,7 @@ impl Reader {
         }
         let info = json!({"source":if io.board.is_some(){"physical"}else{"replay"},"ids":c.ids,"signs":c.signs,"offsets":c.offsets,"home":DEFAULT_POSITION,
             "limits":duck_control::model::JOINT_LIMITS,"names":duck_control::JOINT_NAMES,
-            "mount":c.imu_mount,"registers":regs.iter().map(|r|r.as_slice()).collect::<Vec<_>>(),
+            "mount":c.imu_mount,"six_face":io.tilt.is_some(),"registers":regs.iter().map(|r|r.as_slice()).collect::<Vec<_>>(),
             "ram_mismatch":mismatch,"torque_checked_off":true,"configuration_written":false});
         SESSION.get().unwrap().info.set(info).unwrap();
         tracing::info!(
@@ -325,6 +331,7 @@ impl RobotIo for Reader {
             if self.cursor == self.replay.len() {
                 self.cursor = 0;
                 self.io = GatewayIo::new(self.io.config.clone(), None);
+                self.io.tilt = SESSION.get().unwrap().six_face.then(Default::default);
             }
             self.io.accept(self.replay[self.cursor])?;
             self.cursor += 1;

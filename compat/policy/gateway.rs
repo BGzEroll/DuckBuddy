@@ -2,6 +2,8 @@ use duck_control::{JOINT_NAMES, feetech::*, imu::SflpDecoder, io::*};
 use serde::{Deserialize, Serialize};
 use std::{array::from_fn, ffi::c_void, ptr::NonNull};
 
+#[path = "tilt.rs"]
+pub mod tilt;
 #[path = "travel.rs"]
 pub mod travel;
 
@@ -210,6 +212,7 @@ pub struct GatewayIo {
     pub config: FeetechConfig,
     pub board: Option<Board>,
     imu: SflpDecoder,
+    pub tilt: Option<tilt::Tilt>,
     stale: ImuStale,
     pub sample: Option<Sample>,
     pending: bool,
@@ -222,6 +225,7 @@ fn advances(x: u32, old: u32) -> bool {
 impl GatewayIo {
     pub fn new(config: FeetechConfig, board: Option<Board>) -> Self {
         Self {
+            tilt: None,
             imu: SflpDecoder::new(config.imu_mount).with_median(config.imu_median),
             config,
             board,
@@ -405,9 +409,15 @@ impl RobotIo for GatewayIo {
         } else {
             s.gyro
         };
+        let q = match self.tilt.as_mut() {
+            Some(t) => t
+                .correct(s.published[0], s.accel, gyro, s.q)
+                .ok_or_else(|| error("invalid six-face tilt input"))?,
+            None => s.q,
+        };
         let imu = self
             .imu
-            .gateway(s.q, gyro, s.accel, s.gravity)
+            .gateway(q, gyro, s.accel, s.gravity)
             .ok_or_else(|| error("bad SFLP"))?;
         let mut v = from_fn(|j| c.signs[j] as f64 * s.speed[j] as f64 * RAD_PER_SEC_PER_COUNT);
         if let Some((at, old)) = self.velocity.replace((s.finish_ns, v))

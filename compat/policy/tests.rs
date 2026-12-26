@@ -349,3 +349,27 @@ fn live_requires_hardware_and_reachable_home() {
             .contains("encoder")
     );
 }
+
+#[test]
+fn six_face_compensation_is_opt_in_and_precedes_the_mount() {
+    let mut io = gateway();
+    assert!(io.tilt.is_none());
+    io.tilt = Some(Default::default());
+    let mut s = synthetic(1, &io.config);
+    s.direct = true;
+    s.granted += 4000;
+    s.bias = s.gyro;
+    s.accel = [0.505693, 1.020614, -3.498127];
+    s.q = [0.11979719, 0.3930664, -0.9067383, -0.09472656];
+    io.accept(s).unwrap();
+    let imu = io.read().unwrap().imu;
+    assert_eq!(imu.gyro, [0.; 3]);
+    assert!(imu.gravity[2] < -0.999);
+    assert!((imu.gravity[0] + 0.0275).abs() < 0.001);
+    assert!((imu.gravity[1] + 0.0112).abs() < 0.001);
+    let mut tilt = tilt::Tilt::default();
+    assert!(tilt.correct(1, s.accel, [0.; 3], [0.; 4]).is_none());
+    let q = tilt.correct(u32::MAX - 9999, s.accel, [0.; 3], s.q).unwrap();
+    let next = tilt.correct(10000, [20.; 3], [0.; 3], s.q).unwrap();
+    assert!(q.iter().zip(next).all(|(a, b)| (a - b).abs() < 1e-5));
+}

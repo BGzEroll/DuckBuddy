@@ -23,4 +23,4 @@ for patch in ../policy/trace.patch robotd.patch workbench.patch; do
 done
 python3 agent_build.py "$src/tools/bringup/agent.py"
 cp build.rs "$src/robotd/"
-cp monitor.rs ../policy/{gateway,travel}.rs "$src/robotd/src/"
+cp monitor.rs ../policy/{gateway,travel,tilt}.rs "$src/robotd/src/"

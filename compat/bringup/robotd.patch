@@ -15,11 +15,13 @@
 +#[cfg(test)]
  use duck_control::servo_bus::ServoBus;
  use duck_control::{DEFAULT_POSITION, FakeIo, NUM_JOINTS, Pack};
-@@ -288,4 +292,14 @@
+@@ -288,4 +292,16 @@
      #[arg(long)]
      fake: bool,
 +    #[arg(long, conflicts_with = "fake")]
 +    read_only: bool,
++    #[arg(long)]
++    six_face: bool,
 +    #[arg(long, value_parser=["bench","balance","ground"], conflicts_with_all=["fake","read_only"],requires="params")]
 +    motion: Option<String>,
 +    #[arg(long, requires = "read_only")]
@@ -30,12 +32,13 @@
 +    replay: Option<PathBuf>,
 
      /// Do not load a policy: run the loop and hold the startup pose.
-@@ -872,6 +886,27 @@
+@@ -872,6 +886,28 @@
      }
 
 -    if let Some(Command::Init { duration }) = args.command {
 -        return run_init(&params, duration);
 +    if args.command.is_some()
++        || (args.six_face && !(args.read_only || args.motion.as_deref()==Some("balance")))
 +        || !(args.fake || args.read_only || args.motion.is_some())
 +        || (!args.fake && (params.control.hz != 50 || args.port.is_some()))
 +    {
@@ -49,7 +52,7 @@
 +        return ExitCode::FAILURE;
 +    }
 +    if args.read_only {
-+        monitor::Monitor::install(args.record.clone(), args.shadow, false, args.replay.clone(),None);
++        monitor::Monitor::install(args.record.clone(), args.shadow, false, args.six_face, args.replay.clone(),None);
 +    } else if let Some(mode) = &args.motion {
 +        let path = params_path.with_file_name("profile.json");
 +        let profile = match std::fs::read(&path).map_err(|e|e.to_string())
@@ -57,7 +60,7 @@
 +            Ok(p)=>p,
 +            Err(e)=>{tracing::error!(%e,"physical calibration required");return ExitCode::FAILURE;}
 +        };
-+        monitor::Monitor::install(args.record.clone(),false,mode=="balance",None,Some((profile, mode=="ground")));
++        monitor::Monitor::install(args.record.clone(),false,mode=="balance",args.six_face,None,Some((profile, mode=="ground")));
      }
 
 @@ -887,14 +922,6 @@
@@ -300,7 +303,7 @@
 +                    if leg_blend.as_ref().is_some_and(|(_, t)| *t == 0.) {
 +                        stance = gateway::Stance::default();
 +                    }
-+                    stance.observe(&mut input, dt);
++                    if !monitor::SESSION.get().unwrap().six_face { stance.observe(&mut input, dt); }
 +                }
                  let stepped =
 -                    controller.step(sensors, &command, snapshot.pose.active, dt, scale_mult);

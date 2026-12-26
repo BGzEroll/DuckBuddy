@@ -28,7 +28,7 @@ def rpc(method, **params):
     return res["result"]
 
 
-def run(mode, record):
+def run(mode, record, six_face=False):
     subprocess.run(
         ["sha256sum", "-c", "--quiet", "models.sha256"], cwd=root, check=True
     )
@@ -51,6 +51,8 @@ def run(mode, record):
             args.append("--shadow")
     else:
         args.extend(["--motion", mode])
+    if six_face:
+        args.append("--six-face")
     if record:
         args.extend(["--record", record.resolve()])
     child = subprocess.Popen(args, cwd=root)
@@ -103,6 +105,7 @@ def main():
     start = cmd.add_parser("run")
     start.add_argument("mode", choices=("read", "shadow", "bench", "balance", "ground"))
     start.add_argument("--record", type=Path)
+    start.add_argument("--six-face", action="store_true", help="仅当前 PDB 临时补正，限 read/shadow/balance")
     go = cmd.add_parser("move")
     go.add_argument("vx", type=float)
     go.add_argument("seconds", type=float)
@@ -117,7 +120,7 @@ def main():
 
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGHUP, stop)
-        return run(args.mode, args.record)
+        return run(args.mode, args.record, args.six_face)
     if args.action == "move":
         return move(args.vx, args.yaw, args.seconds)
     if args.action == "status":
@@ -133,6 +136,7 @@ def main():
                         "motion_allowed",
                         "powered",
                         "balance",
+                        "six_face",
                     )
                 }
             )
