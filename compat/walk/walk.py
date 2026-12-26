@@ -36,7 +36,9 @@ def rpc(method, **params):
 
 def run(mode, record, six_face=None):
     if six_face is None:
-        six_face = json.loads((profile / "profile.json").read_text()).get("six_face", False)
+        six_face = json.loads((profile / "profile.json").read_text()).get(
+            "six_face", False
+        )
     subprocess.run(
         ["sha256sum", "-c", "--quiet", "models.sha256"], cwd=root, check=True
     )
@@ -130,7 +132,7 @@ def twist(mark, vx, vy, yaw):
         return rpc("robot.move", vx=vx, vy=vy, vyaw=yaw)["accepted"]
 
 
-def move(vx, vyaw, seconds, vy=0.0):
+def move(vx, vyaw, seconds, vy=0.0, observe=None):
     if not all(map(math.isfinite, (vx, vy, vyaw, seconds))) or seconds <= 0:
         raise ValueError("速度和时间须是有限值，时间须为正")
     with claim():
@@ -141,6 +143,8 @@ def move(vx, vyaw, seconds, vy=0.0):
             while time.monotonic() < end:
                 if not twist(mark, vx, vy, vyaw):
                     return False
+                if observe:
+                    observe(rpc("robot.subscribe", hz=50))
                 time.sleep(min(0.04, max(0, end - time.monotonic())))
         finally:
             stop()
@@ -153,13 +157,26 @@ def main():
     start = cmd.add_parser("run")
     start.add_argument("mode", choices=("read", "shadow", "bench", "ground"))
     start.add_argument("--record", type=Path)
-    start.add_argument("--six-face", action=argparse.BooleanOptionalAction, help="覆盖当前 PDB 补正开关")
+    start.add_argument(
+        "--six-face",
+        action=argparse.BooleanOptionalAction,
+        help="覆盖当前 PDB 补正开关",
+    )
     go = cmd.add_parser("move")
     go.add_argument("vx", type=float)
     go.add_argument("seconds", type=float)
     go.add_argument("--vy", type=float, default=0.0)
     go.add_argument("--yaw", type=float, default=0.0)
-    for name in ("hold", "init", "steps", "enable", "disable", "stop", "relax", "status"):
+    for name in (
+        "hold",
+        "init",
+        "steps",
+        "enable",
+        "disable",
+        "stop",
+        "relax",
+        "status",
+    ):
         cmd.add_parser(name)
     args = parser.parse_args()
     if args.action == "run":

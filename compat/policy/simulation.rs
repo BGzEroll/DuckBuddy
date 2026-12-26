@@ -16,6 +16,8 @@ struct Input {
     #[serde(default)]
     seated_start: bool,
     #[serde(default)]
+    recover: bool,
+    #[serde(default)]
     hold: bool,
 }
 
@@ -66,6 +68,10 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
             (DEFAULT_POSITION, p.gain, "held")
         } else {
             command.twist[0] += 0.2 * (u.vx - command.twist[0]);
+            if u.recover && tick as u32 == ramp {
+                brace = positions;
+                controller.rise_on_standing()?;
+            }
             if u.seated_start && tick as u32 == ramp {
                 brace = positions;
                 controller.begin_shutdown_sit();

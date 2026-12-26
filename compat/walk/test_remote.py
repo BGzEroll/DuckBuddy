@@ -1,4 +1,5 @@
 """Exercise the remote on an isolated mock socket, never on the running robot."""
+
 import asyncio
 import tempfile
 import time
@@ -29,7 +30,9 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
         return {"accepted": True}
 
     async def send(self, action, direction="forward", client=None):
-        await self.app.command(client or self.client, f"{action} {direction} {time.monotonic()}")
+        await self.app.command(
+            client or self.client, f"{action} {direction} {time.monotonic()}"
+        )
 
     async def test_release_and_owner(self):
         await self.send("press")
@@ -39,10 +42,15 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
         await self.send("press", "reverse")
         self.stop_file.write_text("external stop")
         await self.send("hold", "reverse")
-        self.assertEqual(self.calls, [
-            ("robot.move", dict(vx=0.16, vy=0.0, vyaw=0.0)), ("robot.stop", {}),
-            ("robot.move", dict(vx=-0.16, vy=0.0, vyaw=0.0)), ("robot.stop", {}),
-        ])
+        self.assertEqual(
+            self.calls,
+            [
+                ("robot.move", dict(vx=0.16, vy=0.0, vyaw=0.0)),
+                ("robot.stop", {}),
+                ("robot.move", dict(vx=-0.16, vy=0.0, vyaw=0.0)),
+                ("robot.stop", {}),
+            ],
+        )
 
     async def test_strafe_without_yaw(self):
         for direction, vy in (("left", 0.16), ("right", -0.16)):
@@ -64,7 +72,7 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
             await self.send("press")
             self.assertIsNone(self.app.owner)
             await self.app.command(self.client, "stop")
-            self.assertFalse(remote.walk.twist(mark, 0.16, 0., 0.))
+            self.assertFalse(remote.walk.twist(mark, 0.16, 0.0, 0.0))
             self.assertEqual(self.calls, [("robot.stop", {})])
 
     async def test_lost_heartbeat(self):

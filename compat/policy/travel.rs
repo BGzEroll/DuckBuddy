@@ -1,14 +1,14 @@
 // r16 joint coordinates, degrees relative to the jig. The CAD reference
 // corresponds to Home. Knee clearance depends on hip and ankle pitch.
 const LEG: [[f64; 2]; 5] = [
-    [-19., 18.],
-    [-13., 22.],
+    [-19., 27.],
+    [-22., 22.],
     [-75., 65.],
     [-55., 70.],
     [-18., 67.],
 ];
 const HEAD: [[f64; 2]; 5] = [
-    [-50., 48.],
+    [-65., 48.],
     [-45., 90.],
     [-145., 145.],
     [-9., 13.],
@@ -26,6 +26,12 @@ pub fn brace_pose() -> [f64; 15] {
 
 pub fn constrain(target: [f64; 15]) -> [f64; 15] {
     let mut q = target.map(f64::to_degrees);
+    // The stand-up network splits the legs fore/aft to roll off a side.
+    // Their toes no longer face one another in that configuration.
+    let split = ((q[2] + q[12]).abs() - 55.).clamp(0., 35.) / 35.;
+    // With both shins folded under the trunk, the soles are below the
+    // hip pivots. The rising network tucks the thighs and turns the toes out.
+    let tuck = ((q[3].min(-q[13]) - 30.) / 30.).clamp(0., 1.);
     for (i, mirror) in [(0, 1.), (10, -1.)] {
         // Express both legs in the left leg's coordinates.
         let [yaw, roll, pitch, knee, ankle] = std::array::from_fn(|j| {
@@ -36,16 +42,23 @@ pub fn constrain(target: [f64; 15]) -> [f64; 15] {
         // the trunk shell and battery, depending on roll and thigh pitch.
         // At yaw zero the thigh approaches the case with outward roll
         // beyond 20 degrees of pitch. Preserve the free sagittal sweep.
-        let roll = roll.min(14. - 0.24 * (pitch - 20.));
-        let toes = 1.6 * (roll + 13.);
+        let clearance = (yaw.max(0.) / 15.).min(1.) * split;
+        let roll = roll
+            .max(-13. - 9. * tuck)
+            .min(14. - 0.24 * (pitch - 20.) + 8. * clearance);
+        let toes = 1.6 * (roll + 13.).max(0.) + split * 30.;
         let shell = (0.65 * roll - 9.).max(0.17 * pitch - 7.).min(0.);
-        let yaw = yaw.clamp(shell.max(-toes), toes.min(18.));
+        let yaw = yaw.clamp(
+            (shell - tuck * 4. * (-pitch / 20.).clamp(0., 1.)).max(-toes - tuck * 15.),
+            toes.min(18. + 9. * split),
+        );
         // Avoid folding the foot into the hip bracket.
         // CAD: at -30° hip pitch, 60° knee and 0° ankle clear the yoke;
         // 70° contacts the foot shell. More ankle pitch opens the gap.
         let knee = knee
-            .min(65. + 0.66 * ankle)
-            .min(70. + (pitch + 35.).min(0.) * 0.45);
+            .min(64.5 + 0.66 * ankle)
+            .min(70. + (pitch + 35.).min(0.) * 0.45)
+            .min(70. - (pitch + 15.).max(0.) * 0.24 + (ankle - 7.).max(0.) * 0.3);
         q[i..i + 5].copy_from_slice(&[yaw, roll, pitch, knee, ankle].map(|v| mirror * v));
     }
     for (v, [lo, hi]) in q[5..10].iter_mut().zip(HEAD) {
@@ -55,8 +68,11 @@ pub fn constrain(target: [f64; 15]) -> [f64; 15] {
     // both tip backwards. Pan stays in one absolute turn, never modulo.
     // The foot and lower bill enter the same space only at combined extremes.
     q[6] = q[6].min(90. - q[9]);
-    let reach = (-q[2]).max(q[12]);
-    let neck_min = (-50_f64).max(reach - 91.).max(q[6] - 100.);
+    // Side recovery brings the neck forward as the thighs lift. The
+    // previous reach rule cut this to -16 degrees even with feet clear.
+    let mut neck_min = q[6] - 105.;
+    let fold = (q[3] - q[2]).max(q[12] - q[13]);
+    neck_min = neck_min.max(fold - 142.);
     q[5] = q[5].min(q[6] + 20.).max(neck_min);
     // PitchFork and HeadBase intersect for some combinations of yaw and roll.
     if q[7].abs() > 10. {
@@ -103,15 +119,28 @@ mod tests {
             assert!((before - after).abs() < 1e-9);
         }
         let mut q = [0.; 15];
-        q[..5].copy_from_slice(&[18., -13., -65., 50., -12.]);
+        q[..5].copy_from_slice(&[18., -13., -65., 25., -12.]);
         for j in 0..5 {
             q[10 + j] = -q[j];
         }
         let v = constrain(q.map(f64::to_radians)).map(f64::to_degrees);
-        assert!(v[0].abs() < 1e-9 && v[3] <= 57.1);
+        assert!(v[0].abs() < 1e-9 && v[3] <= 25.1);
         for j in 0..5 {
             assert_eq!(v[j], -v[10 + j]);
         }
+    }
+
+    #[test]
+    fn rise_and_side_recovery() {
+        let mut q = [0.; 15];
+        q[..5].copy_from_slice(&[-15., -22., -24., 68., 24.]);
+        q[10..].copy_from_slice(&[10., 22., 38., -60., -11.]);
+        let v = constrain(q.map(f64::to_radians)).map(f64::to_degrees);
+        assert!(v[0] < -14. && v[1] < -21. && v[11] > 21.);
+        q[..5].copy_from_slice(&[30., -8., -75., 31., 56.]);
+        q[10..].copy_from_slice(&[-30., -22., -50., -12., -15.]);
+        let v = constrain(q.map(f64::to_radians)).map(f64::to_degrees);
+        assert!(v[0] > 26. && v[10] < -26. && v[11] < -13.);
     }
 
     #[test]

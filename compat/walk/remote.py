@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """LAN keyboard remote. Only the existing robotd owns the bus and torque."""
+
 import argparse
 import asyncio
 import json
@@ -54,9 +55,12 @@ class Remote:
             return
         action, direction, stamp = message.split()
         now = time.monotonic()
-        if (direction not in VELOCITY or not self.state["ready"]
-                or not 0 <= now - float(stamp) < LEASE
-                or now - self.updated >= LEASE):
+        if (
+            direction not in VELOCITY
+            or not self.state["ready"]
+            or not 0 <= now - float(stamp) < LEASE
+            or now - self.updated >= LEASE
+        ):
             if self.owner is ws:
                 await self.stop()
             return
@@ -68,11 +72,15 @@ class Remote:
             self.owner = ws
             self.direction = direction
             self.mark = walk.stamp()
-        elif not (action == "hold" and self.owner is ws and self.direction == direction):
+        elif not (
+            action == "hold" and self.owner is ws and self.direction == direction
+        ):
             return
         self.expires = now + LEASE
         try:
-            ok = await asyncio.to_thread(walk.twist, self.mark, *VELOCITY[direction], 0.0)
+            ok = await asyncio.to_thread(
+                walk.twist, self.mark, *VELOCITY[direction], 0.0
+            )
         except (OSError, ValueError, RuntimeError):
             ok = False
         if not ok and self.owner is ws:
@@ -101,7 +109,9 @@ class Remote:
             writer = None
             try:
                 reader, writer = await asyncio.open_unix_connection(walk.sock)
-                writer.write(b'{"jsonrpc":"2.0","id":1,"method":"robot.subscribe","params":{"hz":10}}\n')
+                writer.write(
+                    b'{"jsonrpc":"2.0","id":1,"method":"robot.subscribe","params":{"hz":10}}\n'
+                )
                 await writer.drain()
                 await asyncio.wait_for(reader.readline(), 0.5)
                 while self.peers:
@@ -110,21 +120,29 @@ class Remote:
                     state = await asyncio.to_thread(walk.rpc, "gateway.status")
                     h = await asyncio.to_thread(walk.rpc, "robot.health")
                     g = frame["safety"]["gravity"]
-                    ready = (state["powered"] and state["motion_allowed"]
-                             and state["feedback_age_ms"] < 100 and h["healthy"]
-                             and frame["policy"] in ("stand", "walk", "settle")
-                             and not frame["safety"]["fallen"])
+                    ready = (
+                        state["powered"]
+                        and state["motion_allowed"]
+                        and state["feedback_age_ms"] < 100
+                        and h["healthy"]
+                        and frame["policy"] in ("stand", "walk", "settle")
+                        and not frame["safety"]["fallen"]
+                    )
                     if self.owner and (not ready or self.mark != walk.stamp()):
                         await self.stop()
                     self.updated = time.monotonic()
                     self.state = {
-                        "ready": ready, "policy": frame["policy"],
-                        "battery": h.get("battery") or {}, "hz": frame["loop"]["hz"],
+                        "ready": ready,
+                        "policy": frame["policy"],
+                        "battery": h.get("battery") or {},
+                        "hz": frame["loop"]["hz"],
                         "pitch": math.degrees(math.atan2(g[0], -g[2])),
                         "roll": math.degrees(math.atan2(-g[1], -g[2])),
-                        "temp": h["motors"]["max_c"], "speeds": SPEEDS,
+                        "temp": h["motors"]["max_c"],
+                        "speeds": SPEEDS,
                         "vy": frame["move"]["applied"][1],
-                        "vx": frame["move"]["applied"][0], "powered": state["powered"],
+                        "vx": frame["move"]["applied"][0],
+                        "powered": state["powered"],
                     }
             except (OSError, ValueError, RuntimeError, KeyError, TypeError):
                 if self.owner:
@@ -142,10 +160,19 @@ class Remote:
                 await self.stop()
             for ws in tuple(self.peers):
                 try:
-                    await asyncio.wait_for(ws.send(json.dumps(dict(
-                        self.state, stamp=now, busy=self.owner not in (None, ws),
-                        direction=self.direction,
-                    ))), 0.05)
+                    await asyncio.wait_for(
+                        ws.send(
+                            json.dumps(
+                                dict(
+                                    self.state,
+                                    stamp=now,
+                                    busy=self.owner not in (None, ws),
+                                    direction=self.direction,
+                                )
+                            )
+                        ),
+                        0.05,
+                    )
                 except (ConnectionClosed, TimeoutError):
                     if self.owner is ws:
                         await self.stop()
@@ -176,8 +203,17 @@ async def main(host, port, token_file=None):
 
     done = asyncio.Event()
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, done.set)
-    async with serve(app.session, host, port, process_request=http, origins=[base],
-                     compression=None, max_size=128, ping_interval=5, ping_timeout=3):
+    async with serve(
+        app.session,
+        host,
+        port,
+        process_request=http,
+        origins=[base],
+        compression=None,
+        max_size=128,
+        ping_interval=5,
+        ping_timeout=3,
+    ):
         print(f"{base}/#{token}", flush=True)
         tasks = [asyncio.create_task(app.telemetry()), asyncio.create_task(app.watch())]
         try:
@@ -193,6 +229,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8784)
-    parser.add_argument("--token-file", type=Path, help="Reuse a private session key during a UI update")
+    parser.add_argument(
+        "--token-file", type=Path, help="Reuse a private session key during a UI update"
+    )
     args = parser.parse_args()
     asyncio.run(main(args.host, args.port, args.token_file))

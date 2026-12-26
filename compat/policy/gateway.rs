@@ -312,7 +312,7 @@ impl GatewayIo {
                 if mask & !old & (1 << j) == 0 {
                     continue;
                 }
-                // Passive roll at rest reached +24.9° / -23.6°. These
+                // Passive roll reached +24.9° / -23.6°, left knee +89°. These
                 // are capture positions only, not newly permitted targets.
                 let tick = std::f64::consts::TAU / 4096.;
                 let lo = if j == 11 {
@@ -320,10 +320,10 @@ impl GatewayIo {
                 } else {
                     lo
                 };
-                let hi = if j == 1 {
-                    hi.max(24.9_f64.to_radians())
-                } else {
-                    hi
+                let hi = match j {
+                    1 => hi.max(24.9_f64.to_radians()),
+                    3 => hi.max(89_f64.to_radians()),
+                    _ => hi,
                 };
                 if angle < lo - tick || angle > hi + tick {
                     return Err(IoError::Bus(format!(

@@ -298,6 +298,22 @@
 +                (Bringup::Holding | Bringup::Ready, Some(sensors)) => {
                      tracing::warn!(?HOME_RAMP, "robot.init: re-homing from the current pose");
                      bringup = Bringup::Homing {
+@@ -2510,5 +2540,14 @@
+                 match safety.set_torque(true) {
+                     Ok(()) => {
+-                        if seated_boot && controller.as_ref().is_some_and(|c| c.has_sitstand()) {
++                        if safety.fallen() {
++                            // A Home ramp rolls a prone robot back onto its side.
++                            // Use the same stand-up entry as a collapsed deep rest.
++                            hold = sensors.positions;
++                            leg_blend = Some((hold, 0.0));
++                            seated_boot = false;
++                            bringup = Bringup::Ready;
++                            let result = controller.as_mut().unwrap().rise_on_standing();
++                            tracing::info!(?result, "recovering directly from the floor");
++                        } else if seated_boot && controller.as_ref().is_some_and(|c| c.has_sitstand()) {
+                             // Seated boot: hold the seat and rise via the sitstand network —
+                             // the linear ramp would drag folded legs sideways through the floor.
 @@ -2653,4 +2683,6 @@
 
          let mut step_ms = 0.0;
