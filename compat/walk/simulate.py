@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+import lzma
 import math
 import subprocess
 import sys
@@ -90,16 +91,26 @@ def run(
     vy=0.0,
     yaw=0.0,
     rear_g=0.0,
+    shin_mm=0.0,
     speed_lag=0,
     sit_neck=0.0,
     rise_neck=None,
     staged=None,
+    rise_from=None,
+    entry="sit",
+    vin=7.4,
 ):
     path = src / "hardware/rev-a/mjcf-hd1910" / f"{scene}.xml"
     halves = np.radians(np.full(14, play)) if play else None
     m, d = plant.load_scene(str(path), motor == "m6", dt, backlash=halves)
     if rear_g:
         rear_load(m, d, rear_g / 1000)
+    # The source scene leaves the knee servo and printed thigh plates
+    # visual-only. Sweep the effective lower-link support in seated trials.
+    if shin_mm:
+        for name in ("leg", "leg_2"):
+            mask = (m.geom_bodyid == m.body(name).id) & (m.geom_contype == 1)
+            m.geom_margin[mask] = shin_mm * 0.001
     names = sw.POLICY_JOINTS
 
     def joint_indices(prefix="", suffix=""):
@@ -118,7 +129,7 @@ def run(
 
         bam = load_model(str(src / "training/bam/params/hd1910/1910_m6.json"))
         act = bam.actuator
-        act.vin = 7.4
+        act.vin = vin
         # r16 writes GOAL_SPEED=250. Use its speed scale for the internal target.
         bam.max_velocity.value = 250 * speed_unit
         ctrl = MujocoController(bam, names, m, d)
@@ -136,11 +147,27 @@ def run(
 
         act.compute_control = capped
     mj.mj_resetDataKeyframe(m, d, m.key(start).id)
-    if staged:
-        if sit or hold or mode != "full":
-            raise ValueError("staged uses the full controller from a seated snapshot")
-        ramp = 74
-        pose = json.loads(Path(staged).read_text())
+    if staged or rise_from:
+        if sit or hold or (staged and (mode != "full" or rise_from)):
+            raise ValueError("choose one seated entry")
+        ramp = 0
+        source = staged or rise_from
+        if str(source).endswith(".xz"):
+            with lzma.open(source, "rt") as f:
+                frames = list(map(json.loads, f))
+            phase = "plant_left" if staged else "rise"
+            frames = frames[
+                next(i for i, v in enumerate(frames) if v["policy"] == phase) :
+            ]
+            sample = frames[0]["details"]
+            gx, gy, gz = sample["gravity"]
+            pose = {
+                "joints": sample["q"],
+                "pitch": math.degrees(math.asin(gx)),
+                "roll": math.degrees(math.atan2(-gy, -gz)),
+            }
+        else:
+            pose = json.loads(Path(source).read_text())
         d.qpos[qa] = np.array(pose["joints"])[active]
         p, r = np.radians([pose["pitch"], pose["roll"]]) / 2
         d.qpos[3:7] = [
@@ -159,11 +186,19 @@ def run(
         d.qpos[2] -= zmin - 0.001
     mj.mj_forward(m, d)
     substeps = round(0.02 / dt)
+    load_bodies = feet + [m.body(name).id for name in ("leg", "leg_2")]
+    wrench = np.empty(6)
     lag = round(delay / 1000 / dt)
     queue = deque([d.qpos[qa].copy()] * (lag + 1), maxlen=lag + 1)
     states = []
     velocities = deque([np.zeros(14)] * (speed_lag + 1), maxlen=speed_lag + 1)
     rise_tick = 100 + round(duration * 50)
+    if rise_from:
+        rise_tick = (
+            0 if entry in ("boot", "recover", "replay") else round(duration * 50)
+        )
+        if entry == "replay" and not str(rise_from).endswith(".xz"):
+            raise ValueError("replay needs a control trace")
     executable = work / "release/policy-shadow"
     with subprocess.Popen(
         [executable, "simulate", mode, str(ramp)],
@@ -173,9 +208,14 @@ def run(
         stdout=subprocess.PIPE,
     ) as proc:
         try:
-            for tick in range(ramp + round((6 + duration) * 50)):
+            steps = ramp + (200 if staged else 0) + round((6 + duration) * 50)
+            if rise_from and entry == "replay":
+                steps = min(steps, len(frames))
+            for tick in range(steps):
                 t = (tick - ramp) / 50
-                moving = not (hold or sit) and 2 <= t < 2 + duration
+                moving = (
+                    not (hold or sit or rise_from or staged) and 2 <= t < 2 + duration
+                )
                 cmd = (vx, vy, yaw) if moving else (0.0, 0.0, 0.0)
                 mj.mj_forward(m, d)
                 gravity = -d.xmat[trunk].reshape(3, 3)[2]
@@ -185,6 +225,8 @@ def run(
                 raw = np.full(15, 2048)
                 speed = np.zeros(15, dtype=int)
                 raw[ids] = np.rint(zero + q * sign / unit)
+                if staged or rise_from:
+                    raw[14] = round(2048 - pose["joints"][9] / unit)
                 speed[ids] = np.rint(velocities[0] * sign / speed_unit)
                 neck = sit_neck
                 if rise_neck is not None and tick - ramp >= rise_tick:
@@ -203,10 +245,33 @@ def run(
                     "hold": hold,
                     "sit_toggle": sit and tick - ramp in (100, rise_tick),
                 }
+                if rise_from:
+                    inputs.update(
+                        neck=math.radians(neck),
+                        seated_start=tick == 0
+                        and entry in ("sit", "restored", "standup"),
+                        steady=entry in ("sit", "standup"),
+                        boot=tick == 0 and entry == "boot",
+                        recover=tick == 0 and entry == "recover",
+                        stand_up=tick == rise_tick and entry == "standup",
+                        sit_toggle=tick == rise_tick and entry in ("sit", "restored"),
+                    )
                 proc.stdin.write(json.dumps(inputs) + "\n")
                 proc.stdin.flush()
                 feedback = json.loads(proc.stdout.readline())
                 goal = np.array(feedback["goal"])[ids]
+                if rise_from and entry == "replay":
+                    o = frames[tick]["output"]
+                    goal = np.array(o["sent"])[active]
+                    feedback.update(
+                        policy="replay",
+                        kp=o["kp"],
+                        desired=o["safe"],
+                        limited=[
+                            abs(a - b) > 1e-8 and i != 9
+                            for i, (a, b) in enumerate(zip(o["bounded"], o["safe"]))
+                        ],
+                    )
                 last = states[-1]["goal"] if states else q
                 error = np.max(np.abs(raw[ids] - np.rint(zero + last * sign / unit)))
                 if mode == "full" and np.any((goal < bounds[0]) | (goal > bounds[1])):
@@ -218,10 +283,17 @@ def run(
                         contact.update(m.geom_bodyid[c.geom])
                 states.append(
                     dict(
-                        t=t,
+                        t=t - rise_tick / 50 if rise_from else t,
+                        support=np.array(
+                            [
+                                m.body(name).id in contact
+                                for name in ("trunk_base", "leg", "leg_2")
+                            ]
+                        ),
                         pitch=np.degrees(np.arcsin(gravity[0])),
                         roll=np.degrees(np.arctan2(-gravity[1], -gravity[2])),
                         flight_ms=0.0,
+                        load_n=np.zeros(4),
                         airborne_ms=0.0,
                         error=error,
                         qpos=d.qpos.copy(),
@@ -246,11 +318,17 @@ def run(
                     else:
                         d.ctrl[aids] = queue[0]
                     mj.mj_step(m, d)
-                    if staged and tick:
+                    if (staged or rise_from) and tick:
                         support = set()
-                        for c in d.contact:
+                        for j, c in enumerate(d.contact):
                             if m.geom("floor").id in c.geom:
-                                support.update(m.geom_bodyid[c.geom])
+                                body = max(m.geom_bodyid[c.geom])
+                                support.add(body)
+                                if body in load_bodies:
+                                    mj.mj_contactForce(m, d, j, wrench)
+                                    states[-1]["load_n"][load_bodies.index(body)] += (
+                                        wrench[0] / substeps
+                                    )
                         if not support.intersection(feet):
                             states[-1]["flight_ms"] += dt * 1000
                         if not support:
@@ -271,9 +349,14 @@ def summary(log):
         "max_error_counts": int(log["error"].max()),
         "min_z": round(float(z.min()), 4),
         "peak_tilt": round(float(log["tilt"].max()), 2),
-        "limited": int(log["limited"].any(1).sum()),
+        "limited": int(log["limited"][:, active].any(1).sum()),
     }
-    if "staged" in log["policy"]:
+    if "plant_left" in log["policy"]:
+        result["stood"] = bool(
+            np.all(log["policy"][-50:] == "stand")
+            and z[-50:].min() > 0.10
+            and log["tilt"][-50:].max() < 10
+        )
         result["both_feet_off_ms"] = float(log["flight_ms"].sum())
         result["airborne_ms"] = float(log["airborne_ms"].sum())
         result["final_height_mm"] = round(1000 * z[-1], 1)
@@ -304,6 +387,9 @@ if __name__ == "__main__":
     p.add_argument("--vy", default=0.0, type=float)
     p.add_argument("--yaw", default=0.0, type=float)
     p.add_argument("--rear-g", type=float, default=0.0)
+    p.add_argument(
+        "--shin-mm", type=float, default=0.0, help="下腿等效接触余量，单位 mm"
+    )
     p.add_argument("--speed-lag", type=int, default=0, help="额外速度寄存器延迟拍数")
     p.add_argument("--sit-neck", type=float, default=0.0)
     p.add_argument("--rise-neck", type=float)
@@ -321,7 +407,18 @@ if __name__ == "__main__":
         "--sit", action="store_true", help="站立两秒后坐下，按 duration 保持后再起立"
     )
     p.add_argument("--hold", action="store_true", help="回中后保持 Home，不启动策略")
-    p.add_argument("--staged", help="duck status --json 坐姿文件，先落脚再起身")
+    p.add_argument(
+        "--staged", help="坐姿 JSON 或分步起立控制帧 .jsonl.xz，先落脚再起身"
+    )
+    p.add_argument(
+        "--rise-from", help="坐姿 JSON 或控制帧 .jsonl.xz，duration 为起立前坐稳时间"
+    )
+    p.add_argument(
+        "--entry",
+        choices=("sit", "restored", "boot", "standup", "recover", "replay"),
+        default="sit",
+    )
+    p.add_argument("--vin", type=float, default=7.4)
     p.add_argument("--save")
     a = vars(p.parse_args())
     save = a.pop("save")

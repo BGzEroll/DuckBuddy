@@ -16,6 +16,10 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+pub fn corrected_accel(accel: [f32; 3]) -> [f64; 3] {
+    std::array::from_fn(|j| (f64::from(accel[j]) - BIAS[j]) / GAIN[j])
+}
+
 impl Tilt {
     pub fn correct(
         &mut self,
@@ -29,7 +33,7 @@ impl Tilt {
             return None;
         }
         let q = q.map(|x| x / len);
-        let a = std::array::from_fn(|j| (f64::from(accel[j]) - BIAS[j]) / GAIN[j]);
+        let a = corrected_accel(accel);
         let magnitude = dot(a, a).sqrt();
         let rate = gyro.map(f64::from);
         let dt = self

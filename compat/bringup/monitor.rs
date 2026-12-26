@@ -30,6 +30,7 @@ pub struct Monitor {
     pub hold_requested: AtomicU64,
     pub bracing: AtomicBool,
     pub stage_requested: AtomicBool,
+    record_until: AtomicU64,
     pub locked: AtomicU64,
     pub info: OnceLock<Value>,
     sample: ArcSwapOption<Sample>,
@@ -64,6 +65,7 @@ impl Monitor {
                     hold_requested: 0.into(),
                     bracing: false.into(),
                     stage_requested: false.into(),
+                    record_until: 0.into(),
                     locked: 0.into(),
                     info: OnceLock::new(),
                     sample: ArcSwapOption::empty(),
@@ -103,8 +105,25 @@ impl Monitor {
                 Some(proto::Response::ok(id, &json!({"accepted":true})))
             }
             "gateway.staged" if self.live.is_some() => {
-                self.stage_requested.store(true,Ordering::Release);
+                self.stage_requested.store(true, Ordering::Release);
                 Some(proto::Response::ok(id, &json!({"accepted":true})))
+            }
+            "gateway.record" if self.live.is_some() && self.trace.is_none() => {
+                let Some(ms) = request.params.as_ref().and_then(|v| v["ms"].as_u64()) else {
+                    return err("expected ms");
+                };
+                let end = now().saturating_add(ms.saturating_mul(1_000_000));
+                if self
+                    .record_until
+                    .compare_exchange(0, end, Ordering::AcqRel, Ordering::Acquire)
+                    .is_err()
+                {
+                    return err("recording in progress");
+                }
+                Some(proto::Response::ok(
+                    id,
+                    &json!({"path":record_path(end),"end_ns":end}),
+                ))
             }
             "gateway.status" => {
                 let feedback_age = self
@@ -121,7 +140,7 @@ impl Monitor {
                     id,
                     &json!({"backend":if self.live.is_some(){"direct-live"}else if self.replay.is_some(){"recording-replay"}else{"gateway-read-only"},"shadow":self.shadow,
                     "feedback_age_ms":feedback_age,"powered":self.powered.load(Ordering::Relaxed),
-                    "bracing":self.bracing.load(Ordering::Acquire),"motion_allowed":self.live.is_some(),"six_face":self.six_face,"writes_blocked":self.locked.load(Ordering::Relaxed),
+                    "recording":self.record_until.load(Ordering::Acquire)!=0,"bracing":self.bracing.load(Ordering::Acquire),"motion_allowed":self.live.is_some(),"six_face":self.six_face,"writes_blocked":self.locked.load(Ordering::Relaxed),
                     "startup":self.info.get(),"outputs":self.outputs.load().as_deref(),"age_us":age,"frame":last.as_deref()}),
                 ))
             }
@@ -370,8 +389,8 @@ impl RobotIo for Reader {
             .inspect_err(|_| SESSION.get().unwrap().failed.store(true, Ordering::Relaxed))
     }
     fn write(&mut self, t: &JointTargets) -> IoResult<()> {
-        self.io.write(t)?;
         let m = SESSION.get().unwrap();
+        self.io.write(t)?;
         if live() {
             let (mask, sent) = self.io.outputs();
             m.bracing.store(self.io.brace.is_some(), Ordering::Release);
@@ -380,6 +399,7 @@ impl RobotIo for Reader {
                 sent,
                 safe: t.positions,
                 bounded: self.io.bounded,
+                kp: self.io.live_kp(),
             })));
         }
         Ok(())
@@ -392,6 +412,11 @@ struct Outputs {
     sent: [u16; 15],
     safe: [f64; 15],
     bounded: [f64; 15],
+    kp: [u8; 15],
+}
+
+fn record_path(end: u64) -> PathBuf {
+    PathBuf::from(format!("/dev/shm/duck-rise-{end}.jsonl"))
 }
 
 pub struct Trace {
@@ -428,6 +453,7 @@ impl Trace {
         stage: [u64; 3],
         write: u64,
         policy: &str,
+        details: impl FnOnce() -> Value,
     ) -> std::io::Result<()> {
         let m = SESSION.get().unwrap();
         let Some(o) = m.outputs.load_full() else {
@@ -449,16 +475,42 @@ impl Trace {
             "raw":raw,"author":targets,"clipped":self.clipped,"peak_rad":self.peak,
             "r16_clipped":self.upstream_clipped,"elapsed_us":(end-s.start_ns)/1000}),
         )));
+        let until = m.record_until.load(Ordering::Acquire);
+        if until != 0 {
+            if end >= until {
+                self.log = None;
+                m.record_until.store(0, Ordering::Release);
+            } else if self.log.is_none() {
+                match File::options()
+                    .create_new(true)
+                    .write(true)
+                    .open(record_path(until))
+                {
+                    Ok(file) => self.log = Some(BufWriter::new(file)),
+                    Err(e) => {
+                        m.record_until.store(0, Ordering::Release);
+                        tracing::warn!(%e,"cannot start capture");
+                    }
+                }
+            }
+        }
         let Some(log) = &mut self.log else {
             return Ok(());
         };
-        writeln!(
+        let result = writeln!(
             log,
             "{}",
-            json!({"start":s.start_ns,"servo":s.servo_done_ns,"imu":s.finish_ns,
+            json!({"sample":s.as_ref(),"details":details(),
+            "corrected_accel":gateway::tilt::corrected_accel(s.accel),
+            "start":s.start_ns,"servo":s.servo_done_ns,"imu":s.finish_ns,
             "age_us":s.published.map(|v|s.granted.wrapping_sub(v)), "stage":stage,
             "write":write,"end":end,"policy":policy,"raw":raw,"author":targets,"output":&*o,"pos":s.pos,"current":s.current,"target":s.target})
-        )?;
+        );
+        if let Err(e) = result {
+            self.log = None;
+            m.record_until.store(0, Ordering::Release);
+            tracing::warn!(%e,"capture stopped");
+        }
         Ok(())
     }
     pub fn tick(

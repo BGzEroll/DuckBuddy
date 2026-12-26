@@ -26,6 +26,12 @@ struct Input {
     #[serde(default)]
     recover: bool,
     #[serde(default)]
+    boot: bool,
+    #[serde(default)]
+    stand_up: bool,
+    #[serde(default)]
+    steady: bool,
+    #[serde(default)]
     staged: bool,
     #[serde(default)]
     hold: bool,
@@ -38,7 +44,8 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
     let mut controller = controller!(control, policy, p);
     controller.reset();
     let mut command = Command::default();
-    let mut rise = staged::Rise::default();
+    let mut rise = Some(staged::Rise::default());
+    let mut resume_tick = ramp;
     let mut last_speed = None;
     let mut last_pos = None;
     let mut start = None;
@@ -68,8 +75,14 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
         let first = *start.get_or_insert(positions);
         let prev = last_pos.unwrap_or(raw);
         let previous = decode(prev);
-        let (mut target, gain, label) = if u.staged && (tick as u32) < staged::TICKS {
-            (rise.target(tick as u32, u.gravity), p.gain, "staged")
+        let (mut target, gain, label) = if u.staged && rise.is_some() {
+            let (q, label, done) = rise.as_mut().unwrap().target(&sensors);
+            if done {
+                rise = None;
+                resume_tick = tick as u32 + 1;
+                brace = q;
+            }
+            (q, p.gain, label)
         } else if (tick as u32) < ramp {
             let a = tick as f64 / f64::from(ramp);
             (
@@ -84,6 +97,14 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
                 *v += 0.2 * (request - *v);
             }
             command.head[0] += 0.2 * (u.neck - command.head[0]);
+
+            if u.boot && tick as u32 == ramp {
+                brace = positions;
+                controller.begin_boot_rise();
+            }
+            if u.stand_up {
+                controller.rise_on_standing()?;
+            }
             if u.recover && tick as u32 == ramp {
                 brace = positions;
                 controller.rise_on_standing()?;
@@ -97,7 +118,11 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
             }
             let step = controller.step(&sensors, &command, false, 0.02, 1.)?;
             finite(&step)?;
-            let a = ((tick as u32 - ramp) as f64 / 40.).min(1.);
+            let a = if u.steady {
+                1.
+            } else {
+                ((tick as u32 - resume_tick) as f64 / 40.).min(1.)
+            };
             (
                 from_fn(|j| brace[j] + a * (step.targets[j] - brace[j])),
                 step.gain,

@@ -6,12 +6,13 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import shutil
 import socket
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
+from pathlib import Path
 
 root = Path(__file__).resolve().parent
 sys.path.insert(0, str(root))
@@ -145,8 +146,21 @@ def brace():
     return wait(lambda x: x["policy"] == "sit" and seated(x), "坐姿接管", stable=0.45)
 
 
-def stand(staged=False):
+def stand(staged=True):
     s = status()
+    if staged and s["rest"]:
+        # The stock wake automatically launches SitStand rise. Reuse the
+        # measured-pose pickup instead, without restarting the controller.
+        if s["phase"] != "resting" or s["rest"]["reason"] != "asked":
+            raise RuntimeError("等待原控制器结束休息过渡或热保护")
+        if not s["rest"]["deep"]:
+            rest(True)
+        command("relax")
+        wait(
+            lambda f: not f["enabled"] and not f["rest"] and not f["torque_ids"],
+            "退出休息",
+        )
+        s = brace()
     if (
         not s["enabled"]
         and not s["safety"]["fallen"]
@@ -156,11 +170,7 @@ def stand(staged=False):
         )
     ):
         s = brace()
-    if (
-        staged
-        and not standing(s)
-        and (s["policy"] != "sit" or not seated(s) or s["rest"])
-    ):
+    if staged and not s["enabled"]:
         raise RuntimeError("分步起立需要先稳定坐好")
     from_seat = s["policy"] == "sit" or bool(s["rest"])
     if from_seat:
@@ -171,6 +181,17 @@ def stand(staged=False):
         command("enable", on=True)
     elif s["policy"] == "sit":
         if staged:
+            # The sit trim brings this unit's neck forward. Wait for the
+            # actual joint to return near the 12 degree entry reference.
+            wait(
+                lambda f: (
+                    f["policy"] == "sit"
+                    and seated(f)
+                    and abs(f["joints"][5] - math.radians(12)) < math.radians(5)
+                ),
+                "坐姿回稳",
+                stable=0.5,
+            )
             walk.rpc("gateway.staged")
         else:
             command("do", skill="sit_toggle")
@@ -265,7 +286,12 @@ def shutdown():
         command("relax")
         s = wait(lambda f: not f["enabled"] and not f["torque_ids"], "卸力")
     service("stop")
-    if subprocess.run(["systemctl", "is-failed", "--quiet", unit]).returncode == 0:
+    if (
+        subprocess.run(
+            ["systemctl", "is-failed", "--quiet", unit], check=False
+        ).returncode
+        == 0
+    ):
         raise RuntimeError("控制器退出异常，检查日志及总线交接")
     if (
         Path("/sys/module/pdb_uart/refcnt").read_text().strip() != "0"
@@ -312,6 +338,31 @@ def run(a):
         walk.stop()
         command("relax")
         return wait(lambda s: not s["enabled"] and not s["torque_ids"], "卸力")
+    if action == "capture" and a.ticks:
+        # Stream immediately: a supply interruption can erase the board's tmpfs.
+        with (
+            nullcontext(sys.stdout.buffer) if str(a.out) == "-" else a.out.open("xb")
+        ) as out:
+            result = walk.rpc("gateway.record", ms=round(a.time * 1000))
+            source = Path(result["path"])
+            while not source.exists() and walk.rpc("gateway.status")["recording"]:
+                time.sleep(0.02)
+            with source.open("rb") as f:
+                while True:
+                    data = f.read(65536)
+                    if data:
+                        out.write(data)
+                        out.flush()
+                    elif (
+                        time.monotonic_ns() < result["end_ns"]
+                        or walk.rpc("gateway.status")["recording"]
+                    ):
+                        time.sleep(0.02)
+                    else:
+                        shutil.copyfileobj(f, out)
+                        break
+            source.unlink()
+        return None if str(a.out) == "-" else status()
     if action == "capture":
         end = time.monotonic() + a.time
         with a.out.open("x") as f:
@@ -323,7 +374,7 @@ def run(a):
         initial = status()
         if not standing(initial):
             raise RuntimeError("请先完成 stand")
-        evidence = dict(walk_samples=0, leg_change_rad=0.0, peak_applied=[0.0] * 3)
+        evidence = {"walk_samples": 0, "leg_change_rad": 0.0, "peak_applied": [0.0] * 3}
 
         def sample(f):
             if f["safety"]["fallen"]:
@@ -366,7 +417,9 @@ def run(a):
                 stable=0.35,
             )
         if action in ("stand", "wake", "recover"):
-            return stand(getattr(a, "staged", False))
+            if action == "recover":
+                return stand(staged=status()["seated"])
+            return stand(staged=not getattr(a, "author", False))
         if action == "sit":
             return sit()
         if action == "rest":
@@ -471,11 +524,36 @@ def camera(out, seconds):
 def main():
     p = argparse.ArgumentParser()
     commands = p.add_subparsers(dest="action", required=True)
-    for name in "start status hold init brace stand sit rest wake recover move stop head relax capture camera depth restart deploy shutdown".split():
+    for name in [
+        "start",
+        "status",
+        "hold",
+        "init",
+        "brace",
+        "stand",
+        "sit",
+        "rest",
+        "wake",
+        "recover",
+        "move",
+        "stop",
+        "head",
+        "relax",
+        "capture",
+        "camera",
+        "depth",
+        "restart",
+        "deploy",
+        "shutdown",
+    ]:
         c = commands.add_parser(name)
         c.add_argument("--json", action="store_true")
         if name == "stand":
-            c.add_argument("--staged", action="store_true", help="分步起立实验")
+            route = c.add_mutually_exclusive_group()
+            route.add_argument("--staged", action="store_true", help="分步起立（默认）")
+            route.add_argument(
+                "--author", action="store_true", help="原版对照，本机曾后倒"
+            )
         if name == "rest":
             c.add_argument("--deep", action="store_true")
         if name == "move":
@@ -489,6 +567,7 @@ def main():
             c.add_argument("--out", type=Path, required=True)
             c.add_argument("--time", type=float, default=0)
         if name == "capture":
+            c.add_argument("--ticks", action="store_true", help="记录控制线程原始帧")
             c.add_argument("--time", type=float, required=True)
             c.add_argument("--out", type=Path, required=True)
         if name == "deploy":
@@ -504,6 +583,8 @@ def main():
             camera(a.out, a.time)
             return 0
         s = run(a)
+        if s is None:
+            return 0
         print(json.dumps(s, ensure_ascii=False) if a.json else brief(s))
     except (RuntimeError, OSError, ValueError, subprocess.CalledProcessError) as e:
         print(

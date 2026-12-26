@@ -276,6 +276,9 @@ impl GatewayIo {
         });
         Ok(())
     }
+    pub fn live_kp(&self) -> [u8; N] {
+        self.drive.unwrap().kp
+    }
     pub fn outputs(&self) -> (u16, [u16; N]) {
         let mut pos = [0; N];
         let mask =
@@ -323,7 +326,9 @@ impl GatewayIo {
                 let hi = match j {
                     1 => hi.max(24.9_f64.to_radians()),
                     3 => hi.max(89.1_f64.to_radians()),
+                    5 if self.brace.is_some() => hi.max(55.82_f64.to_radians()),
                     6 if self.brace.is_some() => hi.max(94.7_f64.to_radians()),
+                    8 if self.brace.is_some() => hi.max(16.53_f64.to_radians()),
                     12 if self.brace.is_some() => hi.max(93.5_f64.to_radians()),
                     _ => hi,
                 };

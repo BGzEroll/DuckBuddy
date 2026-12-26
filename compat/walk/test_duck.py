@@ -1,9 +1,9 @@
 """Agent command tests use recorded state shapes only. No IPC or hardware."""
 
+import unittest
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
-import unittest
 from unittest.mock import patch
 
 loader = SourceFileLoader("duck", str(Path(__file__).with_name("duck")))
@@ -13,16 +13,17 @@ loader.exec_module(duck)
 
 def pose(policy="stand", **fields):
     return dict(
-        dict(
-            policy=policy,
-            rest={},
-            enabled=True,
-            seated=policy == "sit",
-            gyro=[0.0, 0.0, 0.0],
-            safety={"gravity": [0.0, 0.0, -1.0], "fallen": False},
-            torque_ids=list(range(10, 24)),
-            phase=policy,
-        ),
+        {
+            "policy": policy,
+            "rest": {},
+            "enabled": True,
+            "seated": policy == "sit",
+            "gyro": [0.0, 0.0, 0.0],
+            "joints": [0.0] * 5 + [0.21] + [0.0] * 9,
+            "safety": {"gravity": [0.0, 0.0, -1.0], "fallen": False},
+            "torque_ids": list(range(10, 24)),
+            "phase": policy,
+        },
         **fields,
     )
 
@@ -39,7 +40,7 @@ class Commands(unittest.TestCase):
         )
 
     def confirm(self, test, label, **kwargs):
-        f = self.final
+        f = pose("sit") if label == "坐姿回稳" else self.final
         self.assertTrue(test(f), label)
         return f
 
@@ -54,11 +55,44 @@ class Commands(unittest.TestCase):
     def test_stand_selects_exactly_one_path(self):
         self.status.return_value = pose("sit")
         self.final = pose()
-        duck.stand(True)
+        duck.stand()
         self.rpc.assert_called_once_with("gateway.staged")
         self.command.assert_not_called()
-        duck.stand()
+        duck.stand(False)
         self.command.assert_called_once_with("do", skill="sit_toggle")
+
+    def test_deep_wake_reacquires_before_stepping(self):
+        self.status.return_value = pose(
+            "sit",
+            phase="resting",
+            torque_ids=[],
+            rest={"reason": "asked", "deep": True},
+        )
+        self.wait.side_effect = [
+            pose("held", enabled=False, torque_ids=[]),
+            pose("sit"),
+            pose(),
+        ]
+        with patch.object(duck, "brace", return_value=pose("sit")) as pickup:
+            duck.stand()
+        pickup.assert_called_once()
+        self.command.assert_called_once_with("relax")
+        self.rpc.assert_called_once_with("gateway.staged")
+
+    def test_stand_while_walking_only_stops(self):
+        self.status.return_value = pose("walk")
+        self.final = pose()
+        with patch.object(duck.walk, "stop") as stop:
+            duck.stand()
+            stop.assert_called_once()
+        self.command.assert_not_called()
+        self.rpc.assert_not_called()
+
+    def test_hot_rest_does_not_rearm(self):
+        self.status.return_value = pose("sit", phase="resting", rest={"reason": "hot"})
+        with self.assertRaises(RuntimeError):
+            duck.stand()
+        self.command.assert_not_called()
 
     def test_sit_does_not_launch_getup_from_floor(self):
         self.stop.return_value = pose(
