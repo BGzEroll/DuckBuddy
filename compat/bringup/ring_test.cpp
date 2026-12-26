@@ -1,5 +1,5 @@
 #include "../../code/orangepi/driver/rx_window.h"
-#include "../../code/protocol/direct.h"
+#include "../../code/protocol/packet.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -31,9 +31,9 @@ int main() {
   // The PDB frame must survive arbitrary polling boundaries, including
   // a 95-byte gap in CPU servicing after two bytes of its header.
   for (unsigned i = 0; i < 65536; i++) {
-    Packet p{}, out{};
+    packet p{}, out{};
     uint8_t wire[max_wire];
-    p.header(Snapshot, i);
+    p.header(pdb_snapshot, i);
     auto n = p.encode(wire, reply, 116);
     std::vector<uint8_t> result;
     chunk(result, wire, i % n);

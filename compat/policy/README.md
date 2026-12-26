@@ -2,7 +2,7 @@
 
 [当前硬件](../../docs/ORANGEPI.md) · [测量](../../docs/measurements/direct/README.md) · [Rust 适配](gateway.rs) · [候选映射](mapping.toml)
 
-C ABI 仅使用 [直连 Hardware 和独立 I/O 线程](bridge.cpp)。Rust 保留 GatewayIo 作为上层类型名，旧记录默认 direct=false。真实写接口一律拒绝。坐标、映射和模型保持原设定，历史零位和静态偏移未校正。
+C ABI 仅使用 [直连 hardware 和独立 I/O 线程](bridge.cpp)。Rust 保留 GatewayIo 作为上层类型名，旧记录默认 direct=false。真实写接口一律拒绝。坐标、映射和模型保持原设定，历史零位和静态偏移未校正。
 
 ## 从源码构建
 
@@ -20,4 +20,4 @@ cargo build --locked --release --target aarch64-unknown-linux-gnu
 
 ## 使用
 
-建议通过 [整机 robotd 和工作台](../bringup/README.md) 验证，使用同一套映射。独立入口支持 synthetic、paced、sync 和 replay。只有 sync 访问实机，须先确认机械固定、卸力、单主机和无互锁。旧异步网关已删除，真实访问始终由 Periodic 调度。上一轮的 [基线](../../docs/measurements/policy/README.md) 和兼容脚本可在 53b70a8 找回。
+建议通过 [整机 robotd 和工作台](../bringup/README.md) 验证，使用同一套映射。独立入口支持 synthetic、paced、sync 和 replay。只有 sync 访问实机，须先确认机械固定、卸力、单主机和无互锁。旧异步网关已删除，真实访问始终由 periodic 调度。上一轮的 [基线](../../docs/measurements/policy/README.md) 和兼容脚本可在 53b70a8 找回。

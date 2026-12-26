@@ -28,7 +28,7 @@ APP 用 USART2 RXNE 收字节，每个字节重置 1 MHz TIM3 的 64 µs 单次�
 |72 BEGIN|板型、APP 地址、长度、CRC32，各 u32|同上|
 |73 WRITE|相对偏移 u32 加 256 B|同上|
 
-普通等待上限 60 ms，维护 500 ms，BEGIN 4 s。超时不自动重发。线格式在 [direct.h](../code/protocol/direct.h)，独立 Python 复算见 [wire.py](../code/tests/wire.py)。时间界限是软件设置，非示波器读值。
+普通等待上限 60 ms，维护 500 ms，BEGIN 4 s。超时不自动重发。线格式在 [packet.h](../code/protocol/packet.h)，独立 Python 复算见 [wire.py](../code/lab/tests/wire.py)。时间界限是软件设置，非示波器读值。
 
 ## HD-1910 寄存器
 

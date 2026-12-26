@@ -1,13 +1,13 @@
-#include "../orangepi/driver/allow.h"
-#include "../orangepi/io/periodic.h"
+#include "../../orangepi/driver/allow.h"
+#include "../../orangepi/io/periodic.h"
 #include <cassert>
 #include <cstdio>
 using namespace direct;
 int main() {
-  Ids ids;
+  servo_ids ids;
   for (unsigned i = 0; i < count; i++)
     ids[i] = 10 + i;
-  servo::Frame f;
+  servo::frame f;
   uint8_t simulated[71]{}, pending[71]{};
   auto accept = [&]() {
     auto p = f.bytes;
@@ -45,7 +45,7 @@ int main() {
   assert(f.action(10));
   accept();
   assert(simulated[42] == 1);
-  Target target{};
+  control_target target{};
   target.goals.fill({2021, 100, 500});
   for (bool short_form : {true, false}) {
     assert(f.goals(ids.data(), count, target.goals.data(), short_form));
@@ -64,13 +64,13 @@ int main() {
          servo::magnitude(0x417, 1024) == -23);
   uint8_t error[] = {255, 255, 10, 2, 4, 239};
   assert(servo::parse(error, 6, 10, 0) == 4);
-  Hardware hw;
-  Periodic worker(hw);
+  hardware hw;
+  periodic worker(hw);
   target.tick = 1;
   assert(!worker.submit(target));
   target.until_ns = now() + 10000000;
   assert(worker.submit(target));
-  Observation o{};
+  observation o{};
   assert(!worker.latest(o));
   puts("offline WRITE, deferred ACTION, both SYNC_WRITE widths, status, "
        "deadlines OK");

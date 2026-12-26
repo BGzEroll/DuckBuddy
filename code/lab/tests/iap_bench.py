@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path.cwd()))
 ctl = runpy.run_path("pdbctl")
 image = ctl["image"]
-c = ctl["Controller"]()
+c = ctl["controller"]()
 action = sys.argv[1]
 if action not in ("stop", "crc", "watchdog"):
     raise ValueError(action)

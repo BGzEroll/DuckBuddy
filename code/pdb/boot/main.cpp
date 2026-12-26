@@ -1,4 +1,4 @@
-#include "../common/common.h"
+#include "uart.h"
 #include "update.h"
 using namespace direct;
 
@@ -15,9 +15,9 @@ void fault() {
   release_bus();
   NVIC_SystemReset();
 }
-__attribute__((section(".vectors"), used)) const Handler vectors[] = {
-    reinterpret_cast<Handler>(&_stack), reset, nmi, fault};
-struct Flash {
+__attribute__((section(".vectors"), used)) const handler vectors[] = {
+    reinterpret_cast<handler>(&_stack), reset, nmi, fault};
+struct flash {
   uint32_t checksum(const void *data, unsigned n) {
     CRC->CR = CRC_CR_RESET | CRC_CR_REV_IN_0 | CRC_CR_REV_OUT;
     auto p = static_cast<const uint8_t *>(data);
@@ -26,7 +26,9 @@ struct Flash {
     return ~CRC->DR;
   }
   const uint8_t *app() { return reinterpret_cast<const uint8_t *>(PDB_APP); }
-  const Record &record() { return *reinterpret_cast<const Record *>(PDB_INFO); }
+  const app_info &record() {
+    return *reinterpret_cast<const app_info *>(PDB_INFO);
+  }
   bool error() { return ecc; }
   static constexpr unsigned errors =
       FLASH_SR_OPERR | FLASH_SR_PROGERR | FLASH_SR_WRPERR | FLASH_SR_PGAERR |
@@ -72,40 +74,23 @@ struct Flash {
     return true;
   }
 };
-Update<Flash> image;
-Packet pkt;
+update_state<flash> image;
+packet pkt;
 uint8_t wire[max_wire + 1];
-bool send(unsigned len) {
-  unsigned n = pkt.encode(wire, reply, len);
-  for (unsigned i = 0; i < n; ++i) {
-    USART2->TDR = wire[i];
-    unsigned start = TIM2->CNT;
-    while (!(USART2->ISR & USART_ISR_RXNE_RXFNE))
-      if (TIM2->CNT - start > 1600)
-        return false;
-    if (USART2->RDR != wire[i] || (USART2->ISR & rx_errors))
-      return false;
-  }
-  while (!(USART2->ISR & USART_ISR_TC)) {
-  }
-  return true;
-}
 } // namespace
 void reset() {
   startup();
   uint32_t reason = RCC->CSR;
   RCC->CSR |= RCC_CSR_RMVF;
-  bool enter = (reason & RCC_CSR_SFTRSTF) && _mail[0] == enter_key &&
-               _mail[1] == ~enter_key;
-  _mail[0] = _mail[1] = 0;
-  _mail[2] = reason;
+  bool enter = take_boot_request(reason);
   RCC->AHBENR |= RCC_AHBENR_CRCEN;
   bool valid = image.valid();
   bool launch = valid && !enter && !(reason & RCC_CSR_IWDGRSTF);
   RCC->APBENR1 |= RCC_APBENR1_TIM2EN;
   TIM2->ARR = ~0u;
   TIM2->CR1 = 1;
-  uart(32);
+  init_uart(32);
+  USART2->CR1 = uart_enable;
   unsigned used = 0, last = TIM2->CNT;
   bool bad = true;
   unsigned armed = 65536;
@@ -144,7 +129,7 @@ void reset() {
     int n = bad ? -1 : pkt.from_host(wire, used);
     bad = false;
     used = 0;
-    if (n < 0 || !command(pkt.op(), n)) {
+    if (n < 0 || !pdb_command(pkt.op(), n)) {
       armed = 65536;
       continue;
     }
@@ -153,8 +138,8 @@ void reset() {
     unsigned len = 1, expect = armed;
     armed = 65536;
     switch (pkt.op()) {
-    case Device:
-    case Info: {
+    case pdb_device:
+    case pdb_info: {
       auto &r = image.mem.record();
       uint32_t info[] = {0,
                          valid,
@@ -165,38 +150,37 @@ void reset() {
                          PDB_MARK,
                          PDB_APP,
                          0};
-      memcpy(p, info, len = sizeof info);
-      if (pkt.op() == Info) {
+      len = sizeof info;
+      memcpy(p, info, len);
+      if (pkt.op() == pdb_info) {
         launch = false;
         armed = uint16_t(pkt.seq() + 1);
       }
       break;
     }
-    case Begin:
+    case pdb_begin:
       if (pkt.seq() == expect) {
         ok = image.begin(p);
         valid = image.valid();
       }
       break;
-    case Write:
+    case pdb_write:
       ok = image.write(p);
       break;
-    case Finish:
-      reboot = ok = valid = image.finish();
+    case pdb_finish:
+      valid = image.finish();
+      reboot = ok = valid;
       break;
-    case Run:
-      reboot = ok = valid = image.valid();
+    case pdb_run:
+      valid = image.valid();
+      reboot = ok = valid;
       break;
     default:
       continue;
     }
     if (len == 1)
       *p = !ok;
-    if (!send(len)) {
-      release_bus();
-      for (;;) {
-      }
-    }
+    send_reply(wire, pkt.encode(wire, reply, len));
     if (reboot) {
       release_bus();
       NVIC_SystemReset();

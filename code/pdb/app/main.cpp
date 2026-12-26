@@ -1,12 +1,9 @@
-#include "../../protocol/record.h"
+#include "../../protocol/packet.h"
 #include "../../protocol/snapshot.h"
-#include "../common/common.h"
+#include "../common/board.h"
+#include "../common/record.h"
 #include "imu.h"
 #include "timebase.h"
-namespace imu {
-void timer_irq();
-void dma_irq();
-} // namespace imu
 using namespace direct;
 namespace {
 void fault() {
@@ -18,57 +15,26 @@ void serial();
 void idle();
 void wake() {}
 __attribute__((section(".vectors"), used))
-const Handler vectors[48] = {reinterpret_cast<Handler>(&_stack),
-                             reset,
-                             fault,
-                             fault,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             fault,
-                             nullptr,
-                             nullptr,
-                             fault,
-                             wake,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             imu::dma_irq,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             imu::timer_irq,
-                             idle,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             serial};
+// clang-format off
+const handler vectors[48] = {
+    reinterpret_cast<handler>(&_stack),reset,fault,fault,
+    nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,fault,
+    nullptr,nullptr,fault,wake,
+    nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,
+    nullptr,imu::dma_irq,nullptr,nullptr,nullptr,nullptr,nullptr,imu::timer_irq,
+    idle,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,
+    nullptr,nullptr,nullptr,nullptr,serial
+};
+// clang-format on
 static_assert(USART2_IRQn == 28);
-Packet pkt;
-uint8_t rx[max_wire + 1], tx[max_wire];
+packet pkt;
+// APP 只收空载荷请求。超过 12 B 的整段流量丢到下一次空闲。
+// 116 B 快照是最长回复，正文不足 254 B，COBS 只多一个字节。
+constexpr unsigned request_size = 12;
+uint8_t rx[request_size], tx[11 + snapshot_size];
 volatile unsigned used, ready, echo, length, echo_errors, line_errors;
 volatile bool invalid, enter;
-unsigned state = Recovering, active_cycles, last_tx;
+unsigned state = recovering, active_cycles, last_tx;
 constexpr uint32_t pattern = 0xbadbabe;
 void serial() {
   unsigned flags = USART2->ISR;
@@ -99,10 +65,7 @@ void serial() {
     if (invalid || length != echo)
       ++echo_errors;
     else if (enter) {
-      release_bus();
-      _mail[0] = enter_key;
-      _mail[1] = ~enter_key;
-      NVIC_SystemReset();
+      enter_boot();
     }
     length = 0;
     invalid = false;
@@ -113,8 +76,8 @@ void idle() {
   if (TIM3->SR & TIM_SR_UIF) {
     TIM3->SR = 0;
     if (!length && !ready) {
-      if (!invalid && used >= 12 && (rx[0] == 0 || rx[0] == 128) &&
-          rx[1] == 0xd5)
+      if (!invalid && used == request_size && (rx[0] == 0 || rx[0] == 128) &&
+          rx[1] == pdb_magic)
         ready = used;
       else
         used = 0;
@@ -122,30 +85,30 @@ void idle() {
     }
   }
 }
-unsigned status(unsigned now) {
-  const auto *a = imu::get_axes();
-  const auto *f = imu::get_fusion();
+unsigned status(unsigned now, const imu::six_axis *a, const imu::fusion *f) {
   unsigned s = state;
   if (a)
-    s |= now - a->published_us > 3000 ? AxesStale : AxesValid;
+    s |= now - a->published_us > 3000 ? axes_stale : axes_valid;
   if (f)
-    s |= now - f->published_us > 6000 ? FusionStale : FusionValid;
+    s |= now - f->published_us > 6000 ? fusion_stale : fusion_valid;
   if (imu::spi_errors)
-    s |= SpiError;
+    s |= spi_error;
   if (imu::overflows)
-    s |= Overflow;
+    s |= overflow;
   if (imu::time_errors)
-    s |= TimeError;
+    s |= time_error;
   if (echo_errors)
-    s |= EchoError;
+    s |= echo_error;
   return s;
 }
 unsigned response() {
   auto p = pkt.data();
+  const auto *a = imu::get_axes();
+  const auto *f = imu::get_fusion();
   unsigned now = clock64::now();
   switch (pkt.op()) {
-  case Device: {
-    const auto &r = *reinterpret_cast<const Record *>(PDB_INFO);
+  case pdb_device: {
+    const auto &r = *reinterpret_cast<const app_info *>(PDB_INFO);
     unsigned data[] = {
         1,
         1,
@@ -159,16 +122,16 @@ unsigned response() {
     memcpy(p, data, sizeof data);
     return sizeof data;
   }
-  case Config: {
+  case pdb_config: {
     float data[] = {imu::tick_us(), 8, 1000, 0.244f, 35, 0.061f, 4.375f};
     memcpy(p, data, sizeof data);
     return sizeof data;
   }
-  case Health: {
+  case pdb_health: {
     auto low = &_ebss;
     while (low < &_stack && *low == pattern)
       ++low;
-    unsigned data[] = {status(now),
+    unsigned data[] = {status(now, a, f),
                        imu::spi_errors,
                        imu::overflows,
                        imu::time_errors,
@@ -180,16 +143,16 @@ unsigned response() {
     memcpy(p, data, sizeof data);
     return sizeof data;
   }
-  case Snapshot: {
-    Sample s{imu::tick_us(), now, status(now), {}, {}};
-    if (auto a = imu::get_axes())
+  case pdb_snapshot: {
+    imu_sample s{imu::tick_us(), now, status(now, a, f), {}, {}};
+    if (a)
       s.a = *a;
-    if (auto f = imu::get_fusion())
+    if (f)
       s.f = *f;
     s.fields<true>(p);
     return snapshot_size;
   }
-  case Enter:
+  case pdb_enter:
     *p = 0;
     return 1;
   default:
@@ -200,11 +163,12 @@ void process() {
   unsigned n = ready;
   int size = pkt.from_host(rx, n);
   unsigned bytes = size == 0 ? response() : 0;
-  unsigned count = bytes ? pkt.encode(tx, reply, bytes) : 0;
+  unsigned count =
+      bytes && bytes <= snapshot_size ? pkt.encode(tx, reply, bytes) : 0;
   __disable_irq();
   if (count && !invalid &&
       !(USART2->ISR & (USART_ISR_BUSY | USART_ISR_RXNE_RXFNE))) {
-    enter = pkt.op() == Enter;
+    enter = pkt.op() == pdb_enter;
     echo = 0;
     length = count;
     last_tx = TIM2->CNT;
@@ -232,8 +196,7 @@ void reset() {
   RCC->APBENR1 |= RCC_APBENR1_TIM2EN;
   TIM2->ARR = ~0u;
   TIM2->CR1 = 1;
-  uart(128);
-  USART2->CR1 = 0;
+  init_uart(128);
   DMAMUX1_Channel3->CCR = 53;
   DMA1_Channel4->CPAR = uint32_t(&USART2->TDR);
   DMA1_Channel4->CMAR = uint32_t(tx);
@@ -252,12 +215,9 @@ void reset() {
   while (TIM2->CNT < 3200000)
     if (ready)
       process();
-  state = imu::init() ? 0u : unsigned(Fault);
+  state = imu::init() ? 0u : unsigned(imu_fault);
   if (state)
     SysTick_Config(640000);
-#ifdef TEST_HANG
-  fault();
-#endif
   uint32_t begin = TIM2->CNT;
   for (;;) {
     if (ready)

@@ -1,4 +1,4 @@
-#include "../protocol/layout.h"
+#include "../../protocol/layout.h"
 PHDRS { flash PT_LOAD FLAGS(5); }
 SECTIONS {
     .factory PDB_FLASH : { *(.data) } :flash

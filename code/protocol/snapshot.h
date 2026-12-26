@@ -2,27 +2,27 @@
 #include "imu.h"
 #include <string.h>
 namespace direct {
-enum Status : uint32_t {
-  AxesValid = 1,
-  FusionValid = 2,
-  AxesStale = 4,
-  FusionStale = 8,
-  Overflow = 16,
-  SpiError = 32,
-  TimeError = 64,
-  Recovering = 128,
-  Fault = 256,
-  EchoError = 512
+enum sample_status : uint32_t {
+  axes_valid = 1,
+  fusion_valid = 2,
+  axes_stale = 4,
+  fusion_stale = 8,
+  overflow = 16,
+  spi_error = 32,
+  time_error = 64,
+  recovering = 128,
+  imu_fault = 256,
+  echo_error = 512
 };
-constexpr unsigned Good = AxesValid | FusionValid;
+constexpr unsigned healthy_status = axes_valid | fusion_valid;
 constexpr unsigned snapshot_size = 116;
-static_assert(sizeof(imu::Quaternion) == 16 &&
+static_assert(sizeof(imu::quaternion) == 16 &&
               12 + imu::axes_size + imu::fusion_size == snapshot_size);
-struct Sample {
+struct imu_sample {
   float tick_us;
   uint32_t snapshot_us, status;
-  imu::SixAxis a;
-  imu::Fusion f;
+  imu::six_axis a;
+  imu::fusion f;
   // Both targets are little endian. Copy scalars only, never structure padding.
   template <bool pack> void fields(uint8_t *b) {
     static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ &&
@@ -33,7 +33,7 @@ struct Sample {
       else
         memcpy(&v, b + n, sizeof v);
     };
-    auto vector = [&](unsigned n, imu::Vec3 &v) {
+    auto vector = [&](unsigned n, imu::vec3 &v) {
       field(n, v.x);
       field(n + 4, v.y);
       field(n + 8, v.z);

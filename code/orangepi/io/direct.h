@@ -1,12 +1,12 @@
 #pragma once
-#include "../../protocol/direct.h"
+#include "../../protocol/packet.h"
 #include "../../protocol/snapshot.h"
 #include "servo.h"
 #include <cstdint>
 namespace direct {
 uint64_t now();
 
-struct Bus {
+struct serial_bus {
   int fd = -1, mark = -1, log = -1;
   bool blocked = false;
   uint16_t sequence = 0;
@@ -14,10 +14,10 @@ struct Bus {
   unsigned requests = 0;
   uint8_t rx[512]{};
   unsigned got = 0;
-  ~Bus();
+  ~serial_bus();
   bool open_port();
   bool ping(uint8_t id);
-  bool send(const servo::Frame &frame);
+  bool send(const servo::frame &request_frame);
   int device_error = 0;
   unsigned recoveries = 0;
   uint16_t missing = 0;
@@ -27,11 +27,11 @@ struct Bus {
   bool read(const uint8_t *ids, unsigned num, unsigned addr, unsigned width,
             uint8_t *out);
   bool inventory(const uint8_t *ids, uint8_t *regs);
-  bool snapshot(Sample &s);
+  bool snapshot(imu_sample &s);
   bool stats(uint64_t *data);
 
 private:
-  friend class Periodic;
+  friend class periodic;
   bool exchange(const uint8_t *tx, unsigned n, unsigned expected,
                 unsigned timeout);
   bool complete();
@@ -39,5 +39,5 @@ private:
   bool failure(const char *reason);
   bool audit(char kind, const void *bytes, unsigned n);
 };
-bool healthy(const Sample &s);
+bool healthy(const imu_sample &s);
 } // namespace direct

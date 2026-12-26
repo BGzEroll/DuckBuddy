@@ -21,23 +21,22 @@ struct Sample {
 };
 
 struct Reader {
-  direct::Hardware hw;
-  direct::Periodic periodic{hw};
-  direct::Observation observation{};
+  direct::hardware hw;
+  direct::periodic periodic{hw};
+  direct::observation observation{};
   unsigned delivered = 0;
-  unsigned stride = 1;
+  direct::cycle_plan plan{};
   int start(const uint8_t *list, uint8_t *regs) {
-    direct::Ids ids;
+    direct::servo_ids ids;
     memcpy(ids.data(), list, maximum);
     const char *hz = getenv("DUCK_IO_HZ");
     if (hz && !strcmp(hz, "100"))
-      stride = 2;
+      plan = {100, 4, 2};
     return hw.open(ids, regs) ? 0 : -EIO;
   }
   int next(Sample &v) {
     if (!delivered)
-      periodic.start(stride == 1 ? direct::Plan{}
-                                 : direct::Plan{100, 4, 2});
+      periodic.start(plan);
     if (!periodic.wait(observation))
       return -EIO;
     auto &o = observation;

@@ -14,16 +14,17 @@ Orange Pi Zero 3W 经 HAT 和 UART7 独占一根 **500000 bps、8N1 半双工**�
 在仓库根目录执行。将环境变量 `BOARD` 设为目标板 SSH 别名。先确认电源、固定和唯一控制者。维护时只读 robotd 也须停用。遇到交接未知应保留现场，遵循[互锁流程](docs/ORANGEPI.md)，不要重试。
 
 ```sh
-make -C code/pdb -j4
+make -C code/pdb -j4             # 正式 APP
+make -C code/pdb boot            # 单独构建 Boot
+make -C code/pdb factory -j4     # 完整镜像和 ELF
 make -C code/orangepi CXX=aarch64-linux-gnu-g++ -j4
-bash code/tests/run.sh
 ssh "$BOARD" 'cd ~/pdb-direct/active && ./pdbctl info --json'
 ssh "$BOARD" 'cd ~/pdb-direct/active && ./pdbctl verify --json'
-code/maintenance/upgrade.sh "$BOARD"
+make -C code/pdb deploy BOARD="$BOARD"
 ssh "$BOARD" 'cd ~/pdb-direct/active && ./pdbctl rollback --json'
 ```
 
-这些命令按需单独使用。普通 make 不烧录。首次安装及 SWD 救援另见 [IAP](docs/IAP.md)。本轮迁移已完成，勿再运行迁移写入。
+这些命令按需单独使用。普通 make 不烧录。SWD 首烧用 `make -C code/pdb swd-factory`，救援用 `make -C code/pdb swd-rescue`，操作条件见 [IAP](docs/IAP.md)。本轮迁移已完成，勿再运行迁移写入。
 
 ## 历史数据
 
@@ -35,7 +36,7 @@ ssh "$BOARD" 'cd ~/pdb-direct/active && ./pdbctl rollback --json'
 flowchart TD
     IPC["工作台、订阅者"] <-->|只读 IPC| R["r16 robotd 50 Hz"]
     R --> S["Shadow · 原作者 ONNX / FakeIo"]
-    R <-->|观测| P["C++ Hardware / Periodic"]
+    R <-->|观测| P["C++ hardware / periodic"]
     P --> D["UART7 独占驱动 · TX DMA + BMODE RX DMA"]
     D <-->|PL2 / PL3| B["HAT · 500 kbps 半双工总线"]
     B <-->|原生飞特| F["HD-1910 × 15"]
@@ -46,9 +47,9 @@ flowchart TD
 
 |目录|用途|
 |---|---|
-|code/pdb/app、boot、common|采集与快照、引导程序、启动和硬件复用|
-|code/protocol|分区、AppInfo、codec、IMU 字段与线格式|
-|code/orangepi/driver、io、tools|BSP 模块、C++ 访问和调度、性能工具|
-|code/maintenance|打包、SSH 部署、pdbctl、SRAM 双速救援|
-|code/tests|离线协议和 Flash 模型、台架采集、独立审计和统计|
+|code/pdb/app、boot、common、linker|采集与快照、引导程序、启动、硬件复用和链接布局|
+|code/protocol|分区、共线编解码、IMU 字段与线格式|
+|code/orangepi/driver、io、tools|BSP 模块、C++ 访问和调度、板端 pdbctl|
+|code/pdb/tools|开发机镜像校验、打包、差异页烧录、SSH 部署|
+|code/lab|独立模拟、台架测试、历史双速迁移和审计|
 |compat/policy、compat/bringup|r16 适配、回放、工作台与 Shadow|

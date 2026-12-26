@@ -26,13 +26,13 @@ constexpr unsigned cs = 1 << 4;
 constexpr uint8_t tx[1 + 7 * fifo_words] = {0xf8};
 constexpr uint8_t status_tx[3] = {0x9b};
 
-struct alignas(4) Buffer {
+struct alignas(4) buffer {
   uint8_t bytes[sizeof tx];
 };
-Buffer fifo[2];
+buffer fifo[2];
 uint8_t aux[sizeof status_tx];
-enum Request : uint8_t { Idle, Fifo, Status };
-volatile Request busy, reply;
+enum spi_request : uint8_t { idle, read_fifo, read_status };
+volatile spi_request busy, reply;
 volatile uint32_t produced, consumed;
 
 void delay_ms(unsigned ms) {
@@ -62,21 +62,13 @@ uint8_t read(uint8_t addr) { return reg(addr | 0x80); }
 } // namespace
 
 bool init() {
-  RCC->APBENR1 |= RCC_APBENR1_TIM2EN;
-  TIM2->ARR = 0xffffffff;
-  TIM2->CR1 = TIM_CR1_CEN;
-  RCC->IOPENR |= RCC_IOPENR_GPIOAEN;
   RCC->APBENR2 |= RCC_APBENR2_SPI1EN;
-  RCC->AHBENR |= RCC_AHBENR_DMA1EN;
   GPIOA->BSRR = cs;
   GPIOA->OSPEEDR |= 0xff00;
   GPIOA->MODER = (GPIOA->MODER & ~0xff00u) | 0xa900; // PA4 CS, PA5..7 AF0
   SPI1->CR2 = SPI_CR2_FRXTH | (7 << SPI_CR2_DS_Pos);
   SPI1->CR1 = SPI_CR1_MSTR | SPI_CR1_SSI | SPI_CR1_SSM | SPI_CR1_BR_1 |
               SPI_CR1_CPOL | SPI_CR1_CPHA | SPI_CR1_SPE;
-#ifdef NO_IMU
-  return false;
-#endif
   if (read(0x0f) != 0x70)
     return false;
   reg(0x01, 4); // SW_POR，重新加载出厂参数
@@ -122,10 +114,11 @@ bool init() {
   return true;
 }
 
-static inline void transfer(Request type, const uint8_t *command,
+static inline void transfer(spi_request type, const uint8_t *command,
                             unsigned len) {
   busy = type;
-  DMA1_Channel1->CMAR = uint32_t(type == Fifo ? fifo[produced & 1].bytes : aux);
+  DMA1_Channel1->CMAR =
+      uint32_t(type == read_fifo ? fifo[produced & 1].bytes : aux);
   DMA1_Channel2->CMAR = uint32_t(command);
   DMA1_Channel1->CNDTR = DMA1_Channel2->CNDTR = len;
   GPIOA->BRR = cs;
@@ -146,14 +139,14 @@ void timer_irq() {
     TIM2->SR = 0;
   }
   static unsigned blocked;
-  if (busy != Idle) {
+  if (busy != idle) {
     if (++blocked == 2)
       ++spi_errors;
   } else
     blocked = 0;
   const unsigned queued = produced - consumed;
-  if (busy == Idle && queued < 2) {
-    transfer(Fifo, tx, sizeof tx);
+  if (busy == idle && queued < 2) {
+    transfer(read_fifo, tx, sizeof tx);
   }
 }
 
@@ -164,49 +157,49 @@ void dma_irq() {
   uint32_t flags = DMA1->ISR;
   DMA1_Channel1->CCR = DMA1_Channel2->CCR = 0;
   DMA1->IFCR = DMA_IFCR_CGIF1 | DMA_IFCR_CGIF2;
-  const Request done = busy;
-  busy = Idle;
+  const spi_request done = busy;
+  busy = idle;
   __DMB();
   if (flags & (DMA_ISR_TEIF1 | DMA_ISR_TEIF2)) {
     ++spi_errors;
     return;
   }
-  if (done == Fifo) {
+  if (done == read_fifo) {
     produced++;
   } else {
     reply = done;
   }
 }
 
-static void auxiliary(Request type) {
+static void auxiliary(spi_request type) {
   // 不挤占下一次定时事务。按固定字节数预留补读时间。
   __disable_irq();
-  if (busy == Idle && reply == Idle &&
+  if (busy == idle && reply == idle &&
       int32_t(TIM2->CCR1 - TIM2->CNT) > int32_t((sizeof tx + 10) * 64)) {
-    if (type == Status) {
-      transfer(Status, status_tx, sizeof status_tx);
+    if (type == read_status) {
+      transfer(read_status, status_tx, sizeof status_tx);
     } else if (produced - consumed < 2) {
-      transfer(Fifo, tx, sizeof tx);
+      transfer(read_fifo, tx, sizeof tx);
     }
   }
   __enable_irq();
 }
 
 static void handle_reply() {
-  if (reply == Status) {
+  if (reply == read_status) {
     if (aux[2] & 0x40)
       ++overflows;
     unsigned level = aux[1] | ((aux[2] & 1u) << 8);
-    reply = Idle;
+    reply = idle;
     if (level >= fifo_words)
-      auxiliary(Fifo);
+      auxiliary(read_fifo);
   }
 }
 
-bool pending() { return produced != consumed || reply != Idle; }
+bool pending() { return produced != consumed || reply != idle; }
 
 void process() {
-  if (reply != Idle)
+  if (reply != idle)
     handle_reply();
   if (produced == consumed)
     return;
@@ -215,6 +208,6 @@ void process() {
   __DMB();
   unsigned completed = ++consumed;
   if ((completed & 63) == 31)
-    auxiliary(Status);
+    auxiliary(read_status);
 }
 } // namespace imu

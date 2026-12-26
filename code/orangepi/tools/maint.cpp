@@ -1,7 +1,7 @@
-#include "direct.h"
+#include "../io/direct.h"
 // No raw UART or servo write API.
 extern "C" {
-static direct::Bus bus;
+static direct::serial_bus bus;
 int connect_pdb() { return bus.open_port(); }
 int inventory(const uint8_t *ids, uint8_t *out) {
   return bus.inventory(ids, out);

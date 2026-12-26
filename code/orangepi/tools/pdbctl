@@ -14,7 +14,7 @@ import image
 root = Path(__file__).resolve().parent
 store = Path.home() / ".local/state/pdb"
 ids = bytes(range(10, 25))
-INFO, ENTER, BEGIN, WRITE, FINISH, RUN = 0x71, 0x70, 0x72, 0x73, 0x74, 0x75
+boot_info, enter, begin, write_block, finish, run = 0x71, 0x70, 0x72, 0x73, 0x74, 0x75
 
 
 def require(condition, why):
@@ -40,11 +40,11 @@ def checked(entry):
     return data
 
 
-class InventoryError(RuntimeError):
+class inventory_error(RuntimeError):
     pass
 
 
-class Controller:
+class controller:
     def __init__(self):
         self.lib = ctypes.CDLL(str(root / "libpdb.so"))
         require(self.lib.connect_pdb(), "UART busy, driver unavailable or interlocked")
@@ -82,23 +82,9 @@ class Controller:
         return out.raw
 
     def info(self, boot=False):
-        values = struct.unpack("<9I", self.call(INFO if boot else 1, length=36))
-        info = dict(
-            zip(
-                [
-                    "app",
-                    "valid",
-                    "reset",
-                    "size",
-                    "crc",
-                    "done",
-                    "board",
-                    "address",
-                    "build",
-                ],
-                values,
-            )
-        )
+        values = struct.unpack("<9I", self.call(boot_info if boot else 1, length=36))
+        fields = "app valid reset size crc done board address build".split()
+        info = dict(zip(fields, values))
         require(
             (info["board"], info["address"]) == (image.tag, image.app),
             "unexpected board",
@@ -108,24 +94,26 @@ class Controller:
     def inventory(self):
         buf = ctypes.create_string_buffer(71 * 15)
         if not self.lib.inventory(ids, buf):
-            raise InventoryError("servo inventory failed, no recovery writes")
+            raise inventory_error("servo inventory failed, no recovery writes")
         return [buf.raw[i : i + 71].hex() for i in range(0, 71 * 15, 71)]
 
     def health(self):
         return struct.unpack("<9I", self.call(2, length=36))
 
-    def bootloader(self):
-        self.inventory()
-        if self.info()["app"]:
-            self.call(ENTER)
+    def bootloader(self, prior):
+        if prior["app"]:
+            self.call(enter)
             time.sleep(0.2)
-        return self.info(boot=True)
+        info = self.info(boot=True)
+        require(not info["app"], "not in boot")
+        return info
+
+    def snapshot(self):
+        values = struct.unpack("<fIIQI7fIQI11fI", self.call(0x10, length=116))
+        return (*values[:3], values[3:13], values[13:])
 
     def sample(self):
-        b = self.call(0x10, length=116)
-        tick, stamp, status = struct.unpack_from("<fII", b)
-        a = struct.unpack_from("<QI7fI", b, 12)
-        f = struct.unpack_from("<QI11fI", b, 56)
+        tick, stamp, status, a, f = self.snapshot()
         return {
             "tick_us": tick,
             "snapshot_us": stamp,
@@ -162,10 +150,7 @@ class Controller:
         start = self.health()
         prev = None
         for i in range(31):
-            b = self.call(0x10, length=116)
-            tick, stamp, status = struct.unpack_from("<fII", b)
-            a = struct.unpack_from("<QI7fI", b, 12)
-            f = struct.unpack_from("<QI11fI", b, 56)
+            tick, stamp, status, a, f = self.snapshot()
             require(
                 status == 3
                 and 20 < tick < 24
@@ -217,38 +202,35 @@ class Controller:
             and all(prior[k] == meta[k] for k in ("size", "crc", "build"))
         ):
             return self.verify(meta)
-        if prior["app"]:
-            self.call(ENTER)
-            time.sleep(0.2)
-        require(not self.info(boot=True)["app"], "not in boot")
+        self.bootloader(prior)
         self.call(
-            BEGIN, struct.pack("<4I", image.tag, image.app, len(data), meta["crc"])
+            begin, struct.pack("<4I", image.tag, image.app, len(data), meta["crc"])
         )
         for off in range(0, len(data), 256):
             self.call(
-                WRITE,
+                write_block,
                 struct.pack("<I", off) + data[off : off + 256].ljust(256, b"\xff"),
             )
-        self.call(FINISH)
+        self.call(finish)
         # Wait through one full IWDG period before the first mode query.
         time.sleep(3.5)
         return self.verify(meta)
 
     def deploy(self, action, path):
         last = self.state.get("current")
-        if action == "recover":
-            meta = last
-        elif action == "rollback":
+        if action == "rollback":
             meta = self.state["previous"]
         elif path:
             data = path.read_bytes()
             meta = image.check(data)
-            save(meta["sha256"], data)
+            if action != "verify":
+                save(meta["sha256"], data)
         else:
             meta = last
         require(meta, "provide a verified APP")
-        checked(meta)
         if action == "verify":
+            if not path:
+                checked(meta)
             result = self.verify(meta)
             if last == meta and self.state.get("phase") != "verified":
                 self.record("verified", staging=None, error=None)
@@ -259,14 +241,13 @@ class Controller:
         else:
             require(last, "adopt factory first")
             checked(last)
-            self.inventory()
             self.record("staging", staging=meta)
             try:
                 report = self.program(meta)
             except RuntimeError as exc:
                 self.record("failed", error=str(exc))
                 if (
-                    not isinstance(exc, InventoryError)
+                    not isinstance(exc, inventory_error)
                     and not self.lib.blocked()
                     and last != meta
                 ):
@@ -290,19 +271,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument(
         "action",
-        choices=[
-            "health",
-            "imu",
-            "config",
-            "bootloader",
-            "run",
-            "info",
-            "verify",
-            "adopt",
-            "flash",
-            "rollback",
-            "recover",
-        ],
+        choices="health imu config bootloader run info verify adopt flash rollback recover".split(),
     )
     p.add_argument("path", nargs="?", type=Path)
     p.add_argument("--json", action="store_true")
@@ -312,14 +281,15 @@ def main():
     if args.action in ("flash", "adopt") and not args.path:
         p.error("APP required")
     os.umask(0o077)
-    c = Controller()
+    c = controller()
     if args.action == "bootloader":
-        result = c.bootloader()
+        c.inventory()
+        result = c.bootloader(c.info())
     elif args.action == "run":
         c.inventory()
         info = c.info()
         require(not info["app"] and info["valid"], "valid APP in maintenance required")
-        c.call(RUN)
+        c.call(run)
         time.sleep(3.5)
         result = c.info()
         require(result["app"], "APP did not start")
@@ -330,22 +300,8 @@ def main():
         elif args.action == "config":
             result = struct.unpack("<7f", c.call(0x11, length=28))
         else:
-            result = dict(
-                zip(
-                    [
-                        "status",
-                        "spi",
-                        "fifo",
-                        "time",
-                        "echo",
-                        "line",
-                        "us",
-                        "cycles",
-                        "stack",
-                    ],
-                    c.health(),
-                )
-            )
+            fields = "status spi fifo time echo line us cycles stack".split()
+            result = dict(zip(fields, c.health()))
     elif args.action == "info":
         info = c.info()
         result = {

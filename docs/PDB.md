@@ -6,12 +6,16 @@ PDB 固定地址 200。APP 不管理舵机，不发起总线事务。主机只�
 
 ```sh
 make -C code/pdb -j4
-python3 code/maintenance/image.py code/pdb/build --verify
+make -C code/pdb boot
+make -C code/pdb factory -j4
+python3 code/pdb/tools/image.py code/pdb/build --verify
 arm-none-eabi-size code/pdb/build/{boot,pdb}.elf
-bash code/tests/run.sh
+make -C code/lab check-boot  # 可选，仅离线验证 UART 异常处理
 ```
 
-APP 为 C++17 裸机 Release，-O3、LTO、静态存储与 WFI。Boot 用 -Os 和 LTO。生产目标只生成 boot、pdb 和 factory 的 bin、ELF、map。独立的 rescue 与 bench-images 目标不进入上车包。factory.elf 封装完整 Flash 地址范围，符号调试使用各自 ELF。没有默认 flash 入口。
+默认只构建 build/pdb.bin。boot 和 factory 单独构建。完整构建在 build 中各留一份 bin、ELF 和 map。分区脚本在 linker，MCU 内部 AppInfo 定义在 common/record.h。make clean 清除本地生成物。
+
+APP 为 C++17 裸机 Release，-O3、LTO、静态存储与 WFI。Boot 用 -Os 和 LTO。故障模拟、基准和历史双速程序仅在 code/lab 下使用。factory.elf 封装完整 Flash 地址范围，符号调试使用各自 ELF。没有默认 flash 入口。
 
 ## 数据路径
 

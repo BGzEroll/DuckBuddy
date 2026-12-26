@@ -3,34 +3,35 @@
 #include <array>
 
 namespace direct {
-using Ids = std::array<uint8_t, count>;
-struct Observation {
-  Sample imu;
-  std::array<servo::Feedback, count> joints;
+using servo_ids = std::array<uint8_t, count>;
+struct observation {
+  imu_sample imu;
+  std::array<servo::feedback, count> joints;
   uint64_t scheduled, start, servo_done, finish;
   uint32_t tick, skipped;
   uint16_t sequence, updated, slow_mask;
   bool valid, transmitted;
 };
-struct Plan {
+struct cycle_plan {
   unsigned hz = 50, width = 15, slow = 0, group = count;
   bool imu_first = false;
 };
-struct Target {
+struct control_target {
   uint32_t tick;
   uint64_t until_ns;
-  std::array<servo::Goal, count> goals;
+  std::array<servo::goal, count> goals;
   bool positions_only;
 };
-struct Hardware {
-  Bus bus;
-  Ids ids;
-  bool open(const Ids &list, uint8_t *registers);
-  bool sample(Observation &o, const Plan &plan, const Target &target = {});
+struct hardware {
+  serial_bus bus;
+  servo_ids ids;
+  bool open(const servo_ids &list, uint8_t *registers);
+  bool sample(observation &o, const cycle_plan &plan,
+              const control_target &target = {});
   bool finish();
 
 private:
   unsigned cursor = 0;
-  Sample previous{};
+  imu_sample previous{};
 };
 } // namespace direct

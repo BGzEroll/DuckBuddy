@@ -5,8 +5,8 @@ using namespace direct;
 int main(int argc, char **argv) {
   if (argc != 3 && argc != 7)
     return 2;
-  Hardware hw{};
-  Ids ids{};
+  hardware hw{};
+  servo_ids ids{};
   uint8_t regs[count * 71];
   for (unsigned i = 0; i < count; i++)
     ids[i] = 10 + i;
@@ -23,7 +23,7 @@ int main(int argc, char **argv) {
   if (argc != 7)
     return 2;
   unsigned num = atoi(argv[1]);
-  Plan plan{unsigned(atoi(argv[2])), unsigned(atoi(argv[3])),
+  cycle_plan plan{unsigned(atoi(argv[2])), unsigned(atoi(argv[3])),
             unsigned(atoi(argv[4])), unsigned(atoi(argv[5])),
             bool(atoi(argv[6]))};
   if (!num || !plan.hz || plan.hz > 200 || plan.slow > count ||
@@ -32,10 +32,10 @@ int main(int argc, char **argv) {
   if (!hw.open(ids, regs))
     return 1;
   uint32_t health[9];
-  if (!hw.bus.call(Health, health, sizeof health) || health[0] != Good)
+  if (!hw.bus.call(pdb_health, health, sizeof health) || health[0] != healthy_status)
     return 1;
-  Periodic worker(hw);
-  Observation o{};
+  periodic worker(hw);
+  observation o{};
   worker.start(plan);
   printf("scheduled,start,servo,end,snapshot,status,tick_us,at,ft,ap,fp,as,fs,"
          "adt,fdt,ax,ay,az,gx,gy,gz,qw,qx,qy,qz,feedback\n");
@@ -72,7 +72,7 @@ int main(int argc, char **argv) {
   }
   worker.stop();
   uint32_t after[9];
-  if (!hw.bus.call(Health, after, sizeof after))
+  if (!hw.bus.call(pdb_health, after, sizeof after))
     return 1;
   for (unsigned k = 0; k < 6; k++)
     if (after[k] != health[k])

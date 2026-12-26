@@ -1,13 +1,22 @@
-CXXFLAGS = -O3 -flto -std=c++17 -Wall -Wextra -Werror -Iio
-HEADERS = $(wildcard io/*.h) ../protocol/direct.h ../protocol/snapshot.h ../protocol/imu.h driver/allow.h ../protocol/layout.h
-OUT ?= tools/build
-.PHONY: all
-all: $(OUT)/libpdb.so $(OUT)/bench
+CXXFLAGS := -O3 -std=c++17 -Wall -Wextra -Werror -fPIC -MMD -MP
+io := build/direct.o build/hardware.o build/periodic.o
+.PHONY: all clean
+all: build/libio.a build/libpdb.so
 
-$(OUT)/libpdb.so: io/direct.cpp io/maint.cpp $(HEADERS) Makefile
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -shared -fPIC $(filter %.cpp,$^) -o $@
+build/%.o: io/%.cpp Makefile
+	mkdir -p build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(OUT)/bench: io/direct.cpp io/hardware.cpp io/periodic.cpp tools/bench.cpp $(HEADERS) Makefile
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $@
+build/maint.o: tools/maint.cpp Makefile
+	mkdir -p build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/libio.a: $(io)
+	$(AR) rcs $@ $^
+
+build/libpdb.so: build/direct.o build/maint.o
+	$(CXX) -shared $^ -o $@
+
+-include $(io:.o=.d) build/maint.d
+clean:
+	rm -rf build

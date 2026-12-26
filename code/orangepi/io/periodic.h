@@ -6,24 +6,24 @@
 #include <thread>
 
 namespace direct {
-class Periodic {
-  Hardware &hw;
+class periodic {
+  hardware &hw;
   std::mutex guard;
   std::condition_variable ready;
   std::thread worker;
   std::atomic<bool> stop_requested{false};
-  Observation shared{};
-  Target pending{};
+  observation shared{};
+  control_target pending{};
   uint32_t started = 0;
-  void run(Plan plan);
+  void run(cycle_plan plan);
 
 public:
-  explicit Periodic(Hardware &h) : hw(h) {}
-  ~Periodic() { stop(); }
-  void start(Plan plan);
+  explicit periodic(hardware &h) : hw(h) {}
+  ~periodic() { stop(); }
+  void start(cycle_plan plan);
   void stop();
-  bool latest(Observation &out);
-  bool wait(Observation &out, unsigned stride = 1);
-  bool submit(const Target &command);
+  bool latest(observation &out);
+  bool wait(observation &out);
+  bool submit(const control_target &command);
 };
 } // namespace direct

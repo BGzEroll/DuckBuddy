@@ -1,11 +1,11 @@
 #pragma once
-#include "../../protocol/direct.h"
 #include "stm32g031xx.h"
+#include <stdint.h>
 extern "C" {
 extern uint32_t _load, _data, _edata, _bss, _ebss, _stack, _mail[];
 void reset();
 }
-using Handler = void (*)();
+using handler = void (*)();
 constexpr unsigned enter_key = 0x21415049;
 inline void startup() {
   auto src = &_load;
@@ -14,7 +14,8 @@ inline void startup() {
   for (auto p = &_bss; p < &_ebss;)
     *p++ = 0;
 }
-inline void uart(unsigned divider) {
+constexpr unsigned uart_enable = USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
+inline void init_uart(unsigned divider) {
   RCC->IOPENR |= RCC_IOPENR_GPIOAEN;
   RCC->APBENR1 |= RCC_APBENR1_USART2EN;
   GPIOA->AFR[0] = (GPIOA->AFR[0] & ~0xfff0u) | 0x1110;
@@ -23,7 +24,6 @@ inline void uart(unsigned divider) {
   GPIOA->MODER = (GPIOA->MODER & ~0xfcu) | 0xa8;
   USART2->CR3 = USART_CR3_DEM;
   USART2->BRR = divider;
-  USART2->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
 }
 inline void release_bus() {
   USART2->CR1 = 0;
@@ -44,4 +44,20 @@ inline void clock64_init() {
   RCC->CFGR = RCC_CFGR_SW_1;
   while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_PLLRCLK) {
   }
+}
+
+// 发送失败时同样保留维护意图，即使 FINISH 已提交，也不能误启 APP。
+[[noreturn]] inline void enter_boot() {
+  release_bus();
+  _mail[0] = enter_key;
+  _mail[1] = ~enter_key;
+  __DSB();
+  NVIC_SystemReset();
+}
+inline bool take_boot_request(uint32_t reason) {
+  bool requested = (reason & RCC_CSR_SFTRSTF) && _mail[0] == enter_key &&
+                   _mail[1] == ~enter_key;
+  _mail[0] = _mail[1] = 0;
+  _mail[2] = reason;
+  return requested;
 }

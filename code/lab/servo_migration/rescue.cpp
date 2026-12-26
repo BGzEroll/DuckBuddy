@@ -1,5 +1,5 @@
 // SRAM-only, SWD mailbox. No serial commands, no periodic traffic.
-#include "../pdb/common/common.h"
+#include "../../pdb/common/board.h"
 namespace {
 struct Mail {
   uint32_t state, rate, frame[2], status, size;
@@ -11,8 +11,8 @@ void fault() {
   for (;;)
     __WFI();
 }
-__attribute__((section(".vectors"), used)) const Handler vectors[] = {
-    reinterpret_cast<Handler>(&_stack), reset, fault, fault};
+__attribute__((section(".vectors"), used)) const handler vectors[] = {
+    reinterpret_cast<handler>(&_stack), reset, fault, fault};
 bool allowed(const uint8_t *p, unsigned rate) {
   unsigned id = p[2];
   if (rate > 1 || p[0] != 255 || p[1] != 255 || id >= 254 || id == 200 ||
@@ -33,7 +33,8 @@ unsigned transaction(const uint8_t *tx, unsigned rate) {
   if (!allowed(tx, rate))
     return 1;
   USART2->CR1 = 0;
-  uart(rate ? 128 : 64);
+  init_uart(rate ? 128 : 64);
+  USART2->CR1=uart_enable;
   unsigned start = TIM2->CNT;
   while (TIM2->CNT - start < 64000)
     if (USART2->ISR & (rx_errors | USART_ISR_BUSY | USART_ISR_RXNE_RXFNE))

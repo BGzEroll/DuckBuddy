@@ -6,7 +6,7 @@ from pathlib import Path
 
 layout = Path(__file__).with_name("layout.h")
 if not layout.exists():
-    layout = layout.parent.parent / "protocol/layout.h"
+    layout = layout.parents[2] / "protocol/layout.h"
 constants = {
     k: int(v, 0)
     for _, k, v in (
@@ -17,7 +17,7 @@ constants = {
 }
 base, app, info, page, tag, stack, ram, offset, commit = (
     constants["PDB_" + k]
-    for k in [
+    for k in (
         "FLASH",
         "APP",
         "INFO",
@@ -27,8 +27,9 @@ base, app, info, page, tag, stack, ram, offset, commit = (
         "SRAM",
         "TAG_OFFSET",
         "COMMIT",
-    ]
+    )
 )
+record_size = struct.calcsize("<4IQ")
 
 
 def check(data):
@@ -74,14 +75,17 @@ def factory(boot, data):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("folder", type=Path)
+    p.add_argument("path", type=Path)
     p.add_argument("--verify", action="store_true")
     args = p.parse_args()
-    dest = args.folder / "factory.bin"
-    data = (args.folder / "pdb.bin").read_bytes()
-    image = factory((args.folder / "boot.bin").read_bytes(), data)
-    if not args.verify:
-        dest.write_bytes(image)
-    if dest.read_bytes() != image:
-        raise ValueError("factory mismatch")
-    print(check(data))
+    if args.path.is_file():
+        print(check(args.path.read_bytes()))
+    else:
+        dest = args.path / "factory.bin"
+        data = factory(
+            (args.path / "boot.bin").read_bytes(), (args.path / "pdb.bin").read_bytes()
+        )
+        if not args.verify:
+            dest.write_bytes(data)
+        if dest.read_bytes() != data:
+            raise ValueError("factory mismatch")

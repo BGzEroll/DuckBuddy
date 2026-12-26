@@ -1,23 +1,24 @@
 #include "hardware.h"
 #include <algorithm>
 namespace direct {
-bool Hardware::open(const Ids &list, uint8_t *r) {
+bool hardware::open(const servo_ids &list, uint8_t *r) {
   ids = list;
   uint32_t info[9];
-  return bus.open_port() && bus.call(Device, info, sizeof info) &&
+  return bus.open_port() && bus.call(pdb_device, info, sizeof info) &&
          info[0] == 1 && info[1] == 1 && info[6] == PDB_MARK &&
          info[7] == PDB_APP && bus.inventory(ids.data(), r);
 }
-bool Hardware::finish() {
+bool hardware::finish() {
   uint8_t r[71 * count];
   return !bus.blocked && bus.inventory(ids.data(), r);
 }
-bool Hardware::sample(Observation &o, const Plan &plan, const Target &target) {
+bool hardware::sample(observation &o, const cycle_plan &plan,
+                      const control_target &target) {
   o.start = now();
   o.valid = o.transmitted = false;
   o.updated = o.slow_mask = 0;
   if (target.tick && target.tick == o.tick && o.start < target.until_ns) {
-    servo::Frame frame;
+    servo::frame frame;
     if (!frame.goals(ids.data(), count, target.goals.data(),
                      target.positions_only) ||
         !bus.send(frame))

@@ -4,14 +4,14 @@
 namespace direct {
 constexpr unsigned count = 15;
 namespace servo {
-enum Instruction : uint8_t {
-  Ping = 1,
-  Read = 2,
-  Write = 3,
-  RegWrite = 4,
-  Action = 5,
-  SyncRead = 0x82,
-  SyncWrite = 0x83
+enum instruction : uint8_t {
+  ping_op = 1,
+  read_op = 2,
+  write_op = 3,
+  reg_write_op = 4,
+  action_op = 5,
+  sync_read_op = 0x82,
+  sync_write_op = 0x83
 };
 inline bool unicast(unsigned id) { return id < 254 && id != 200; }
 inline int magnitude(unsigned value, unsigned bit = 32768) {
@@ -24,17 +24,20 @@ inline uint8_t checksum(const uint8_t *p, unsigned n) {
     sum += *p++;
   return ~sum;
 }
-struct Goal {
+struct goal {
   uint16_t position, limit, speed;
 };
-struct Frame {
+struct frame {
   uint8_t bytes[260]{0, 255, 255};
   unsigned size = 0;
-  bool ping(uint8_t id) { return build(id, Ping, 0); }
+  bool ping(uint8_t id) { return build(id, ping_op, 0); }
   bool read(uint8_t id, uint8_t address, uint8_t n) {
+    size = 0;
+    if (!n || n > 253 || n + address > 256)
+      return false;
     bytes[6] = address;
     bytes[7] = n;
-    return build(id, Read, n && n + address <= 256 && n <= 253 ? 2 : 254);
+    return build(id, read_op, 2);
   }
   bool write(uint8_t id, uint8_t address, const uint8_t *data, unsigned n,
              bool deferred = false) {
@@ -43,9 +46,9 @@ struct Frame {
       return false;
     bytes[6] = address;
     memcpy(bytes + 7, data, n);
-    return build(id, deferred ? RegWrite : Write, n + 1);
+    return build(id, deferred ? reg_write_op : write_op, n + 1);
   }
-  bool action(uint8_t id) { return build(id, Action, 0); }
+  bool action(uint8_t id) { return build(id, action_op, 0); }
   bool sync_read(const uint8_t *ids, unsigned n, unsigned address,
                  unsigned width) {
     size = 0;
@@ -54,7 +57,7 @@ struct Frame {
     bytes[6] = address;
     bytes[7] = width;
     memcpy(bytes + 8, ids, n);
-    return build(254, SyncRead, n + 2);
+    return build(254, sync_read_op, n + 2);
   }
   bool sync_write(const uint8_t *ids, unsigned n, unsigned address,
                   unsigned width, const uint8_t *data) {
@@ -70,13 +73,13 @@ struct Frame {
       memcpy(bytes + pos, data + i * width, width);
       pos += width;
     }
-    return build(254, SyncWrite, pos - 6);
+    return build(254, sync_write_op, pos - 6);
   }
-  bool goals(const uint8_t *ids, unsigned n, const Goal *targets,
+  bool goals(const uint8_t *ids, unsigned n, const goal *targets,
              bool positions_only = false) {
     uint8_t data[count * 6];
     size = 0;
-    if (!list(ids, n))
+    if (!n || n > count)
       return false;
     unsigned width = positions_only ? 2 : 6;
     for (unsigned i = 0; i < n; i++) {
@@ -106,10 +109,10 @@ private:
         return false;
     return true;
   }
-  bool build(uint8_t id, Instruction op, unsigned n) {
+  bool build(uint8_t id, instruction op, unsigned n) {
     size = 0;
     if (n > 253 ||
-        (id == 254 ? op != SyncRead && op != SyncWrite : !unicast(id)))
+        (id == 254 ? op != sync_read_op && op != sync_write_op : !unicast(id)))
       return false;
     bytes[3] = id;
     bytes[4] = n + 2;
@@ -119,7 +122,7 @@ private:
     return true;
   }
 };
-struct Feedback {
+struct feedback {
   uint32_t fast_us, slow_us;
   int16_t position, speed, load, target, current;
   uint8_t voltage, temperature, queued, status, moving;

@@ -25,12 +25,9 @@
 static bool rx_dma = true;
 module_param(rx_dma, bool, 0444);
 MODULE_PARM_DESC(rx_dma, "variable-length A733 BMODE receive ring");
-static bool measure;
-module_param(measure, bool, 0644);
 
 struct port {
-	struct hrtimer trace;
-	u64 issued, completed;
+	u64 completed;
 	struct miscdevice dev;
 	void __iomem *base;
 	struct dma_chan *tx;
@@ -40,7 +37,6 @@ struct port {
 	wait_queue_head_t wait;
 	atomic_t opened;
 	atomic_t active;
-	u64 sent;
 	u32 overruns, errors, interrupts, dropped, dma_errors;
 	int irq;
 	struct dma_chan *in;
@@ -54,21 +50,6 @@ struct port {
 };
 
 #include "rx_dma.h"
-
-// Test only. The DMA tasklet must be allowed to run before the first BUSY sample.
-static enum hrtimer_restart trace_begin(struct hrtimer *timer)
-{
-	struct port *p = container_of(timer, struct port, trace);
-	u64 now = ktime_get_ns();
-	if (readl(p->base + USR) & 1) {
-		WRITE_ONCE(p->sent, now);
-		return HRTIMER_NORESTART;
-	}
-	if (now - p->issued > 100000)
-		return HRTIMER_NORESTART;
-	hrtimer_forward_now(timer, ns_to_ktime(4000));
-	return HRTIMER_RESTART;
-}
 
 static irqreturn_t receive(int irq, void *arg)
 {
@@ -125,7 +106,6 @@ static ssize_t send(struct file *f, const char __user *src, size_t len, loff_t *
 	ret = -EFAULT;
 	if (copy_from_user(p->buf, src, len))
 		goto fail;
-	ret = -EIO;
 	ret = -EPERM;
 	if (!tx_allowed(p->buf, len))
 		goto fail;
@@ -139,11 +119,6 @@ static ssize_t send(struct file *f, const char __user *src, size_t len, loff_t *
 	if (dma_submit_error(dmaengine_submit(desc)))
 		goto fail;
 	dma_async_issue_pending(p->tx);
-	if (measure) {
-		WRITE_ONCE(p->sent, 0);
-		p->issued = ktime_get_ns();
-		hrtimer_start(&p->trace, ns_to_ktime(5000), HRTIMER_MODE_REL_PINNED);
-	}
 	return len;
 fail:
 	atomic_set(&p->active, 0);
@@ -173,28 +148,36 @@ static __poll_t available(struct file *f, poll_table *wait)
 	return kfifo_is_empty(&p->rx) ? 0 : EPOLLIN | EPOLLRDNORM;
 }
 
+static int enable_rx(struct port *p)
+{
+	int ret;
+
+	if (rx_dma) {
+		writel(0x37, p->base + 4 * UART_FCR); // one-byte RX threshold
+		ret = start_rx_dma(p);
+		if (ret)
+			return ret;
+		hrtimer_start(&p->rx_timer, ns_to_ktime(100000), HRTIMER_MODE_REL);
+	} else {
+		writel(0x77, p->base + 4 * UART_FCR);
+		writel(UART_IER_RDI | UART_IER_RLSI, p->base + 4 * UART_IER);
+	}
+	return 0;
+}
+
 static int acquire(struct inode *i, struct file *f)
 {
 	struct port *p = container_of(f->private_data, struct port, dev);
+	int ret;
 
 	if (atomic_cmpxchg(&p->opened, 0, 1))
 		return -EBUSY;
 	f->private_data = p;
 	kfifo_reset(&p->rx);
-	if (rx_dma) {
-		int ret;
-
-		writel(0x37, p->base + 4 * UART_FCR); // one-byte RX threshold
-		ret = start_rx_dma(p);
-		if (ret)
-			atomic_set(&p->opened, 0);
-		else
-			hrtimer_start(&p->rx_timer, ns_to_ktime(100000), HRTIMER_MODE_REL);
-		return ret;
-	}
-	writel(0x77, p->base + 4 * UART_FCR); // RX 1/4, TX 1/2, reset FIFO
-	writel(UART_IER_RDI | UART_IER_RLSI, p->base + 4 * UART_IER);
-	return 0;
+	ret = enable_rx(p);
+	if (ret)
+		atomic_set(&p->opened, 0);
+	return ret;
 }
 
 static int release(struct inode *i, struct file *f)
@@ -207,7 +190,6 @@ static int release(struct inode *i, struct file *f)
 	} else {
 		synchronize_irq(p->irq);
 	}
-	hrtimer_cancel(&p->trace);
 	dmaengine_terminate_sync(p->tx);
 	atomic_set(&p->active, 0);
 	atomic_set(&p->opened, 0);
@@ -219,7 +201,6 @@ static int release(struct inode *i, struct file *f)
 static int rearm_read(struct port *p)
 {
 	unsigned int lsr;
-	int ret;
 
 	if (atomic_read(&p->active) ||
 	    ktime_get_ns() - READ_ONCE(p->completed) < 70000000)
@@ -238,24 +219,15 @@ static int rearm_read(struct port *p)
 		return -EIO;
 	if (!kfifo_is_empty(&p->rx))
 		return -EBUSY;
-	if (rx_dma) {
+	if (rx_dma)
 		dmaengine_terminate_sync(p->in);
-		writel(0x37, p->base + 4 * UART_FCR);
-		ret = start_rx_dma(p);
-		if (ret)
-			return ret;
-		hrtimer_start(&p->rx_timer, ns_to_ktime(100000), HRTIMER_MODE_REL);
-	} else {
-		writel(0x77, p->base + 4 * UART_FCR);
-		writel(UART_IER_RDI | UART_IER_RLSI, p->base + 4 * UART_IER);
-	}
-	return 0;
+	return enable_rx(p);
 }
 
 static long stats(struct file *f, unsigned int cmd, unsigned long arg)
 {
 	struct port *p = f->private_data;
-	u64 data[] = { p->sent, p->interrupts, p->overruns, p->errors,
+	u64 data[] = { 0, p->interrupts, p->overruns, p->errors,
 		       p->dropped, p->dma_errors, p->rx_bytes, rx_dma };
 	if (cmd == _IO('P', 9))
 		return rearm_read(p);
@@ -343,8 +315,6 @@ static int probe(struct platform_device *pdev)
 	p->buf = dma_alloc_coherent(p->tx->device->dev, MAX_FRAME, &p->addr, GFP_KERNEL);
 	if (!p->buf)
 		return -ENOMEM;
-	hrtimer_init(&p->trace, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	p->trace.function = trace_begin;
 	INIT_KFIFO(p->rx);
 	init_waitqueue_head(&p->wait);
 	p->irq = platform_get_irq(pdev, 0);

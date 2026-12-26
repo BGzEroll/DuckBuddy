@@ -18,7 +18,7 @@ uint64_t now() {
   clock_gettime(CLOCK_MONOTONIC, &t);
   return t.tv_sec * 1000000000ull + t.tv_nsec;
 }
-Bus::~Bus() {
+serial_bus::~serial_bus() {
   if (mark >= 0)
     close(mark);
   if (log >= 0)
@@ -26,10 +26,10 @@ Bus::~Bus() {
   if (fd >= 0)
     close(fd);
 }
-bool Bus::stats(uint64_t *data) {
+bool serial_bus::stats(uint64_t *data) {
   return ioctl(fd, _IOR('P', 8, uint64_t[8]), data) == 0;
 }
-bool Bus::open_port() {
+bool serial_bus::open_port() {
   struct stat st;
   for (auto p :
        {"/run/duck-gateway/transaction", "/dev/shm/duck-policy.transaction"})
@@ -53,7 +53,7 @@ bool Bus::open_port() {
   finish = now();
   return audit('S', before, sizeof before);
 }
-bool Bus::audit(char kind, const void *bytes, unsigned n) {
+bool serial_bus::audit(char kind, const void *bytes, unsigned n) {
   uint8_t b[sizeof rx + 11];
   auto stamp = now();
   memcpy(b, &stamp, 8);
@@ -63,7 +63,7 @@ bool Bus::audit(char kind, const void *bytes, unsigned n) {
   memcpy(b + 11, bytes, n);
   return write(log, b, n + 11) == ssize_t(n + 11);
 }
-bool Bus::failure(const char *reason) {
+bool serial_bus::failure(const char *reason) {
   uint64_t after[8]{};
   stats(after);
   audit('F', rx, got);
@@ -78,16 +78,16 @@ bool Bus::failure(const char *reason) {
   blocked = true;
   return false;
 }
-bool Bus::exchange(const uint8_t *tx, unsigned n, unsigned expected,
-                   unsigned timeout) {
+bool serial_bus::exchange(const uint8_t *tx, unsigned n, unsigned expected,
+                          unsigned timeout) {
   if (blocked || !tx_allowed(tx, n))
     return false;
   got = 0;
   timed_out = false;
   read_only = tx[1] == 255;
   if (!read_only) {
-    Packet pkt;
-    read_only = pkt.from_host(tx, n) == 0 && pkt.op() < Enter;
+    packet pkt;
+    read_only = pkt.from_host(tx, n) == 0 && pkt.op() < pdb_enter;
   }
   while (now() - finish < 110000) {
   }
@@ -124,7 +124,7 @@ bool Bus::exchange(const uint8_t *tx, unsigned n, unsigned expected,
     return failure("length");
   return true;
 }
-bool Bus::complete() {
+bool serial_bus::complete() {
   uint64_t after[8];
   if (!stats(after) || memcmp(before + 2, after + 2, 4 * sizeof(uint64_t)))
     return failure("driver");
@@ -133,20 +133,20 @@ bool Bus::complete() {
   blocked = false;
   return true;
 }
-bool Bus::call(unsigned op, void *out, unsigned n, const void *in,
-               unsigned size) {
-  if (!command(op, size) || n > 116)
+bool serial_bus::call(unsigned op, void *out, unsigned n, const void *in,
+                      unsigned size) {
+  if (!pdb_command(op, size) || n > snapshot_size)
     return false;
-  Packet pkt;
+  packet pkt;
   uint8_t tx[max_wire + 1] = {};
   pkt.header(op, ++sequence);
   if (size)
     memcpy(pkt.data(), in, size);
   unsigned len = pkt.encode(tx + 1, request, size);
   if (!exchange(tx, len + 1, 11 + n,
-                op == Begin   ? 4000
-                : op >= Enter ? 500
-                              : 60))
+                op == pdb_begin   ? 4000
+                : op >= pdb_enter ? 500
+                                  : 60))
     return false;
   if (pkt.decode(rx, got, reply) != int(n) || pkt.op() != op ||
       pkt.seq() != sequence)
@@ -154,7 +154,7 @@ bool Bus::call(unsigned op, void *out, unsigned n, const void *in,
   memcpy(out, pkt.data(), n);
   return complete();
 }
-bool Bus::recover_read() {
+bool serial_bus::recover_read() {
   if (!blocked || !read_only || !timed_out || got)
     return false;
   // Only the sole owner can request recovery. New TX restricted to the
@@ -169,7 +169,8 @@ bool Bus::recover_read() {
     return false;
   blocked = false;
   uint32_t info[9];
-  if (!call(Device, info, sizeof info) || info[0] != 1 || info[6] != PDB_MARK) {
+  if (!call(pdb_device, info, sizeof info) || info[0] != 1 ||
+      info[6] != PDB_MARK) {
     (void)ftruncate(mark, 1);
     blocked = true;
     return false;
@@ -177,8 +178,8 @@ bool Bus::recover_read() {
   ++recoveries;
   return true;
 }
-bool Bus::ping(uint8_t id) {
-  servo::Frame f;
+bool serial_bus::ping(uint8_t id) {
+  servo::frame f;
   if (!f.ping(id) || !exchange(f.bytes, f.size, 6, 60))
     return false;
   device_error = servo::parse(rx, got, id, 0);
@@ -186,22 +187,22 @@ bool Bus::ping(uint8_t id) {
     return failure("ping status");
   return complete() && !device_error;
 }
-bool Bus::send(const servo::Frame &f) {
+bool serial_bus::send(const servo::frame &f) {
   // The final physical exit rejects all actuator writes in this build.
-  if (f.size < 7 || f.bytes[5] == servo::Read || f.bytes[5] == servo::Ping ||
-      f.bytes[5] == servo::SyncRead)
+  if (f.size < 7 || f.bytes[5] == servo::read_op ||
+      f.bytes[5] == servo::ping_op || f.bytes[5] == servo::sync_read_op)
     return false;
   if (!exchange(f.bytes, f.size, 6, 60))
     return false;
   device_error = servo::parse(rx, got, f.bytes[3], 0);
   return device_error >= 0 && complete() && !device_error;
 }
-bool Bus::read(const uint8_t *ids, unsigned num, unsigned addr, unsigned width,
-               uint8_t *out) {
+bool serial_bus::read(const uint8_t *ids, unsigned num, unsigned addr,
+                      unsigned width, uint8_t *out) {
   if (!num || num > count || addr > 70 || width > 71 - addr || !width ||
       num * (width + 6) > sizeof rx)
     return false;
-  servo::Frame f;
+  servo::frame f;
   if (!(num == 1 ? f.read(*ids, addr, width)
                  : f.sync_read(ids, num, addr, width)))
     return false;
@@ -220,7 +221,7 @@ bool Bus::read(const uint8_t *ids, unsigned num, unsigned addr, unsigned width,
   }
   return received && !missing && complete();
 }
-bool Bus::inventory(const uint8_t *ids, uint8_t *regs) {
+bool serial_bus::inventory(const uint8_t *ids, uint8_t *regs) {
   for (unsigned i = 0; i < count; ++i) {
     uint8_t torque;
     if (memchr(ids, ids[i], i) || !read(ids + i, 1, 40, 1, &torque) || torque)
@@ -235,8 +236,8 @@ bool Bus::inventory(const uint8_t *ids, uint8_t *regs) {
   }
   return true;
 }
-bool healthy(const Sample &s) {
-  if (s.status != Good || !(s.tick_us > 20 && s.tick_us < 24) ||
+bool healthy(const imu_sample &s) {
+  if (s.status != healthy_status || !(s.tick_us > 20 && s.tick_us < 24) ||
       s.snapshot_us - s.a.published_us > 3000 ||
       s.snapshot_us - s.f.published_us > 6000 ||
       !(s.a.dt_s > 0 && s.a.dt_s < .01 && s.f.dt_s > 0 && s.f.dt_s < .01))
@@ -247,9 +248,9 @@ bool healthy(const Sample &s) {
   auto q = s.f.q;
   return std::abs(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z - 1.f) < .001f;
 }
-bool Bus::snapshot(Sample &s) {
-  uint8_t b[116];
-  if (!call(Snapshot, b, sizeof b))
+bool serial_bus::snapshot(imu_sample &s) {
+  uint8_t b[snapshot_size];
+  if (!call(pdb_snapshot, b, sizeof b))
     return false;
   s.fields<false>(b);
   if (healthy(s))

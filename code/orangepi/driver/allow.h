@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #pragma once
+#include "../../protocol/packet.h"
 #ifdef __cplusplus
 #include <cstring>
 #else
@@ -13,10 +14,11 @@ static inline bool servo_id(unsigned int id)
 
 static inline bool tx_allowed(const unsigned char *p, unsigned int size)
 {
-	unsigned int n, i, j, run, used = 0, sum = 0, op = 0;
-	unsigned short crc = 0xffff;
+	unsigned int n, i, sum = 0;
+	unsigned char body[pdb_max_data + 6];
+	int payload;
 
-	if (size < 7 || size > 273 || *p++)
+	if (size < 7 || size > pdb_max_wire + 1 || *p++)
 		return false;
 	n = size - 1;
 	if (p[0] == 255 && p[1] == 255) {
@@ -35,34 +37,6 @@ static inline bool tx_allowed(const unsigned char *p, unsigned int size)
 				return false;
 		return true;
 	}
-	if (n < 11 || p[0] != 0xd5 || p[1] != 0x51 ||
-	    p[2] != (n & 127) || p[3] != n >> 7 || memchr(p, 255, n))
-		return false;
-	for (i = 4; i < n;) {
-		run = 255 - p[i++];
-		if (i + run - 1 > n || (run == 255 && i + 254 == n))
-			return false;
-		for (j = 1; j <= run; j++) {
-			unsigned int x, v;
-
-			if (j == run && (run == 255 || i == n))
-				break;
-			x = j == run ? 255 : p[i++];
-			if (!used && x != 200)
-				return false;
-			if (used++ == 1)
-				op = x;
-			v = (crc >> 8) ^ x;
-			v ^= v >> 4;
-			crc = (crc << 8) ^ (v << 12) ^ (v << 5) ^ v;
-		}
-	}
-	if (crc)
-		return false;
-	if (op == 0x72)
-		return used == 22;
-	if (op == 0x73)
-		return used == 266;
-	return used == 6 && (op == 1 || op == 2 || op == 0x10 || op == 0x11 || op == 0x70 ||
-			     op == 0x71 || op == 0x74 || op == 0x75);
+	payload = pdb_decode(body, p, n, pdb_request);
+	return payload >= 0 && pdb_command(body[1], payload);
 }

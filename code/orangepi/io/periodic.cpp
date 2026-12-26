@@ -2,34 +2,33 @@
 #include <cerrno>
 #include <ctime>
 namespace direct {
-void Periodic::start(Plan plan) {
+void periodic::start(cycle_plan plan) {
   stop_requested = false;
-  worker = std::thread(&Periodic::run, this, plan);
+  worker = std::thread(&periodic::run, this, plan);
 }
-void Periodic::stop() {
+void periodic::stop() {
   stop_requested = true;
   if (worker.joinable())
     worker.join();
 }
-bool Periodic::latest(Observation &out) {
+bool periodic::latest(observation &out) {
   std::unique_lock<std::mutex> lock(guard, std::try_to_lock);
   if (!lock || !shared.tick || out.tick == shared.tick)
     return false;
   out = shared;
   return true;
 }
-bool Periodic::wait(Observation &out, unsigned stride) {
+bool periodic::wait(observation &out) {
   std::unique_lock<std::mutex> lock(guard);
   if (!ready.wait_for(lock, std::chrono::milliseconds(180), [&] {
-        return (shared.tick &&
-                (!out.tick || uint32_t(shared.tick - out.tick) >= stride)) ||
+        return (shared.tick && shared.tick != out.tick) ||
                stop_requested.load();
       }))
     return false;
   out = shared;
   return out.valid;
 }
-bool Periodic::submit(const Target &command) {
+bool periodic::submit(const control_target &command) {
   std::lock_guard<std::mutex> lock(guard);
   if (stop_requested || command.tick != started + 1 ||
       command.until_ns <= now())
@@ -37,10 +36,10 @@ bool Periodic::submit(const Target &command) {
   pending = command;
   return true;
 }
-void Periodic::run(Plan plan) {
+void periodic::run(cycle_plan plan) {
   pthread_setname_np(pthread_self(), "duck-io");
   const uint64_t step = 1000000000 / plan.hz;
-  Observation next{};
+  observation next{};
   uint64_t due = now();
   for (; !stop_requested; due += step) {
     timespec ts{long(due / 1000000000), long(due % 1000000000)};
@@ -49,7 +48,7 @@ void Periodic::run(Plan plan) {
     }
     if (stop_requested)
       break;
-    Target cmd{};
+    control_target cmd{};
     {
       std::lock_guard<std::mutex> lock(guard);
       next.scheduled = due;
@@ -57,25 +56,22 @@ void Periodic::run(Plan plan) {
       cmd = pending;
       pending.tick = 0;
     }
-    Plan cycle = plan;
+    cycle_plan cycle = plan;
     if (next.tick == 1 && cycle.slow) {
       cycle.width = 15; // acquire all slow fields once, before the timed run
       due = now();
     }
-    bool failed = !hw.sample(next, cycle, cmd);
-    if (failed)
+    if (!hw.sample(next, cycle, cmd))
       hw.bus.recover_read();
     {
       std::lock_guard<std::mutex> lock(guard);
       uint64_t record[] = {next.scheduled, next.start,    next.servo_done,
                            next.finish,    next.tick,     next.skipped,
                            next.updated,   next.slow_mask};
-      if (!hw.bus.audit('C', record, sizeof record)) {
+      if (!hw.bus.audit('C', record, sizeof record))
         next.valid = false;
-        stop_requested = true;
-      }
       shared = next;
-      if (failed)
+      if (!next.valid)
         stop_requested = true;
     }
     ready.notify_all();

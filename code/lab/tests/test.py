@@ -12,8 +12,9 @@ from pathlib import Path
 
 from wire import audit, decode, encode
 
-repo = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(repo / "code/maintenance"))
+repo = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(repo / "code/pdb/tools"))
+sys.path.insert(0, str(repo / "code/lab/servo_migration"))
 import image
 from migrate import Fleet
 
@@ -42,7 +43,7 @@ assert encode(16, 65535, golden) == Path("golden.bin").read_bytes()
 app = (repo / "code/pdb/build/pdb.bin").read_bytes()
 for data in [
     (repo / "code/pdb/build" / p).read_bytes()
-    for p in ("factory.bin", "boot.bin", "rescue.bin")
+    for p in ("factory.bin", "boot.bin")
 ] + [app[:180], bytes(512), app[:192] + b"XXXX" + app[196:]]:
     try:
         image.check(data)

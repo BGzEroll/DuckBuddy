@@ -1,4 +1,4 @@
-#include "../protocol/layout.h"
+#include "../../protocol/layout.h"
 ENTRY(reset)
 MEMORY {
 #ifdef BOOT
@@ -18,7 +18,7 @@ SECTIONS {
         . = PDB_TAG_OFFSET;
         LONG(PDB_MARK)
         LONG(PDB_APP)
-        LONG(BUILD_ID)
+        LONG(0)
 #endif
         *(.text*) *(.rodata*)
         . = ALIGN(4);

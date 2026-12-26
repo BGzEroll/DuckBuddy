@@ -1,10 +1,10 @@
 #pragma once
-#include "../../protocol/direct.h"
-#include "../../protocol/record.h"
+#include "../../protocol/packet.h"
+#include "../common/record.h"
 
 namespace direct {
 constexpr unsigned capacity = PDB_INFO - PDB_APP, minimum = PDB_TAG_OFFSET + 12;
-inline bool target(const uint8_t *p, unsigned size) {
+inline bool valid_target(const uint8_t *p, unsigned size) {
   uint32_t sp = word(p), pc = word(p + 4);
   return size >= minimum && size <= capacity && sp > PDB_SRAM &&
          sp <= PDB_STACK && !(sp & 7) && (pc & 1) &&
@@ -12,14 +12,14 @@ inline bool target(const uint8_t *p, unsigned size) {
          word(p + PDB_TAG_OFFSET) == PDB_MARK &&
          word(p + PDB_TAG_OFFSET + 4) == PDB_APP;
 }
-template <class Flash> struct Update {
-  Flash mem;
+template <class storage> struct update_state {
+  storage mem;
   uint32_t size, crc, done;
   bool active;
   bool valid() {
     auto &r = mem.record();
     if (r.commit != PDB_COMMIT || r.magic != PDB_MARK ||
-        mem.checksum(&r, 12) != r.check || !target(mem.app(), r.size) ||
+        mem.checksum(&r, 12) != r.check || !valid_target(mem.app(), r.size) ||
         mem.checksum(mem.app(), r.size) != r.crc || mem.error())
       return false;
     return true;
@@ -39,33 +39,34 @@ template <class Flash> struct Update {
     size = n;
     crc = word(p + 12);
     done = 0;
-    return active = true;
+    active = true;
+    return true;
   }
   bool write(const uint8_t *p) {
     unsigned off = word(p);
     p += 4;
-    if (!active || off >= size || off % 256 || off > done)
+    if (!active || off >= size || off % pdb_block_size || off > done)
       return false;
     if (off < done)
-      return !memcmp(mem.app() + off, p, 256) && !mem.error();
-    if (!off && !target(p, size))
+      return !memcmp(mem.app() + off, p, pdb_block_size) && !mem.error();
+    if (!off && !valid_target(p, size))
       return false;
-    for (unsigned i = size - off; i < 256; ++i)
+    for (unsigned i = size - off; i < pdb_block_size; ++i)
       if (p[i] != 255)
         return false;
-    if (!mem.program(PDB_APP + off, p, 256))
+    if (!mem.program(PDB_APP + off, p, pdb_block_size))
       return active = false;
-    done += 256;
+    done += pdb_block_size;
     return true;
   }
   bool finish() {
     if (!active || done < size)
       return false;
     active = false;
-    if (!target(mem.app(), size) || mem.checksum(mem.app(), size) != crc ||
-        mem.error())
+    if (!valid_target(mem.app(), size) ||
+        mem.checksum(mem.app(), size) != crc || mem.error())
       return false;
-    Record r{PDB_MARK, size, crc, 0, PDB_COMMIT};
+    app_info r{PDB_MARK, size, crc, 0, PDB_COMMIT};
     r.check = mem.checksum(&r, 12);
     auto p = reinterpret_cast<uint8_t *>(&r);
     return mem.program(PDB_INFO, p, 16) &&

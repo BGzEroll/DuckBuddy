@@ -28,7 +28,7 @@ sequenceDiagram
 [原始记录](measurements/direct/migration.jsonl.gz)包含下发前落盘、实际完整回显和应答。用以下命令复算 1121 笔事务。第一次全地址盘点和最后一次复查分别覆盖 0–253 中除 200 的全部地址。先试点 ID 10，再逐台 11–24，改速前后检查其余设备。每台 3 笔写，未广播。混速筛查对本批实际请求与应答按不同起始沿、采样相位和 ±4% 偏差枚举 FF FF 候选，结果是离线筛查，不能替代物理隔离或示波器。
 
 ```sh
-python3 code/tests/migration_report.py docs/measurements/direct/migration.jsonl.gz
+python3 code/lab/tests/migration_report.py docs/measurements/direct/migration.jsonl.gz
 ```
 
 ## 重建与只读救援
@@ -36,10 +36,11 @@ python3 code/tests/migration_report.py docs/measurements/direct/migration.jsonl.
 在机械固定、确认全链路供电和接线、运动服务停用、无互锁、无其他总线访问者且现有 Flash 已备份后才使用。板端须将 /dev/pdb-uart7 临时设为 000，并确认模块引用为零。维护程序只运行于 SRAM，SWD 调试口本机回环 19666，通信时不 halt。OpenOCD 关闭工作区以免校验代码覆盖 SRAM。
 
 ```sh
-make -C code/pdb rescue
-openocd -f code/maintenance/sram.cfg
+make -C code/pdb
+make -C code/lab rescue
+openocd -f code/lab/servo_migration/sram.cfg
 # 另一个终端，在空目录记录本批 500 kbps 盘点
-python3 code/maintenance/migrate.py "$BOARD" build/inspection inventory500
+python3 code/lab/servo_migration/migrate.py "$BOARD" build/inspection inventory500
 ```
 
 维护程序只接收邮箱，拒绝所有不在范围的读写。仅对确认仍处于 1 Mbps 的未迁移整组，才依次用同一记录目录的 inventory、pilot、rest、verify。不要在当前机器人上重跑。中断时按日志只读核对，已完成改速的 ID 不重写。无法确定原锁状态、身份、扭矩、回显或写入边界时停止，隔离有疑问的设备。禁止删记录重试、广播改速或发送舵机复位。

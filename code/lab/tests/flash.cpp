@@ -1,18 +1,28 @@
-#include "../pdb/boot/update.h"
-#include "../protocol/snapshot.h"
+#include "../../pdb/boot/update.h"
+#include "../../protocol/snapshot.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <random>
 using namespace direct;
+inline uint32_t crc32(const void *data, unsigned n) {
+  auto p = static_cast<const uint8_t *>(data);
+  uint32_t c = ~0u;
+  while (n--) {
+    c ^= *p++;
+    for (unsigned i = 0; i < 8; ++i)
+      c = (c >> 1) ^ ((0u - (c & 1)) & 0xedb88320);
+  }
+  return ~c;
+}
 struct Model {
   uint32_t checksum(const void *data,unsigned n){return crc32(data,n);}
   alignas(8) uint8_t flash[65536];
   unsigned count, cut;
   bool ecc;
   bool error() { return ecc; }
-  const Record &record() {
-    return *reinterpret_cast<Record *>(flash + PDB_INFO - PDB_FLASH);
+  const app_info &record() {
+    return *reinterpret_cast<app_info *>(flash + PDB_INFO - PDB_FLASH);
   }
   uint8_t *app() { return flash + PDB_APP - PDB_FLASH; }
   void change(unsigned addr, const uint8_t *p, unsigned len) {
@@ -38,7 +48,7 @@ struct Model {
     return true;
   }
 };
-static Update<Model> u;
+static update_state<Model> u;
 static uint8_t original[65536];
 void reboot() {
   u.active = false;
@@ -116,11 +126,11 @@ void test_flash(const char *file) {
 void codec() {
   assert(crc32("123456789", 9) == 0xcbf43926);
   std::mt19937 random(13);
-  Packet a{}, b{};
+  packet a{}, b{};
   uint8_t tx[300] = {}, bad[320] = {};
   for (unsigned i = 0; i < 65536; i++) {
     unsigned size = i % 261;
-    a.header(Write, i);
+    a.header(pdb_write, i);
     for (unsigned j = 0; j < size; j++)
       a.data()[j] = i % 3 == 0 ? 255 : i % 3 == 1 ? 0 : random();
     unsigned n = a.encode(tx + 1, request, size) + 1;
@@ -134,9 +144,9 @@ void codec() {
     tx[n - 1] ^= 1;
     assert(b.from_host(tx, n) < 0);
   }
-  a.header(Snapshot, 0xffff);
+  a.header(pdb_snapshot, 0xffff);
   assert(a.encode(tx, request, 0) == 11);
-  Sample s{21.5f,
+  imu_sample s{21.5f,
            0x12345678,
            0,
            {0x123456789abcdef0ULL, 0xfffffff0, .001f, {1, 2, 3}, {4, 5, 6}, 7},
@@ -144,7 +154,7 @@ void codec() {
   s.fields<true>(a.data());
   assert(a.encode(tx, reply, 116) == 127);
   assert(b.decode(tx, 127, reply) == 116);
-  Sample out{};
+  imu_sample out{};
   out.fields<false>(b.data());
   assert(out.f.bias.z == 15 && out.a.ticks == s.a.ticks);
   FILE *f = fopen("golden.bin", "wb");

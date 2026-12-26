@@ -9,7 +9,8 @@
 ```bash
 # 开发机。在 KDIR 中解包与板上版本相同且含 x86-64 构建工具的 BSP 头文件
 make -C code/orangepi/driver ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KDIR="$KDIR"
-dtc -@ -I dts -O dtb -o code/orangepi/driver/pdb-uart7.dtbo code/orangepi/driver/pdb-uart7.dts
+mkdir -p code/orangepi/build
+dtc -@ -I dts -O dtb -o code/orangepi/build/pdb-uart7.dtbo code/orangepi/driver/pdb-uart7.dts
 make -C code/orangepi -j4 CXX=aarch64-linux-gnu-g++
 ```
 
@@ -34,7 +35,7 @@ cat /sys/module/pdb_uart/{refcnt,parameters/rx_dma}
 
 - 默认独占 /dev/pdb-uart7，绑定后 ttyS7 不存在。驱动 open 原子独占，用户态再取 flock。启动前检查 /run/duckbuddy-enable-motion 不存在、原作者 robotd-dev 停用、无另一主机，并核对 /dev/shm/duck-policy.transaction 和 /run/duck-gateway/transaction。前者在 TX 前置一字节，完整核实 RX 才清零。活动进程持有标记期间不可并行开端口。
 - 旧网关故障必须人工确认全链路断电、供电与接线，再建立新会话。仅重启主控或删标记不能证明旧授权已结束。当前直连只有主机能发起事务。普通读的 60 ms 时限远大于 15 个完整应答的实测窗口。零字节超时后，同一打开者等到 TX DMA 回调后至少 70 ms，核对 USR.BUSY、LSR.TEMT、RX FIFO、软件队列和错误计数，再同步停止并重建 RX DMA，用新的序号验证独立设备信息。原失败仍记入审计，不补发原操作、不把旧样本送入策略。遇到非空坏帧、设备冲突、维护写交接不明或扭矩非零则停查保留现场。
-- 实际设备写入点是 [allow.h](../code/orangepi/driver/allow.h) 和 Bus::exchange。只允许单播 PING/READ、明确 ID 的 SYNC_READ 和合法 PDB 帧。旧网关指令和所有舵机写入都被拒绝。独立 SWD 迁移工具不链接到此路径。
+- 实际设备写入点是 [allow.h](../code/orangepi/driver/allow.h) 和 serial_bus::exchange。只允许单播 PING/READ、明确 ID 的 SYNC_READ 和合法 PDB 帧。旧网关指令和所有舵机写入都被拒绝。独立 SWD 迁移工具不链接到此路径。
 
 ## 驱动与 API
 
@@ -42,22 +43,22 @@ TX 使用单个连续描述符，最大 288 B，DMA 回调归还缓冲区。RX �
 
 |接口|语义|
 |---|---|
-|Bus|UART、独占、完整事务和诊断。call、snapshot、ping、read、inventory 均为同步访问|
-|servo::Frame|PING、READ、WRITE、REG_WRITE、ACTION、SYNC_READ、SYNC_WRITE、按组目标组帧与校验。写类只在模拟器使用|
-|Hardware|open 完成身份与锁、扭矩核查，sample 组合原生反馈和两路 IMU，finish 复核全部 15 台|
-|Periodic|start 启动独立绝对时间线程，latest 尝试非阻塞读取，wait 等待更新，submit 只接受下一拍未过期目标，stop 等当前传输完成。每拍消费一次目标，未投递不重放|
-|Observation|valid、updated、slow_mask、tick、skipped 和时间戳。组接收时间是 Linux 收齐时刻，慢字段独立保留最近更新时间。读失败或缺失时不得继续控制|
+|serial_bus|UART、独占、完整事务和诊断。call、snapshot、ping、read、inventory 均为同步访问|
+|servo::frame|PING、READ、WRITE、REG_WRITE、ACTION、SYNC_READ、SYNC_WRITE、按组目标组帧与校验。写类只在模拟器使用|
+|hardware|open 完成身份与锁、扭矩核查，sample 组合原生反馈和两路 IMU，finish 复核全部 15 台|
+|periodic|start 启动独立绝对时间线程，latest 尝试非阻塞读取，wait 等待更新，submit 只接受下一拍未过期目标，stop 等当前传输完成。每拍消费一次目标，未投递不重放|
+|observation|valid、updated、slow_mask、tick、skipped 和时间戳。组接收时间是 Linux 收齐时刻，慢字段独立保留最近更新时间。读失败或缺失时不得继续控制|
 
 工作台的 gateway.status 是兼容 IPC 名称。底层走直连。按 [mapping.toml](../compat/policy/mapping.toml) 顺序 10–14、20–24、15–19，左腿、头颈和右腿，方向与零点原样保留。位置用每圈 4096 counts，速度按 r16 原换算。电流保留原始计数，0.65 与通用表 6.5 mA/count 分歧待确认。IMU 以 WXYZ 输入作者 SFLP 适配器，使用 y,x,−z 安装旋转，不再扣 bias。旧日志按原时钟回放，direct 样本中的 granted 表示 MCU snapshot_us，fast/slow 为 Linux 微秒低 32 位。满 25 次有效姿态后才推理。
 
 ## 实测入口
 
-板上先进入 ~/pdb-direct。只读 robotd、bench、pdbctl 三选一。bench 依次传周期数、频率、快速宽度、每轮慢读台数、每组台数、是否先读 IMU。输出 CSV，完整线端字节另记 /tmp/pdb-*.wire，设备重启会丢失临时文件。
+正式构建在 code/orangepi/build 生成 libio.a 和 libpdb.so。内核模块遵循 Kbuild 的输出约定。板端使用 ~/pdb-direct/active 中的维护工具。先停只读 robotd，再执行以下命令核对 15 台的身份、波特率、扭矩、锁和 IMU。
 
 ```sh
-taskset -c 6 ./bench 500 50 15 0 15 0 >full.csv
-taskset -c 6 ./bench 1000 100 4 2 15 0 >split.csv
-python3 fast.py /tmp/direct100 180010 --slow 2
+ssh "$BOARD" 'cd ~/pdb-direct/active && ./pdbctl verify --json'
 ```
 
-审计记录为小端 u64 CLOCK_MONOTONIC 纳秒、单字节类型、u16 长度、载荷。T 是提交前的完整 DMA 字节，R 是确认的完整响应，F 是失败时已收字节，S 是驱动计数，B 是读恢复边界，C 是周期统计。维护记录包含 APP 字节，保存在私有目录。用 code/tests/wire.py 单独核对 TX、帧码、设备顺序和校验和，cycles.py 统计完整周期与升级耗时。
+需要混合只读测试时才在开发机执行 `make -C code/lab bench CXX=aarch64-linux-gnu-g++`。将 code/lab/build/bench 复制到板端临时目录后，在该目录执行 `taskset -c 6 ./bench 500 50 15 0 15 0 >full.csv`。参数依次为周期数、频率、反馈宽度、慢读台数、分组数上限和 IMU 是否先读。工具与 robotd 互斥。
+
+审计记录为小端 u64 CLOCK_MONOTONIC 纳秒、单字节类型、u16 长度、载荷。T 是提交前的完整 DMA 字节，R 是确认的完整响应，F 是失败时已收字节，S 是驱动计数，B 是读恢复边界，C 是周期统计。维护记录包含 APP 字节，保存在私有目录。用 code/lab/tests/wire.py 单独核对 TX、帧码、设备顺序和校验和，cycles.py 统计完整周期与升级耗时。

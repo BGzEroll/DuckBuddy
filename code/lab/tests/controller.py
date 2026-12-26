@@ -10,12 +10,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 here = Path(__file__).resolve().parent
-sys.path.insert(0, str(here.parent / "maintenance"))
-module = runpy.run_path(str(here.parent / "maintenance/pdbctl"))
+sys.path.insert(0, str(here.parents[1] / "pdb/tools"))
+module = runpy.run_path(str(here.parents[1] / "orangepi/tools/pdbctl"))
 image = module["image"]
-Controller = module["Controller"]
-path = here.parent / "pdb/build/pdb.bin"
-alternate = path.parent / "experiments/test1.bin"
+Controller = module["controller"]
+path = here.parents[1] / "pdb/build/pdb.bin"
+alternate = here.parent / "build/test1.bin"
 
 
 class Model(Controller):
@@ -37,7 +37,7 @@ class Model(Controller):
 
     def inventory(self):
         if self.bad_inventory and self.count:
-            raise module["InventoryError"]("torque")
+            raise module["inventory_error"]("torque")
         return []
 
     def info(self, boot=False):
