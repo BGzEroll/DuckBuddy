@@ -37,7 +37,7 @@ struct Reader {
   int next(Sample &v) {
     if (!delivered)
       periodic.start(stride == 1 ? direct::Plan{}
-                                 : direct::Plan{100, 4, 2, 15, false, 7});
+                                 : direct::Plan{100, 4, 2});
     if (!periodic.wait(observation))
       return -EIO;
     auto &o = observation;

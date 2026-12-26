@@ -39,12 +39,6 @@ bool Periodic::submit(const Target &command) {
 }
 void Periodic::run(Plan plan) {
   pthread_setname_np(pthread_self(), "duck-io");
-  if (plan.cpu >= 0) {
-    cpu_set_t cpus;
-    CPU_ZERO(&cpus);
-    CPU_SET(plan.cpu, &cpus);
-    pthread_setaffinity_np(pthread_self(), sizeof cpus, &cpus);
-  }
   const uint64_t step = 1000000000 / plan.hz;
   Observation next{};
   uint64_t due = now();

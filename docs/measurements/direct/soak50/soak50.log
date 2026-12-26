@@ -1,0 +1,26 @@
+duckcam: 1920x1080 NV12, 1 plane(s), driver bytesperline 0 (using 1920)
+duckcam: ISP started (id 0)
+duckcam: 29028 frames sent
+[ISP]>>>>>>>>>>>>>>>>>>>> ISP VERSION INFO <<<<<<<<<<<<<<<<<<<
+IPCORE: ISP602
+branch: libisp-dev
+commit: 665dc2e9613716c25abb6b64af145a73b989271e
+date  : Wed Dec 18 15:26:13 2024 +0800
+--------------------------------------------------------
+
+[ISP]video device name is vin_video8
+[AWIspApi]: F:awIspGetIspId, L:104, video8 --> isp0
+[ISP]tdm_rx device name is sunxi_tdm_rx.0
+[ISP]open isp device[0] success!
+[ISP_WARN]VIDIOC_VIN_GET_SENSOR_OTP_INFO return error:Invalid argument
+[ISP]ISP0 OTP Disable
+[ISP]get isp_ctx from /mnt/isp0_1920_1080_1_0_imx219_2_ctx_saved.bin success!!!
+[ISP_WARN]cannot find imx219_2_1920_1080_1_0_0 isp config, use imx219_3444_1766_30_0_0 -> [imx219_mipi_isp60]
+[ISP]create isp0 server thread!
+[ISP_ERR]isp_dev_start, line: 717,unable to subscribe to tdm event: Inappropriate ioctl for device (25).
+[ISP_ERR]isp_stat_process_buffer, line: 265,AEWB: stats error, skipping buffer.
+[ISP_WARN]imx219_2 get sensor_flip failed: Invalid argument (22).
+[ISP_WARN]imx219_2 get sensor_temp failed: Invalid argument (22).
+[ISP_ERR]isp_sync_debug_info, line: 857,VIDIOC_VIN_ISP_GET_INFO error!
+[ISP_WARN]isp debugfs node not support!!!
+[ISP_ERR]isp_ctx_save_exit, line: 125,open /mnt/isp0_1920_1080_1_0_imx219_2_ctx_saved.bin failed, err:Permission denied.

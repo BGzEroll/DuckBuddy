@@ -1,0 +1,10 @@
+Traceback (most recent call last):
+  File "~/pdb-direct/soak.py", line 106, in <module>
+    main()
+    ~~~~^^
+  File "~/pdb-direct/soak.py", line 64, in main
+    status = rpc("gateway.status")
+  File "~/r16-ro/status.py", line 13, in rpc
+    s.connect(str(path))
+    ~~~~~~~~~^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory

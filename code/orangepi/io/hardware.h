@@ -15,7 +15,6 @@ struct Observation {
 struct Plan {
   unsigned hz = 50, width = 15, slow = 0, group = count;
   bool imu_first = false;
-  int cpu = -1;
 };
 struct Target {
   uint32_t tick;

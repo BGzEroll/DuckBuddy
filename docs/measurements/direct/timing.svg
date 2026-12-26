@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="250" viewBox="0 0 760 250"><rect width="760" height="250" fill="#fafafa"/><g font-size="13" font-family="sans-serif" fill="#20364c"><text x="14" y="20">事务耗时（ms）</text>
+<path d="M56 216H582" stroke="#ccd4db"/><text x="30" y="220">8</text>
+<path d="M56 180H582" stroke="#ccd4db"/><text x="30" y="184">10</text>
+<path d="M56 144H582" stroke="#ccd4db"/><text x="30" y="148">12</text>
+<path d="M56 108H582" stroke="#ccd4db"/><text x="30" y="112">14</text>
+<path d="M56 72H582" stroke="#ccd4db"/><text x="30" y="76">16</text>
+<path d="M56 36H582" stroke="#ccd4db"/><text x="30" y="40">18</text>
+<text x="55" y="238">P50</text>
+<text x="182" y="238">P95</text>
+<text x="309" y="238">P99</text>
+<text x="436" y="238">P99.9</text>
+<text x="563" y="238">MAX</text>
+<polyline points="65,157.8 192,155.8 319,154.8 446,129.5 573,59.5" stroke="#04605a" fill="none" stroke-width="2.5"/><text x="620" y="72" fill="#04605a">soak50</text>
+<polyline points="65,197.2 192,195.3 319,193.3 446,148.6 573,140.9" stroke="#2468d2" fill="none" stroke-width="2.5"/><text x="620" y="102" fill="#2468d2">soak100</text>
+<polyline points="65,197.2 192,193.6 319,192.9 446,137.5 573,106.5" stroke="#c27217" fill="none" stroke-width="2.5"/><text x="620" y="132" fill="#c27217">combined</text>
+<polyline points="65,195.0 192,94.0 319,92.2 446,79.1 573,73.0" stroke="#b92044" fill="none" stroke-width="2.5"/><text x="620" y="162" fill="#b92044">final100</text></g></svg>
