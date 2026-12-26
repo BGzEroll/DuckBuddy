@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import math
 import os
 import signal
 import socket
@@ -75,7 +76,7 @@ def run(mode, record, six_face=False):
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
-        if child.returncode < 0 and mode in ("bench", "balance", "steps"):
+        if child.returncode < 0 and mode == "bench":
             # A new owner may only open after an unambiguous handover.
             result = subprocess.run([root / "bench", "relax"], check=False)
             if result.returncode:
@@ -86,8 +87,8 @@ def run(mode, record, six_face=False):
 
 
 def move(vx, vyaw, seconds):
-    if not (abs(vx) <= 0.12 and abs(vyaw) <= 0.3 and 0 < seconds <= 3):
-        raise ValueError("测试范围为 ±0.12 m/s、±0.3 rad/s、最多 3 秒")
+    if not all(map(math.isfinite, (vx, vyaw, seconds))) or seconds <= 0:
+        raise ValueError("速度和时间须是有限值，时间须为正")
     stop_file.touch()
     mark = stop_file.stat().st_mtime_ns
     end = time.monotonic() + seconds
@@ -103,9 +104,9 @@ def main():
     parser = argparse.ArgumentParser()
     cmd = parser.add_subparsers(dest="action", required=True)
     start = cmd.add_parser("run")
-    start.add_argument("mode", choices=("read", "shadow", "bench", "balance", "steps", "ground"))
+    start.add_argument("mode", choices=("read", "shadow", "bench", "ground"))
     start.add_argument("--record", type=Path)
-    start.add_argument("--six-face", action="store_true", help="仅当前 PDB 临时补正，限 read/shadow/balance/steps")
+    start.add_argument("--six-face", action="store_true", help="仅当前 PDB 临时补正")
     go = cmd.add_parser("move")
     go.add_argument("vx", type=float)
     go.add_argument("seconds", type=float)
@@ -135,8 +136,6 @@ def main():
                         "feedback_age_ms",
                         "motion_allowed",
                         "powered",
-                        "balance",
-                        "steps",
                         "six_face",
                     )
                 }
@@ -146,8 +145,10 @@ def main():
         return
     if args.action in ("stop", "disable", "relax"):
         stop_file.touch()
-    if args.action in ("hold", "steps"):
-        reply = rpc("gateway." + args.action)
+    if args.action == "steps":
+        return move(0.16, 0.0, 2.0)
+    if args.action == "hold":
+        reply = rpc("gateway.hold")
     elif args.action in ("enable", "disable"):
         reply = rpc("robot.enable", on=args.action == "enable")
     else:

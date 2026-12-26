@@ -22,7 +22,7 @@
 +    read_only: bool,
 +    #[arg(long)]
 +    six_face: bool,
-+    #[arg(long, value_parser=["bench","balance","steps","ground"], conflicts_with_all=["fake","read_only"],requires="params")]
++    #[arg(long, value_parser=["bench","ground"], conflicts_with_all=["fake","read_only"],requires="params")]
 +    motion: Option<String>,
 +    #[arg(long, requires = "read_only")]
 +    shadow: bool,
@@ -32,14 +32,12 @@
 +    replay: Option<PathBuf>,
 
      /// Do not load a policy: run the loop and hold the startup pose.
-@@ -872,6 +886,29 @@
+@@ -872,6 +886,27 @@
      }
 
 -    if let Some(Command::Init { duration }) = args.command {
 -        return run_init(&params, duration);
 +    if args.command.is_some()
-+        || (args.six_face && !(args.read_only || matches!(args.motion.as_deref(), Some("balance" | "steps"))))
-+        || (args.motion.as_deref()==Some("steps") && !args.six_face)
 +        || !(args.fake || args.read_only || args.motion.is_some())
 +        || (!args.fake && (params.control.hz != 50 || args.port.is_some()))
 +    {
@@ -53,7 +51,7 @@
 +        return ExitCode::FAILURE;
 +    }
 +    if args.read_only {
-+        monitor::Monitor::install(args.record.clone(), args.shadow, "", args.six_face, args.replay.clone(),None);
++        monitor::Monitor::install(args.record.clone(), args.shadow, args.six_face, args.replay.clone(),None);
 +    } else if let Some(mode) = &args.motion {
 +        let path = params_path.with_file_name("profile.json");
 +        let profile = match std::fs::read(&path).map_err(|e|e.to_string())
@@ -61,7 +59,7 @@
 +            Ok(p)=>p,
 +            Err(e)=>{tracing::error!(%e,"physical calibration required");return ExitCode::FAILURE;}
 +        };
-+        monitor::Monitor::install(args.record.clone(),false,mode,args.six_face,None,Some((profile, mode=="ground")));
++        monitor::Monitor::install(args.record.clone(),false,args.six_face,None,Some((profile, mode=="ground")));
      }
 
 @@ -887,14 +922,6 @@
@@ -201,7 +199,7 @@
 @@ -1258,4 +1241,6 @@
      /// robot do anything, which is the correct state for a robot nobody has asked to move.
      Limp,
-+    /// Holding a supported, near-zero pose until an explicit init or relax.
++    /// Holding a supported pose until an explicit init or relax.
 +    Holding,
      /// Torque is on and the joints are ramping to the home pose. The policy does not drive yet: it
      /// would be stepping from wherever the robot was slumped, which is exactly the lurch the ramp
@@ -231,11 +229,9 @@
 +    };
      let mut ticker = tokio::time::interval(period);
      // `Skip`, not `Burst` and not `Delay`.
-@@ -1700,4 +1696,7 @@
+@@ -1700,4 +1696,5 @@
      }
 
-+    let balance = monitor::SESSION.get().is_some_and(|m| m.balance);
-+    let mut stance = gateway::Stance::default();
 +    let mut late_completions = 0;
      while !state.shutdown.load(Ordering::Relaxed) {
          ticker.tick().await;
@@ -259,26 +255,7 @@
 +                }
                  let n = state.consecutive_errors.fetch_add(1, Ordering::Relaxed) + 1;
                  // One dropped transaction is ordinary on a serial bus; a run of them is not.
-@@ -1743,3 +1761,17 @@
--        let snapshot = intents.snapshot();
-+        let mut snapshot = intents.snapshot();
-+        if let Some(m) = monitor::SESSION.get().filter(|m| m.steps) {
-+            let until = m.step_until.load(Ordering::Acquire);
-+            let now = gateway::now();
-+            if until != 0 {
-+                if snapshot.enabled && was_driving && !safety.fallen() && now < until
-+                    && fresh.as_ref().is_some_and(|s| s.imu.gravity[2] < -0.97)
-+                {
-+                    snapshot.command.twist = [0.16, 0., 0.];
-+                    snapshot.twist_age = Duration::ZERO;
-+                } else {
-+                    m.step_until.store(0, Ordering::Release);
-+                }
-+            }
-+        }
-         let (gated, deadman) = safety.gate(snapshot.command, snapshot.twist_age);
-         let mut limits: Vec<duck_control::safety::Limit> = deadman.into_iter().collect();
-@@ -1750,5 +1762,23 @@
+@@ -1750,5 +1762,22 @@
          // still-set `enabled` flag wins — `request_relax` clears that flag, and reading the request
          // first means the order cannot invert.
 -        match intents.take_power_request() {
@@ -287,9 +264,8 @@
 +            && power_request.is_none() && !snapshot.enabled && bringup == Bringup::Limp
 +            && let Some(s) = fresh.as_ref()
 +        {
-+            if state.battery_refusal().is_some() || !safety.imu_ready()
-+                || s.positions.iter().any(|v| v.abs() > 10_f64.to_radians()) {
-+                tracing::warn!("hold refused: check battery, feedback and jig position");
++            if state.battery_refusal().is_some() || !safety.imu_ready() {
++                tracing::warn!("hold refused: check battery and feedback");
 +            } else {
 +                if let Err(e) = safety.set_torque(true) {
 +                    tracing::error!(%e, "cannot hold pose");
@@ -316,19 +292,6 @@
 +        let mut stages = [0;3];
          let (mut targets, gain, moving, policy_label) = match (driving, sensors.as_ref()) {
              // The limp-fall sequence, before anything else — `driving` is false throughout,
-@@ -2690,4 +2723,11 @@
-                 let step_start = Instant::now();
-+                let mut input = *sensors;
-+                if balance {
-+                    if leg_blend.as_ref().is_some_and(|(_, t)| *t == 0.) {
-+                        stance = gateway::Stance::default();
-+                    }
-+                    if !monitor::SESSION.get().unwrap().six_face { stance.observe(&mut input, dt); }
-+                }
-                 let stepped =
--                    controller.step(sensors, &command, snapshot.pose.active, dt, scale_mult);
-+                    controller.step(&input, &command, snapshot.pose.active, dt, scale_mult);
-                 step_ms = step_start.elapsed().as_secs_f64() * 1e3;
 @@ -2695,4 +2735,9 @@
                      Ok(mut step) => (
                          {
@@ -339,20 +302,6 @@
 +                            }
                              if params.safety.head_band_deg > 0.0 {
                                  band_head(
-@@ -2716,4 +2761,13 @@
-                             }
-+                            if balance {
-+                                let walking = monitor::SESSION.get().unwrap().steps
-+                                    && matches!(step.label, "walk" | "settle");
-+                                if !walking && step.label != "stand" {
-+                                    tracing::error!("unexpected policy in supported balance");
-+                                    return;
-+                                }
-+                                stance.limit(&mut step.targets, &input.positions, walking);
-+                            }
-                             step.targets
-                         },
-                         step.gain,
 @@ -2723,4 +2759,8 @@
                      ),
                      Err(e) => {
@@ -362,18 +311,6 @@
 +                        }
                          tracing::warn!(error = %e, "inference failed; holding");
                          (hold, policy_cfg.gain, false, "held")
-@@ -2742,3 +2818,11 @@
-         state.moving.store(moving, Ordering::Relaxed);
-+        if let Some(m) = monitor::SESSION.get().filter(|m| m.steps) {
-+            if policy_label == "stand" && fresh.as_ref().is_some_and(|s| s.imu.gravity[2] < -0.99)
-+            {
-+                m.standing_ticks.fetch_add(1, Ordering::Release);
-+            } else {
-+                m.standing_ticks.store(0, Ordering::Release);
-+            }
-+        }
-
-         // The theremin: a hand's distance in front of the beak, turned into a note and a
 @@ -2926,5 +2966,5 @@
              last_speech = Some(tick_start);
          }
@@ -461,13 +398,3 @@
          let call = request.as_call();
 
          // Notifications get no reply, per the spec. Continuous intents arrive this way —
-@@ -3891,4 +3976,9 @@
-                 return proto::Response::ok(Some(id), &proto::IntentResult::refused(why));
-             }
-+            if on && !intents.enabled()
-+                && let Some(why) = monitor::home_refusal(state.homed.load(Ordering::Relaxed))
-+            {
-+                return proto::Response::ok(Some(id), &proto::IntentResult::refused(why));
-+            }
-             // Never refused for being down. Start on a robot lying on the floor is exactly
-             // how someone asks it to stand back up, and it brings the robot up and hands it

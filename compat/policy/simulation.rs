@@ -13,10 +13,6 @@ struct Input {
     vx: f64,
     #[serde(default)]
     hold: bool,
-    #[serde(default)]
-    balance: bool,
-    #[serde(default)]
-    steps: bool,
 }
 
 pub fn run(mode: &str, ramp: u32) -> Result<()> {
@@ -29,7 +25,6 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
     let mut last_speed = None;
     let mut last_pos = None;
     let mut start = None;
-    let mut stance = Stance::default();
     let mut out = stdout().lock();
     let decode = |raw: [u16; N]| from_fn(|j| counts_to_rad(raw[j], c.signs[j], c.offsets[j]));
     let mut safety = Safety::new(FakeIo::new().frozen(), SafetyConfig::default());
@@ -42,7 +37,7 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
                 * RAD_PER_SEC_PER_COUNT
         });
         let positions = decode(raw);
-        let mut sensors = Sensors {
+        let sensors = Sensors {
             positions,
             velocities: last_speed.replace(velocity).unwrap_or(velocity),
             imu: ImuData {
@@ -66,9 +61,6 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
             (DEFAULT_POSITION, p.gain, "held")
         } else {
             command.twist[0] += 0.2 * (u.vx - command.twist[0]);
-            if u.balance {
-                stance.observe(&mut sensors, 0.02);
-            }
             let step = controller.step(&sensors, &command, false, 0.02, 1.)?;
             finite(&step)?;
             let a = ((tick as u32 - ramp) as f64 / 40.).min(1.);
@@ -78,13 +70,6 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
                 step.label,
             )
         };
-        if (u.balance || u.steps) && label != "homing" {
-            stance.limit(
-                &mut target,
-                &positions,
-                u.steps && matches!(label, "walk" | "settle"),
-            );
-        }
         target[9] = 0.;
         safety.observe(&sensors, PERIOD);
         safety.apply(target, previous, gain)?;
@@ -94,30 +79,19 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
         } else {
             travel::transition(desired, positions, previous)
         };
-        let mut counts = from_fn(|j| rad_to_counts(bounded[j], c.signs[j], c.offsets[j]));
-        let before = counts;
-        if mode == "full" {
-            unsafe {
-                slew_counts(counts.as_mut_ptr(), prev.as_ptr(), DRIVEN);
-            }
-        }
+        let counts = from_fn(|j| rad_to_counts(bounded[j], c.signs[j], c.offsets[j]));
         last_pos = Some(counts);
         let mut by_id = [0u16; N];
         for j in 0..N {
             by_id[usize::from(c.ids[j] - 10)] = counts[j];
         }
         let limited: [bool; N] = from_fn(|j| (bounded[j] - desired[j]).abs() > 1e-8);
-        let slew: [bool; N] = from_fn(|j| before[j] != counts[j]);
         writeln!(
             out,
             "{}",
-            json!({"goal":by_id,"limited":limited,"slew":slew,"policy":label,
+            json!({"goal":by_id,"limited":limited,"policy":label,
              "kp":c.position_kp.map(|v|kp_for_gain(gain,v))})
         )?;
     }
     Ok(())
-}
-
-unsafe extern "C" {
-    fn slew_counts(pos: *mut u16, previous: *const u16, mask: u16);
 }

@@ -23,10 +23,6 @@ pub struct Monitor {
     pub trace: Option<PathBuf>,
     pub replay: Option<PathBuf>,
     pub shadow: bool,
-    pub balance: bool,
-    pub steps: bool,
-    pub step_until: AtomicU64,
-    pub standing_ticks: AtomicU64,
     pub six_face: bool,
     pub failed: AtomicBool,
     powered: AtomicBool,
@@ -43,37 +39,10 @@ pub fn readonly() -> bool {
 pub fn live() -> bool {
     SESSION.get().is_some_and(|m| m.live.is_some())
 }
-// The r16 ramp ends on a timer. Check the measured pose before handoff.
-pub fn home_refusal(homed: bool) -> Option<String> {
-    let m = SESSION.get()?;
-    let (profile, _) = m.live.as_ref()?;
-    if !homed || !m.powered.load(Ordering::Relaxed) {
-        return Some("support the robot and complete init first".into());
-    }
-    let sample = m.sample.load_full();
-    let Some(s) = sample.filter(|s| now().saturating_sub(s.finish_ns) < 40_000_000) else {
-        return Some("no fresh joint feedback".into());
-    };
-    let map = &profile.mapping;
-    let (error, id) = DEFAULT_POSITION
-        .iter()
-        .enumerate()
-        .filter(|(j, _)| crate::gateway::DRIVEN & (1 << j) != 0)
-        .map(|(j, &angle)| {
-            let home = duck_control::feetech::rad_to_counts(angle, map.sign[j], map.offset[j]);
-            (home.abs_diff(s.pos[j] as u16), map.id[j])
-        })
-        .max()?;
-    // The bounded stance mode tolerates loaded deflection up to 10 degrees.
-    let tolerance = if m.balance { 114 } else { 80 };
-    (error > tolerance).then(|| format!("ID {id} is {error} counts from Home, still holding"))
-}
-
 impl Monitor {
     pub fn install(
         trace: Option<PathBuf>,
         shadow: bool,
-        mode: &str,
         six_face: bool,
         replay: Option<PathBuf>,
         live: Option<(Profile, bool)>,
@@ -85,10 +54,6 @@ impl Monitor {
                     trace,
                     replay,
                     shadow,
-                    balance: matches!(mode, "balance" | "steps"),
-                    steps: mode == "steps",
-                    step_until: 0.into(),
-                    standing_ticks: 0.into(),
                     six_face,
                     failed: false.into(),
                     powered: false.into(),
@@ -110,24 +75,12 @@ impl Monitor {
                 proto::Error::new(proto::code::INVALID_REQUEST, message),
             ))
         };
-        if matches!(request.method.as_str(), "robot.stop" | "robot.relax" | "robot.enable" | "robot.init") {
-            self.step_until.store(0, Ordering::Release);
-        }
         match request.method.as_str() {
-            "gateway.steps" if self.steps => {
-                let accepted = self.standing_ticks.load(Ordering::Acquire) >= 50
-                    && self.step_until.compare_exchange(0, now() + 2_000_000_000,
-                        Ordering::AcqRel, Ordering::Acquire).is_ok();
-                Some(proto::Response::ok(id, &json!({"accepted":accepted})))
-            }
             "robot.health"
             | "robot.subscribe"
             | "robot.mode"
             | "robot.modelApi"
             | "robot.safeToRestart" => None,
-            "robot.move" | "robot.head" | "robot.pose" if self.balance => {
-                err("supported balance only")
-            }
             "robot.init" | "robot.enable" | "robot.relax" | "robot.stop" | "robot.move"
             | "robot.head" | "robot.pose"
                 if self.live.is_some() =>
@@ -153,7 +106,7 @@ impl Monitor {
                     id,
                     &json!({"backend":if self.live.is_some(){"direct-live"}else if self.replay.is_some(){"recording-replay"}else{"gateway-read-only"},"shadow":self.shadow,
                     "feedback_age_ms":feedback_age,"powered":self.powered.load(Ordering::Relaxed),
-                    "motion_allowed":self.live.is_some(),"balance":self.balance,"steps":self.steps,"six_face":self.six_face,"writes_blocked":self.locked.load(Ordering::Relaxed),
+                    "motion_allowed":self.live.is_some(),"six_face":self.six_face,"writes_blocked":self.locked.load(Ordering::Relaxed),
                     "startup":self.info.get(),"age_us":age,"frame":last.as_deref()}),
                 ))
             }

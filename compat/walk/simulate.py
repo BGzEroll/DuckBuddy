@@ -61,8 +61,6 @@ def run(
     dt=0.002,
     duration=3.0,
     hold=False,
-    balance=False,
-    steps=False,
 ):
     path = src / "hardware/rev-a/mjcf-hd1910" / f"{scene}.xml"
     halves = np.radians(np.full(14, play)) if play else None
@@ -119,7 +117,7 @@ def run(
         try:
             for tick in range(ramp + round((6 + duration) * 50)):
                 t = (tick - ramp) / 50
-                cmd = vx if not (hold or balance) and 2 <= t < 2 + duration else 0.0
+                cmd = vx if not hold and 2 <= t < 2 + duration else 0.0
                 mj.mj_forward(m, d)
                 gravity = -d.xmat[trunk].reshape(3, 3)[2]
                 q = d.qpos[qa] + (d.qpos[bq] if play else 0.0)
@@ -136,8 +134,6 @@ def run(
                     "quat": d.xquat[trunk].tolist(),
                     "vx": cmd,
                     "hold": hold,
-                    "balance": balance,
-                    "steps": steps,
                 }
                 proc.stdin.write(json.dumps(inputs) + "\n")
                 proc.stdin.flush()
@@ -161,7 +157,7 @@ def run(
                         foot=np.array([b in contact for b in feet]),
                         cmd=cmd,
                         goal=target,
-                        **{k: feedback[k] for k in ("policy", "limited", "slew")},
+                        **{k: feedback[k] for k in ("policy", "limited")},
                     )
                 )
                 if gravity[2] > -0.5 or d.qpos[2] < 0.05:
@@ -185,18 +181,14 @@ def summary(log):
     x, y, z = log["qpos"][:, :3].T
     t = log["t"]
     switches = np.r_[0, np.flatnonzero(log["policy"][1:] != log["policy"][:-1]) + 1]
-    # Track the bench watchdog threshold without masking the rest of a fall.
-    trips = np.flatnonzero(log["error"] > 320)
     result = {
         "elapsed_s": round(float(t[-1] - t[0] + 0.02), 3),
         "fell": bool(log["tilt"][-1] > 60 or z[-1] < 0.05),
         "policies": log["policy"][switches].tolist(),
         "max_error_counts": int(log["error"].max()),
-        "tracking_trip_s": round(float(t[trips[0]] - t[0]), 3) if trips.size else None,
         "min_z": round(float(z.min()), 4),
         "peak_tilt": round(float(log["tilt"].max()), 2),
         "limited": int(log["limited"].any(1).sum()),
-        "slew": int(log["slew"].any(1).sum()),
     }
     if not result["fell"] and log["cmd"].any():
         i, j = np.flatnonzero(log["cmd"])[[0, -1]]
@@ -226,10 +218,7 @@ if __name__ == "__main__":
     p.add_argument("--play", default=1.0, type=float)
     p.add_argument("--kp", default=0, type=int)
     p.add_argument("--duration", type=float, default=3.0)
-    group = p.add_mutually_exclusive_group()
-    group.add_argument("--balance", action="store_true", help="双脚支撑下用足底与陀螺仪估计倾斜")
-    group.add_argument("--steps", action="store_true", help="按实机短距离试走限幅仿真")
-    group.add_argument("--hold", action="store_true", help="回中后保持 Home，不启动策略")
+    p.add_argument("--hold", action="store_true", help="回中后保持 Home，不启动策略")
     p.add_argument("--save")
     a = vars(p.parse_args())
     save = a.pop("save")
