@@ -10,6 +10,7 @@ enum instruction : uint8_t {
   write_op = 3,
   reg_write_op = 4,
   action_op = 5,
+  center_op = 0x0b,
   sync_read_op = 0x82,
   sync_write_op = 0x83
 };
@@ -47,6 +48,11 @@ struct frame {
     bytes[6] = address;
     memcpy(bytes + 7, data, n);
     return build(id, deferred ? reg_write_op : write_op, n + 1);
+  }
+  bool center(uint8_t id) {
+    bytes[6] = 0;
+    bytes[7] = 8;
+    return build(id, center_op, 2);
   }
   bool action(uint8_t id) { return build(id, action_op, 0); }
   bool sync_read(const uint8_t *ids, unsigned n, unsigned address,

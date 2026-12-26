@@ -193,7 +193,9 @@ bool serial_bus::send(const servo::frame &f) {
     return false;
   if (f.bytes[5] == servo::sync_write_op)
     return exchange(f.bytes, f.size, 0, 10, false) && complete();
-  if (f.bytes[5] != servo::write_op || !exchange(f.bytes, f.size, 6, 60, false))
+  if ((f.bytes[5] != servo::write_op && f.bytes[5] != servo::center_op) ||
+      !exchange(f.bytes, f.size, 6, f.bytes[5] == servo::center_op ? 100 : 60,
+                false))
     return false;
   if (parse_servo(rx, f.bytes[3], 0) < 0)
     return failure("write frame/checksum");

@@ -7,6 +7,13 @@ static inline bool servo_id(unsigned int id)
 	return id >= 10 && id <= 24;
 }
 
+#ifdef PDB_JIG
+/* Temporary jig build. No torque, goals, gain or direct offset writes. */
+static inline bool servo_ram(unsigned int addr, unsigned int width, const unsigned char *p)
+{
+	return addr == 55 && width == 1 && p[0] <= 1;
+}
+#else
 /* HD-1910 RAM only. Never send a position without current and speed. */
 static inline bool servo_ram(unsigned int addr, unsigned int width, const unsigned char *p)
 {
@@ -21,6 +28,8 @@ static inline bool servo_ram(unsigned int addr, unsigned int width, const unsign
 	}
 	return false;
 }
+
+#endif
 
 static inline bool allow_frame(const unsigned char *p, unsigned int size, bool motion)
 {
@@ -40,6 +49,12 @@ static inline bool allow_frame(const unsigned char *p, unsigned int size, bool m
 		sum += p[i];
 	if ((sum & 255) != 255 || p[3] + 4U != n)
 		return false;
+#ifdef PDB_JIG
+	if (p[2] == 254 && p[4] == 0x83)
+		return false;
+	if (p[4] == 0x0b)
+		return motion && servo_id(p[2]) && n == 8 && p[5] == 0 && p[6] == 8;
+#endif
 	if (servo_id(p[2]))
 		return (p[4] == 1 && n == 6) ||
 		       (p[4] == 2 && n == 8 && p[6] && p[5] + p[6] <= 71) ||
