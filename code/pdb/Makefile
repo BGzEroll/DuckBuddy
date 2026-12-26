@@ -39,3 +39,11 @@ swd-factory swd-rescue: build/factory.bin
 
 clean:
 	test ! -d build || rm -r build
+
+.PHONY: rescue
+rescue: build/rescue.bin
+
+build/rescue.elf: ../maintenance/rescue.cpp ../maintenance/ram.ld $(DEPS)
+	arm-none-eabi-g++ $(FLAGS) -I$(INCLUDE) $< --specs=nano.specs -nostartfiles \
+	    -T../maintenance/ram.ld -Wl,--gc-sections,-Map=build/rescue.map -o $@
+	arm-none-eabi-size $@

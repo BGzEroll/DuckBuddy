@@ -15,18 +15,16 @@
 #include <linux/serial_reg.h>
 
 #include <linux/delay.h>
-#include "rt_core.h"
+#include "allow.h"
 #define UART7 0x07080000
 #define USR 0x7c
 #define HALT 0xa4
 #define MAX_FRAME 288
 #define RX_COUNT 0x84
 
-static bool offload;
-module_param(offload, bool, 0444);
-static bool rx_dma;
+static bool rx_dma = true;
 module_param(rx_dma, bool, 0444);
-MODULE_PARM_DESC(rx_dma, "experimental variable-length A733 BMODE receive ring");
+MODULE_PARM_DESC(rx_dma, "variable-length A733 BMODE receive ring");
 static bool measure;
 module_param(measure, bool, 0644);
 
@@ -43,14 +41,14 @@ struct port {
 	atomic_t opened;
 	atomic_t active;
 	u64 sent;
-	u32 overruns, errors, interrupts;
+	u32 overruns, errors, interrupts, dropped, dma_errors;
 	int irq;
 	struct dma_chan *in;
 	struct hrtimer rx_timer;
 	dma_cookie_t cookie;
 	dma_addr_t ring_addr;
 	u8 *ring;
-	u64 rx_until;
+	u64 rx_bytes;
 	unsigned int tail;
 	bool rx_fault;
 };
@@ -96,7 +94,8 @@ static irqreturn_t receive(int irq, void *arg)
 	while (n--) {
 		u8 x = readl(b);
 		if (!kfifo_put(&p->rx, x))
-			p->overruns++;
+			p->dropped++;
+		p->rx_bytes++;
 	}
 	if (cause != UART_IIR_RDI)
 		wake_up_interruptible(&p->wait);
@@ -119,14 +118,15 @@ static ssize_t send(struct file *f, const char __user *src, size_t len, loff_t *
 		return -EMSGSIZE;
 	if (atomic_xchg(&p->active, 1))
 		return -EBUSY;
-	if (rx_dma) {
-		hrtimer_cancel(&p->rx_timer);
-		ret = -EIO;
-		if (READ_ONCE(p->rx_fault))
-			goto fail;
-	}
+	ret = -EIO;
+	if (READ_ONCE(p->rx_fault) || !kfifo_is_empty(&p->rx))
+		goto fail;
 	ret = -EFAULT;
 	if (copy_from_user(p->buf, src, len))
+		goto fail;
+	ret = -EIO;
+	ret = -EPERM;
+	if (!tx_allowed(p->buf, len))
 		goto fail;
 	ret = -EIO;
 	desc = dmaengine_prep_slave_single(p->tx, p->addr, len, DMA_MEM_TO_DEV,
@@ -137,10 +137,6 @@ static ssize_t send(struct file *f, const char __user *src, size_t len, loff_t *
 	desc->callback_param = p;
 	if (dma_submit_error(dmaengine_submit(desc)))
 		goto fail;
-	if (rx_dma) {
-		p->rx_until = ktime_get_ns() + 65000000;
-		hrtimer_start(&p->rx_timer, ns_to_ktime(200000), HRTIMER_MODE_REL);
-	}
 	dma_async_issue_pending(p->tx);
 	if (measure) {
 		WRITE_ONCE(p->sent, 0);
@@ -191,6 +187,8 @@ static int acquire(struct inode *i, struct file *f)
 		ret = start_rx_dma(p);
 		if (ret)
 			atomic_set(&p->opened, 0);
+		else
+			hrtimer_start(&p->rx_timer, ns_to_ktime(100000), HRTIMER_MODE_REL);
 		return ret;
 	}
 	writel(0x77, p->base + 4 * UART_FCR); // RX 1/4, TX 1/2, reset FIFO
@@ -218,10 +216,13 @@ static int release(struct inode *i, struct file *f)
 static long stats(struct file *f, unsigned int cmd, unsigned long arg)
 {
 	struct port *p = f->private_data;
-	u64 data[] = { p->sent, p->interrupts, p->overruns, p->errors };
+	u64 data[] = { p->sent, p->interrupts, p->overruns, p->errors,
+		       p->dropped, p->dma_errors, p->rx_bytes, rx_dma };
+	if (cmd == _IOR('P', 8, u64[8]))
+		return copy_to_user((void __user *)arg, data, sizeof(data)) ? -EFAULT : 0;
 	if (cmd != _IOR('P', 7, u64[4]))
 		return -ENOTTY;
-	return copy_to_user((void __user *)arg, data, sizeof(data)) ? -EFAULT : 0;
+	return copy_to_user((void __user *)arg, data, 4 * sizeof(u64)) ? -EFAULT : 0;
 }
 static const struct file_operations ops = {
 	.owner = THIS_MODULE, .open = acquire, .release = release,
@@ -262,7 +263,7 @@ static int probe(struct platform_device *pdev)
 	clk = devm_clk_get_enabled(d, NULL);
 	if (IS_ERR(clk))
 		return PTR_ERR(clk);
-	if (clk_get_rate(clk) != 16666667)
+	if (clk_get_rate(clk) != 24000000)
 		return -EINVAL;
 	rst = devm_reset_control_get_exclusive(d, NULL);
 	if (IS_ERR(rst))
@@ -273,19 +274,22 @@ static int probe(struct platform_device *pdev)
 	writel(0, p->base + 4 * UART_IER);
 	writel(3, p->base + HALT);
 	writel(0x83, p->base + 4 * UART_LCR);
-	writel(1, p->base);
+	writel(3, p->base);
 	writel(0, p->base + 4);
 	writel(7, p->base + HALT);
 	err = readl_poll_timeout(p->base + HALT, val, !(val & 4), 1, 50000);
 	if (err)
 		return err;
+	val = readl(p->base) | (readl(p->base + 4) << 8);
+	if (val != 3)
+		return -EIO;
+	dev_info(d, "clock=%lu divisor=%u baud=%lu rx_dma=%u\n",
+		 clk_get_rate(clk), val, clk_get_rate(clk) / (16 * val), rx_dma);
 	writel(3, p->base + 4 * UART_LCR);
 	writel(2, p->base + HALT);
 	writel(3, p->base + 4 * UART_MCR);
 	writel(0x77, p->base + 4 * UART_FCR);
 	platform_set_drvdata(pdev, p);
-	if (offload)
-		return rt_probe(pdev);
 	p->tx = dma_request_chan(d, "tx");
 	if (IS_ERR(p->tx))
 		return PTR_ERR(p->tx);
@@ -321,10 +325,7 @@ static int probe(struct platform_device *pdev)
 static void remove_port(struct platform_device *pdev)
 {
 	struct port *p = platform_get_drvdata(pdev);
-	if (offload)
-		misc_deregister(&((struct rt_port *)p)->dev);
-	else
-		misc_deregister(&p->dev);
+	misc_deregister(&p->dev);
 }
 static struct platform_driver pdb_driver = {
 	.probe = probe, .remove_new = remove_port,

@@ -1,14 +1,13 @@
-CXXFLAGS = -O3 -flto -std=c++17 -Wall -Wextra -Iio
-HEADERS = $(wildcard io/*.h ../protocol/*.h)
-IO = io/uart.cpp io/pdb.cpp
-
+CXXFLAGS = -O3 -flto -std=c++17 -Wall -Wextra -Werror -Iio
+HEADERS = io/direct.h ../protocol/direct.h ../protocol/snapshot.h ../protocol/imu.h driver/allow.h ../protocol/layout.h
+OUT ?= tools/build
 .PHONY: all
-all: tools/build/test-io tools/build/async-io
+all: $(OUT)/libpdb.so $(OUT)/bench
 
-tools/build/test-io: $(IO) tools/test-io.cpp $(HEADERS) Makefile
+$(OUT)/libpdb.so: io/direct.cpp io/maint.cpp $(HEADERS) Makefile
+	mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -shared -fPIC $(filter %.cpp,$^) -o $@
+
+$(OUT)/bench: io/direct.cpp tools/bench.cpp $(HEADERS) Makefile
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $@
-
-tools/build/async-io: e902/loader.cpp $(IO) io/periodic.cpp tools/async-io.cpp e902/*.h $(HEADERS) Makefile
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -pthread $(filter %.cpp,$^) -o $@

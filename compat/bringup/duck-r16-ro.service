@@ -5,6 +5,6 @@ ConditionPathExists=!/run/duckbuddy-enable-motion
 WorkingDirectory=%h/r16-ro
 ExecStart=%h/r16-ro/start.sh
 Restart=no
-RuntimeMaxSec=12min
+RuntimeMaxSec=40min
 TimeoutStopSec=10s
 NoNewPrivileges=yes

@@ -19,8 +19,10 @@ static enum hrtimer_restart rx_tick(struct hrtimer *timer)
 	unsigned int n, copied, status;
 
 	if (dmaengine_tx_status(p->in, p->cookie, &state) != DMA_IN_PROGRESS ||
-	    state.residue > PDB_RING)
+	    state.residue > PDB_RING) {
+		p->dma_errors++;
 		goto lost;
+	}
 	status = readl(p->base + 4 * UART_LSR);
 	if (status & UART_LSR_OE) {
 		p->overruns++;
@@ -40,15 +42,14 @@ static enum hrtimer_restart rx_tick(struct hrtimer *timer)
 		copied += kfifo_in(&p->rx, p->ring, window.second);
 		if (copied != n)
 			goto overflow;
+		p->rx_bytes += n;
 		p->tail = (p->tail + n) % PDB_RING;
 		wake_up_interruptible(&p->wait);
 	}
-	if (ktime_get_ns() >= p->rx_until)
-		return HRTIMER_NORESTART;
-	hrtimer_forward_now(timer, ns_to_ktime(200000));
+	hrtimer_forward_now(timer, ns_to_ktime(100000));
 	return HRTIMER_RESTART;
 overflow:
-	p->overruns++;
+	p->dropped += n;
 lost:
 	WRITE_ONCE(p->rx_fault, true);
 	wake_up_interruptible(&p->wait);

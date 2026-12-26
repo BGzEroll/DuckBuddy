@@ -99,6 +99,8 @@ pub struct Sample {
     pub status: [u8; N],
     pub queued: [u8; N],
     pub moving: [u8; N],
+    #[serde(default)]
+    pub direct: bool,
 }
 
 type Handle = *mut c_void;
@@ -221,16 +223,18 @@ impl GatewayIo {
             }
         }
         let last = s.fast[N - 1];
+        let start = if s.direct { (s.start_ns / 1000) as u32 } else { s.granted };
+        let snapshot = if s.direct { s.granted } else { last };
         if s.updated != ALL
             || s.written != 0
             || s.finish_ns <= s.start_ns
-            || s.fast.iter().any(|&v| v.wrapping_sub(s.granted) > 15000)
+            || s.fast.iter().any(|&v| v.wrapping_sub(start) > 15000)
             || s.slow
                 .iter()
                 .any(|&v| (last.wrapping_sub(v) as i32).unsigned_abs() > 100000)
             || s.published
                 .iter()
-                .any(|&v| (last.wrapping_sub(v) as i32).unsigned_abs() > 6000)
+                .any(|&v| (snapshot.wrapping_sub(v) as i32).unsigned_abs() > 6000)
             || !s.dt.iter().all(|x| *x > 0. && *x < 0.01)
             || !(20.0..24.0).contains(&s.tick_us)
             || s.bias.iter().any(|x| !x.is_finite())

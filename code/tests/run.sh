@@ -1,0 +1,10 @@
+#!/bin/bash
+set -eu
+root=$(cd "$(dirname "$0")/../.." && pwd)
+make -C "$root/code/pdb" -j4 all rescue
+mkdir -p "$root/build/direct/tests"
+cd "$root/build/direct/tests"
+g++ -O2 -Wall -Werror -fsanitize=address,undefined "$root/code/tests/flash.cpp" -o flash
+./flash "$root/code/pdb/build/factory.bin"
+g++ -O2 -Wall -Werror "$root/code/tests/pty.cpp" "$root/code/orangepi/io/direct.cpp" -Wl,--wrap=ioctl -o pty
+timeout 20 python3 -u "$root/code/tests/test.py"

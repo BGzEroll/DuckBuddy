@@ -2,11 +2,7 @@
 /plugin/;
 
 // Orange Pi Zero 3W, A733, Orange Pi 6.6 sun60iw2 BSP.
-// CLK_R_APBS1 = 2, CLK_PLL_PERI0_200M = 9. R_TWI shares this parent.
 &uart7 {
     status = "okay";
-    assigned-clocks = <&r_ccu 2>;
-    assigned-clock-parents = <&ccu 9>;
-    assigned-clock-rates = <16666667>;
     dma-names = "tx", "fake_rx";
 };

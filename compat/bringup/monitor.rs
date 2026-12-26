@@ -180,7 +180,7 @@ impl Reader {
         let mut mismatch = Vec::new();
         for (i, r) in regs.iter().enumerate() {
             if r[3..5] != [10, 31]
-                || r[6] != 0
+                || (if io.board.is_some() { r[6] != 1 } else { r[6] > 1 })
                 || r[33] != 0
                 || r[9..13] != [0, 0, 255, 15]
                 || r[40] != 0
