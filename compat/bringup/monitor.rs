@@ -11,11 +11,20 @@ use std::{
 };
 
 pub static SESSION: OnceLock<Monitor> = OnceLock::new();
+#[derive(serde::Deserialize)]
+pub struct Profile {
+    state: String,
+    source: String,
+    mapping: crate::gateway::Map,
+    physical_limits: [[f64; 2]; 15],
+}
 pub struct Monitor {
+    pub live: Option<(Profile, bool)>,
     pub trace: Option<PathBuf>,
     pub replay: Option<PathBuf>,
     pub shadow: bool,
     pub failed: AtomicBool,
+    powered: AtomicBool,
     pub locked: AtomicU64,
     pub info: OnceLock<Value>,
     sample: ArcSwapOption<Sample>,
@@ -23,17 +32,27 @@ pub struct Monitor {
     command: ArcSwapOption<(Instant, PolicyCommand)>,
 }
 pub fn readonly() -> bool {
-    SESSION.get().is_some()
+    SESSION.get().is_some_and(|m| m.live.is_none())
+}
+pub fn live() -> bool {
+    SESSION.get().is_some_and(|m| m.live.is_some())
 }
 impl Monitor {
-    pub fn install(trace: Option<PathBuf>, shadow: bool, replay: Option<PathBuf>) {
+    pub fn install(
+        trace: Option<PathBuf>,
+        shadow: bool,
+        replay: Option<PathBuf>,
+        live: Option<(Profile, bool)>,
+    ) {
         assert!(
             SESSION
                 .set(Self {
+                    live,
                     trace,
                     replay,
                     shadow,
                     failed: false.into(),
+                    powered: false.into(),
                     locked: 0.into(),
                     info: OnceLock::new(),
                     sample: ArcSwapOption::empty(),
@@ -57,7 +76,18 @@ impl Monitor {
             | "robot.mode"
             | "robot.modelApi"
             | "robot.safeToRestart" => None,
+            "robot.init" | "robot.enable" | "robot.relax" | "robot.stop" | "robot.move"
+            | "robot.head" | "robot.pose"
+                if self.live.is_some() =>
+            {
+                None
+            }
             "gateway.status" => {
+                let feedback_age = self
+                    .sample
+                    .load()
+                    .as_ref()
+                    .map_or(u64::MAX, |s| now().saturating_sub(s.finish_ns) / 1_000_000);
                 let last = self.last.load();
                 let age = last
                     .as_ref()
@@ -65,8 +95,9 @@ impl Monitor {
                     .map(|t| now().saturating_sub(t) / 1000);
                 Some(proto::Response::ok(
                     id,
-                    &json!({"backend":if self.replay.is_some(){"recording-replay"}else{"gateway-read-only"},"shadow":self.shadow,
-                    "motion_allowed":false,"writes_blocked":self.locked.load(Ordering::Relaxed),
+                    &json!({"backend":if self.live.is_some(){"direct-live"}else if self.replay.is_some(){"recording-replay"}else{"gateway-read-only"},"shadow":self.shadow,
+                    "feedback_age_ms":feedback_age,"powered":self.powered.load(Ordering::Relaxed),
+                    "motion_allowed":self.live.is_some(),"writes_blocked":self.locked.load(Ordering::Relaxed),
                     "startup":self.info.get(),"age_us":age,"frame":last.as_deref()}),
                 ))
             }
@@ -163,10 +194,29 @@ impl Reader {
             }
             None
         } else {
-            Some(Board::open(&c.ids, &mut regs)?)
+            let mut board = Board::open(&c.ids, &mut regs)?;
+            board.sample_on_tick();
+            Some(board)
         };
-        let io = GatewayIo::new(c, board);
+        let mut io = GatewayIo::new(c, board);
         Self::check_registers(&io, &regs)?;
+        if let Some((p, ground)) = &SESSION.get().unwrap().live {
+            let expected = p.mapping.config()?;
+            io.config.limp[9] = true;
+            if p.state != "verified"
+                || p.source != "physical"
+                || expected != io.config
+                || expected.position_kd != 0
+                || regs
+                    .iter()
+                    .any(|r| r[8] != 1 || r[48..50] != 1000u16.to_le_bytes())
+            {
+                return Err(IoError::Bus(
+                    "profile not verified or does not match RAM/config".into(),
+                ));
+            }
+            io.live(p.physical_limits, *ground)?;
+        }
         Ok(Self {
             io,
             good: false,
@@ -180,7 +230,11 @@ impl Reader {
         let mut mismatch = Vec::new();
         for (i, r) in regs.iter().enumerate() {
             if r[3..5] != [10, 31]
-                || (if io.board.is_some() { r[6] != 1 } else { r[6] > 1 })
+                || (if io.board.is_some() {
+                    r[6] != 1
+                } else {
+                    r[6] > 1
+                })
                 || r[33] != 0
                 || r[9..13] != [0, 0, 255, 15]
                 || r[40] != 0
@@ -215,7 +269,7 @@ impl Reader {
 impl Drop for Reader {
     fn drop(&mut self) {
         let m = SESSION.get().unwrap();
-        if self.io.board.is_some() && self.good && !m.failed.load(Ordering::Relaxed) {
+        if self.io.board.is_some() && (live() || (self.good && !m.failed.load(Ordering::Relaxed))) {
             match self.io.board.take().unwrap().finish() {
                 Ok(()) => tracing::info!("final torque check: all 15 off"),
                 Err(e) => {
@@ -263,10 +317,15 @@ impl RobotIo for Reader {
         self.io.set_gain(g)
     }
     fn set_torque(&mut self, t: bool) -> IoResult<()> {
-        self.io.set_torque(t)
+        self.io
+            .set_torque(t)
+            .inspect(|_| SESSION.get().unwrap().powered.store(t, Ordering::Relaxed))
+            .inspect_err(|_| SESSION.get().unwrap().failed.store(true, Ordering::Relaxed))
     }
     fn set_limp(&mut self, l: [bool; 15]) -> IoResult<()> {
-        self.io.set_limp(l)
+        self.io
+            .set_limp(l)
+            .inspect_err(|_| SESSION.get().unwrap().failed.store(true, Ordering::Relaxed))
     }
     fn write(&mut self, t: &JointTargets) -> IoResult<()> {
         self.io.write(t)
@@ -293,6 +352,21 @@ impl Trace {
             sink: Safety::new(FakeIo::new().frozen(), Default::default()),
             held,
         })
+    }
+    pub fn timing(&mut self, stage: [u64; 3], write: u64, policy: &str) -> std::io::Result<()> {
+        let Some(log) = &mut self.log else {
+            return Ok(());
+        };
+        let s = SESSION.get().unwrap().sample.load_full().unwrap();
+        let end = now();
+        writeln!(
+            log,
+            "{}",
+            json!({"start":s.start_ns,"servo":s.servo_done_ns,"imu":s.finish_ns,
+            "age_us":s.published.map(|v|s.granted.wrapping_sub(v)), "stage":stage,
+            "write":write,"end":end,"policy":policy,"pos":s.pos,"current":s.current,"target":s.target})
+        )?;
+        Ok(())
     }
     pub fn tick(
         &mut self,

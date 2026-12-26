@@ -15,3 +15,33 @@ python3 compat/walk/calibrate.py --listen "$LAN_IP" ssh "$BOARD" ./r16-walk/capt
 ```
 
 每轴依次记录机械零位、图示正向和反向的安全行程。嘴单独合拢和张开。不要硬顶。左右按机器人自身方向，参考图来自作者 joint_align。按下记录才采集，关节各取 6 帧，姿态每次 5 秒。结果在 build/walk/manual.json 和 imu-*.json，跨圈必须复核。记录不自动生效，不会写入 EEPROM。Ctrl+C 结束后检查 capture exit 0，再切换到其他工具。
+
+## 控制入口
+
+从根目录执行 `compat/policy/prepare.sh`、`compat/bringup/prepare.sh`、`compat/bringup/build.sh`、`compat/walk/build.sh`。按 [UART7 安装说明](../../docs/ORANGEPI.md) 使用本分支的模块。板端独立目录放入以下文件。
+
+- build/bring/aarch64-unknown-linux-gnu/robotd 和 build/walk 下的 bench、capture
+- 本目录的 walk.py、bringup 的 calibration_store.py 与 stage 生成的 model.json
+- policy 的 mapping.toml、models.sha256、原版 walk-hd1910.toml 和 policies 目录
+
+首次执行 `python3 calibration_store.py init` 仅生成候选配置。保留原服务禁用状态。控制使用独立的 control.sock。只允许同时启动一个进程。用 `./walk.py run read` 看反馈，`./walk.py run shadow` 执行只读推理。可加 `--record /tmp/一次性文件名`，用 timing.py 分析。默认不记录。Ctrl+C 结束。
+
+### 实机测试条件
+
+须先完成现场逐轴测量及姿态确认。用 calibration_store 的 draft、verify 同步映射和实测限位。不得把候选值或模拟记录作为物理标定。机械行程应包含 Home，且软件偏移后不能跨圈。原版 0.65 mA/count 与资料有分歧，控制出口只接受 1–200 计数。使用前核实适用的比例与限流。原始配置产生 2000 计数，会被拒绝。
+
+现场确认固定、无干涉、供电和急停后，先在支撑状态逐台用 `./bench nudge ID DELTA LOWER UPPER CURRENT_COUNTS` 验证。参数均用原始计数，DELTA 带方向，绝对值最多 36。以测得的安全范围约束位置。只给选定 ID 写临时增益、目标与扭矩，重新采集当前位置后先写同位置六字节目标，再确认上力。1.2 秒内平滑往返并卸力，核对全部扭矩。
+
+通过单关节验证后，显式运行 `./walk.py run bench`。首次下地前另行确认支撑、断电和场地，才可使用 `./walk.py run ground`。启动不会上力。另一个终端按阶段操作。
+
+|命令|效果|
+|---|---|
+|./walk.py status|检查反馈年龄、控制状态和电池。等 2S 识别与 IMU 就绪|
+|./walk.py init|按原作者状态机上力并回 Home，坐姿可能启动起身策略|
+|./walk.py enable|启用策略，从卸力状态也会触发上力。嘴保持卸力|
+|./walk.py move 0.08 0.5|申请 0.5 秒短距离前进，然后清零速度。需已启用策略|
+|./walk.py stop|停止速度指令，保留站立策略|
+|./walk.py disable|关闭策略，按作者逻辑回 Home，仍有扭矩|
+|./walk.py relax|托稳后才卸力|
+
+台架模式正常退出会尝试卸力，地面退出保留最后目标，必须托稳并确认卸力后再退出。若守护程序发现控制线程停更，会终止进程，不自动重启。台架子进程被信号杀死时，仅在交接确定后尝试独立卸力。完全失联、事务未知或整机进程同时被杀时无法保证软件卸力。现场立即支撑并断电。不要删除事务文件。无其他持有者且交接正常时，托稳后可单独运行 `./bench relax`，以退出码 0 确认扭矩回读。

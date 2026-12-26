@@ -1,4 +1,5 @@
 #include "../../code/orangepi/io/periodic.h"
+#include "../walk/drive.h"
 #include <cerrno>
 #include <cstdlib>
 #include <memory>
@@ -18,11 +19,24 @@ struct Sample {
   uint8_t voltage[maximum], temp[maximum], status[maximum], queued[maximum],
       moving[maximum];
   bool direct;
+  uint64_t servo_done_ns;
 };
 
 struct Reader {
   direct::hardware hw;
   direct::periodic periodic{hw};
+  direct::drive motors{hw};
+  bool ground = false;
+  bool just_armed = false;
+  bool synchronous = false;
+  bool finish() {
+    periodic.stop();
+    if (motors.active && ground) {
+      fprintf(stderr, "ground hold: support robot before explicit release!\n");
+      return false;
+    }
+    return motors.release(motors.active) && hw.finish();
+  }
   direct::observation observation{};
   unsigned delivered = 0;
   direct::cycle_plan plan{};
@@ -35,10 +49,19 @@ struct Reader {
     return hw.open(ids, regs) ? 0 : -EIO;
   }
   int next(Sample &v) {
-    if (!delivered)
-      periodic.start(plan);
-    if (!periodic.wait(observation))
-      return -EIO;
+    // At 50 Hz robotd owns the entire 20 ms transaction.
+    if (synchronous) {
+      ++observation.tick;
+      if (!hw.sample(observation, {}) || !motors.feedback(observation))
+        return -EIO;
+      observation.scheduled = observation.start;
+      just_armed = false;
+    } else {
+      if (!delivered)
+        periodic.start(plan);
+      if (!periodic.wait(observation))
+        return -EIO;
+    }
     auto &o = observation;
     auto &s = o.imu;
     if (o.transmitted || direct::now() - o.finish > 20000000)
@@ -46,6 +69,7 @@ struct Reader {
     v = {};
     v.start_ns = o.start;
     v.finish_ns = o.finish;
+    v.servo_done_ns = o.servo_done;
     v.tick = o.tick;
     v.seq = ++delivered;
     v.request = o.sequence;
@@ -103,11 +127,47 @@ int ro_open_v1(Reader **out, const uint8_t *ids, uint8_t *regs, unsigned size) {
   return 0;
 }
 
+void sample_on_tick(Reader *r) { r->synchronous = r->plan.hz == 50; }
 int ro_seed_v1(Reader *r, Sample *v) { return r->next(*v); }
 int ro_next_v1(Reader *r, Sample *v, int) { return r->next(*v); }
-int ro_finish_v1(Reader *r) {
-  r->periodic.stop();
-  return r->hw.finish() ? 0 : -EIO;
+int ro_finish_v1(Reader *r) { return r->finish() ? 0 : -EIO; }
+int live_mode(Reader *r, uint16_t limit, bool ground) {
+  if (r->delivered || !limit || limit > 200 || !r->hw.bus.enable_motion())
+    return -EINVAL;
+  r->synchronous = true;
+  r->ground = ground;
+  r->motors.limit = limit;
+  r->motors.speed = 250;
+  return 0;
+}
+int live_power(Reader *r, uint16_t mask, const uint8_t *kp) {
+  auto &m = r->motors;
+  if (!r->synchronous || !m.release(m.active & ~mask))
+    return -EIO;
+  auto added = mask & ~m.active;
+  if (added) {
+    if (!m.arm(added, kp))
+      return -EIO;
+    r->just_armed = true;
+  }
+  return 0;
+}
+int live_gain(Reader *r, const uint8_t *kp) {
+  return r->motors.gain(r->motors.active, kp) ? 0 : -EIO;
+}
+int live_goals(Reader *r, const uint16_t *pos) {
+  auto &m = r->motors;
+  if (!m.active || r->just_armed)
+    return 0;
+  if (direct::now() - r->observation.start > 17000000)
+    return -ETIMEDOUT;
+  for (unsigned j = 0; j < direct::count; j++) {
+    if (!(m.active & (1u << j)))
+      continue;
+    int prev = m.last[j].position;
+    m.last[j].position = std::clamp(int(pos[j]), prev - 80, prev + 80);
+  }
+  return m.goals(m.active) ? 0 : -EIO;
 }
 void ro_close_v1(Reader *r) { delete r; }
 }

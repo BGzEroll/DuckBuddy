@@ -67,13 +67,13 @@ def measure(j, samples):
     if j != 9 and (low - zero[k]) * sign > -30:
         raise ValueError("反向位移不够，请越过零位再记录")
     span = sorted([low, positive[k]])
-    return dict(
-        id=k + 10,
-        sign=sign,
-        offset=zero[k] - 2048,
-        span=span,
-        wrap=span[0] < 0 or span[1] > 4095 or span[1] - span[0] > 2048,
-    )
+    return {
+        "id": k + 10,
+        "sign": sign,
+        "offset": zero[k] - 2048,
+        "span": span,
+        "wrap": span[0] < 0 or span[1] > 4095 or span[1] - span[0] > 2048,
+    }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -96,11 +96,11 @@ class Handler(BaseHTTPRequestHandler):
             )
         if self.path == "/list":
             return self.reply(
-                dict(
-                    names=[align.JOINT_CN[n] for n in align.JOINT_NAMES] + poses,
-                    moves=moves,
-                    done=records,
-                )
+                {
+                    "names": [align.JOINT_CN[n] for n in align.JOINT_NAMES] + poses,
+                    "moves": moves,
+                    "done": records,
+                }
             )
         if self.path in images:
             return self.reply((folder / self.path[1:]).read_bytes(), "image/jpeg")
@@ -125,12 +125,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("请保持静止再记录")
                 if step == 0:
                     pending[j] = [pos]
-                    return self.reply(dict(zero=pos))
+                    return self.reply({"zero": pos})
                 points = pending[j][:step] + [pos]
                 if j != 9 and step == 1:
                     measure(9, points)
                     pending[j] = points
-                    return self.reply(dict(positive=pos))
+                    return self.reply({"positive": pos})
                 result = measure(j, points)
                 if any(
                     r.get("id") == result["id"] and int(i) != j
@@ -141,12 +141,12 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 frames = sample("i", 250)
                 (folder / f"imu-{j}.json").write_text(json.dumps(frames))
-                result = dict(samples=len(frames))
+                result = {"samples": len(frames)}
             records[str(j)] = result
             output.write_text(json.dumps(records, indent=2))
             self.reply(result)
         except ValueError as exc:
-            self.reply(dict(error=str(exc)))
+            self.reply({"error": str(exc)})
 
 
 def sample(cmd="s", n=1):
@@ -170,19 +170,21 @@ if __name__ == "__main__":
     images = {"/" + f.name for f in folder.glob("*-*.jpg")}
     capture_lock = Lock()
     pending = {}
-    with ThreadingHTTPServer((args.listen, args.port), Handler) as http:
-        with subprocess.Popen(
+    with (
+        ThreadingHTTPServer((args.listen, args.port), Handler) as http,
+        subprocess.Popen(
             args.reader,
             text=True,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             start_new_session=True,
-        ) as reader:
-            try:
-                print(sample(), flush=True)
-                http.serve_forever()
-            except KeyboardInterrupt:
-                pass
-            finally:
-                reader.stdin.close()
-                print("capture exit", reader.wait(), flush=True)
+        ) as reader,
+    ):
+        try:
+            print(sample(), flush=True)
+            http.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            reader.stdin.close()
+            print("capture exit", reader.wait(), flush=True)

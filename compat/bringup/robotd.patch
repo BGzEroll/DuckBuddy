@@ -15,30 +15,32 @@
 +#[cfg(test)]
  use duck_control::servo_bus::ServoBus;
  use duck_control::{DEFAULT_POSITION, FakeIo, NUM_JOINTS, Pack};
-@@ -288,4 +292,12 @@
+@@ -288,4 +292,14 @@
      #[arg(long)]
      fake: bool,
 +    #[arg(long, conflicts_with = "fake")]
 +    read_only: bool,
++    #[arg(long, value_parser=["bench","ground"], conflicts_with_all=["fake","read_only"],requires="params")]
++    motion: Option<String>,
 +    #[arg(long, requires = "read_only")]
 +    shadow: bool,
-+    #[arg(long, requires = "read_only")]
++    #[arg(long)]
 +    record: Option<PathBuf>,
 +    #[arg(long, requires = "read_only")]
 +    replay: Option<PathBuf>,
 
      /// Do not load a policy: run the loop and hold the startup pose.
-@@ -872,6 +884,19 @@
+@@ -872,6 +886,27 @@
      }
 
 -    if let Some(Command::Init { duration }) = args.command {
 -        return run_init(&params, duration);
 +    if args.command.is_some()
-+        || !(args.fake || args.read_only)
-+        || (args.read_only && (params.control.hz != 50 || args.port.is_some()))
++        || !(args.fake || args.read_only || args.motion.is_some())
++        || (!args.fake && (params.control.hz != 50 || args.port.is_some()))
 +    {
 +        tracing::error!(
-+            "use --fake or --read-only (50 Hz). Standalone init and port override locked"
++            "select --fake, --read-only or --motion bench/ground (50 Hz)"
 +        );
 +        return ExitCode::FAILURE;
 +    }
@@ -47,10 +49,18 @@
 +        return ExitCode::FAILURE;
 +    }
 +    if args.read_only {
-+        monitor::Monitor::install(args.record.clone(), args.shadow, args.replay.clone());
++        monitor::Monitor::install(args.record.clone(), args.shadow, args.replay.clone(),None);
++    } else if let Some(mode) = &args.motion {
++        let path = params_path.with_file_name("profile.json");
++        let profile = match std::fs::read(&path).map_err(|e|e.to_string())
++            .and_then(|bytes|serde_json::from_slice(&bytes).map_err(|e|e.to_string())) {
++            Ok(p)=>p,
++            Err(e)=>{tracing::error!(%e,"physical calibration required");return ExitCode::FAILURE;}
++        };
++        monitor::Monitor::install(args.record.clone(),false,None,Some((profile, mode=="ground")));
      }
 
-@@ -887,14 +912,6 @@
+@@ -887,14 +922,6 @@
      let intents = Arc::new(Intents::new());
 
 -    // The real thing. `setsid` detaches the command from this process's cgroup, so the
@@ -67,7 +77,7 @@
 +    let poweroff: PowerOff = Arc::new(|| tracing::warn!("poweroff inhibited"));
 
      let control = match spawn_control_thread(
-@@ -926,4 +943,8 @@
+@@ -926,4 +953,8 @@
          }
          _ = shutdown() => tracing::info!("shutting down"),
 +        _ = async {
@@ -76,7 +86,7 @@
 +
      }
 
-@@ -931,61 +952,15 @@
+@@ -931,61 +962,15 @@
      // mid-transaction and leaving a half-written packet on the bus.
      state.shutdown.store(true, Ordering::Relaxed);
 -    let _ = control.join();
@@ -145,7 +155,7 @@
 -
  /// Start the control loop on its own OS thread, with its own current-thread runtime.
  ///
-@@ -1033,15 +1008,10 @@
+@@ -1033,15 +1018,10 @@
              }
 
 -            // Waiting, not one shot. `open_bus` verifies motor registers, which means it
@@ -166,34 +176,34 @@
 +            }
          })
  }
-@@ -1049,4 +1019,5 @@
+@@ -1049,4 +1029,5 @@
  /// The real bus on the board; a fake elsewhere, so `open_bus_waiting` has one signature.
  #[cfg(target_os = "linux")]
 +#[cfg(test)]
  type BusIo = ServoBus;
  #[cfg(not(target_os = "linux"))]
-@@ -1060,4 +1031,5 @@
+@@ -1060,4 +1041,5 @@
  ///
  /// Returns `None` only if shutdown is requested while waiting.
 +#[cfg(test)]
  async fn open_bus_waiting(bus: &params::Bus, state: &RobotState) -> Option<BusIo> {
      let mut attempt = 0u32;
-@@ -1086,4 +1058,5 @@
+@@ -1086,4 +1068,5 @@
  /// Open and verify the bus, or explain why not.
  #[cfg(target_os = "linux")]
 +#[cfg(test)]
  fn open_bus(bus: &params::Bus, attempt: u32) -> Option<BusIo> {
      // First attempt and every thirtieth — about one line per 30 s while waiting.
-@@ -1313,4 +1286,8 @@
+@@ -1313,4 +1296,8 @@
              }
              Err(e) => {
-+                if monitor::readonly() {
++                if monitor::SESSION.get().is_some() {
 +                    tracing::error!(%e,"Gateway initial read");
 +                    return None;
 +                }
                  attempt += 1;
                  // Published before sleeping, so `robot.health` can name the cause on the
-@@ -1485,8 +1462,15 @@
+@@ -1485,8 +1472,15 @@
          joints = NUM_JOINTS,
          hz = 1.0 / period.as_secs_f64(),
 -        driving = controller.is_some(),
@@ -210,17 +220,17 @@
 +    };
      let mut ticker = tokio::time::interval(period);
      // `Skip`, not `Burst` and not `Delay`.
-@@ -1700,4 +1684,5 @@
+@@ -1700,4 +1694,5 @@
      }
 
 +    let mut late_completions = 0;
      while !state.shutdown.load(Ordering::Relaxed) {
          ticker.tick().await;
-@@ -1710,4 +1695,19 @@
+@@ -1710,4 +1705,19 @@
              }
              Err(e) => {
 +                if let Some(m) = monitor::SESSION.get() {
-+                    if matches!(&e, duck_control::IoError::Bus(reason) if reason=="late completed exchange")
++                    if monitor::readonly() && matches!(&e, duck_control::IoError::Bus(reason) if reason=="late completed exchange")
 +                        && late_completions == 0
 +                    {
 +                        late_completions += 1;
@@ -236,14 +246,39 @@
 +                }
                  let n = state.consecutive_errors.fetch_add(1, Ordering::Relaxed) + 1;
                  // One dropped transaction is ordinary on a serial bus; a run of them is not.
-@@ -2926,5 +2926,5 @@
+@@ -2653,4 +2663,5 @@
+
+         let mut step_ms = 0.0;
++        let mut stages = [0;3];
+         let (mut targets, gain, moving, policy_label) = match (driving, sensors.as_ref()) {
+             // The limp-fall sequence, before anything else — `driving` is false throughout,
+@@ -2695,4 +2706,9 @@
+                     Ok(mut step) => (
+                         {
++                            stages = step.stage_ns;
++                            if monitor::live() && !step.raw.iter().chain(step.obs.iter()).all(|v|v.is_finite()) {
++                                tracing::error!("non-finite policy data");
++                                return;
++                            }
+                             if params.safety.head_band_deg > 0.0 {
+                                 band_head(
+@@ -2723,4 +2739,8 @@
+                     ),
+                     Err(e) => {
++                        if monitor::live() {
++                            tracing::error!(error = %e, "inference failed");
++                            return;
++                        }
+                         tracing::warn!(error = %e, "inference failed; holding");
+                         (hold, policy_cfg.gain, false, "held")
+@@ -2926,5 +2946,5 @@
              last_speech = Some(tick_start);
          }
 -        if mouth_wakes {
 +        if !monitor::readonly() && mouth_wakes {
              let asleep = !driving
                  || last_speech.is_none_or(|t| tick_start.duration_since(t) > MOUTH_WAKE_HOLD);
-@@ -2942,9 +2942,26 @@
+@@ -2942,9 +2962,40 @@
 
          let write_start = Instant::now();
 -        match safety.apply(targets, hold, gain) {
@@ -261,9 +296,23 @@
 +                return;
 +            }
 +        } else {
++            if monitor::SESSION.get().is_some_and(|m|m.failed.load(Ordering::Relaxed)) ||
++                (monitor::live() && !targets.iter().all(|v|v.is_finite())) {
++                tracing::error!("power transition or target failed");
++                return;
++            }
++            let write_ns = crate::gateway::now();
 +            match safety.apply(targets, hold, gain) {
++                Err(e) if monitor::live() => {
++                    tracing::error!(%e,"control write failed");
++                    return;
++                }
 +                Ok(applied) => limits.extend(applied.limits),
 +                Err(e) => tracing::warn!(error = %e, "bus write failed"),
++            }
++            if monitor::live() && trace.timing(stages,write_ns,policy_label).is_err() {
++                tracing::error!("timing log failed");
++                return;
 +            }
          }
 -        let write_ms = write_start.elapsed().as_secs_f64() * 1e3;
@@ -274,7 +323,7 @@
 +        };
          for (worst, ms) in worst_ms.iter_mut().zip([read_ms, step_ms, write_ms]) {
              *worst = worst.max(ms);
-@@ -2965,5 +2982,11 @@
+@@ -2965,5 +3016,11 @@
                  },
                  head: command.head,
 -                policy: policy_label.to_owned(),
@@ -287,14 +336,15 @@
 +                },
                  safety: proto::SafetyState {
                      fallen: safety.fallen(),
-@@ -2971,5 +2994,5 @@
+@@ -2971,5 +3028,5 @@
                      // in exactly one place, the limp-fall sequence riding a fall down. A
                      // bare fall verdict is a report, not a state.
 -                    limp: matches!(limp_fall, LimpFall::Limp { .. }),
 +                    limp: monitor::readonly() || matches!(limp_fall, LimpFall::Limp { .. }),
                      gravity: sensors.imu.gravity,
                      gain: safety.gain(),
-@@ -3486,5 +3509,13 @@
+@@ -3485,6 +3542,14 @@
+             }
          };
 
 +        if let Some(m) = monitor::SESSION.get()

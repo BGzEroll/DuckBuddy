@@ -280,3 +280,46 @@ fn direct_snapshot_uses_separate_clock_domains() {
     bad.published = [58000, 52000];
     assert!(io.accept(bad).is_err());
 }
+
+#[test]
+fn direct_gyro_bias_before_mount_and_fault_status() {
+    let mut io = gateway();
+    let mut s = synthetic(1, &io.config);
+    s.direct = true;
+    s.bias = [0.01, -0.02, 0.015];
+    s.granted += 4_000;
+    io.accept(s).unwrap();
+    let gyro = io.read().unwrap().imu.gyro;
+    for (v, expected) in gyro.into_iter().zip([0., 0., -0.015]) {
+        assert!((v - expected).abs() < 1e-6);
+    }
+    let mut bad = synthetic(2, &io.config);
+    bad.status[14] = 8;
+    assert!(io.accept(bad).is_err());
+}
+
+#[test]
+fn live_requires_hardware_and_reachable_home() {
+    let mut io = gateway();
+    let mut limits = duck_control::model::JOINT_LIMITS.map(|(l, h)| [l, h]);
+    assert!(
+        io.live(limits, false)
+            .unwrap_err()
+            .to_string()
+            .contains("physical board")
+    );
+    limits[2] = [0., 0.3];
+    assert!(
+        io.live(limits, false)
+            .unwrap_err()
+            .to_string()
+            .contains("Home")
+    );
+    io.config.offsets[0] = 2000;
+    assert!(
+        io.live(limits, false)
+            .unwrap_err()
+            .to_string()
+            .contains("encoder")
+    );
+}

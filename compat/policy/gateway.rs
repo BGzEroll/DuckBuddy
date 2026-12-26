@@ -101,15 +101,22 @@ pub struct Sample {
     pub moving: [u8; N],
     #[serde(default)]
     pub direct: bool,
+    #[serde(default)]
+    pub servo_done_ns: u64,
 }
 
 type Handle = *mut c_void;
 unsafe extern "C" {
     fn ro_open_v1(out: *mut Handle, ids: *const u8, regs: *mut u8, size: u32) -> i32;
+    fn sample_on_tick(h: Handle);
     fn ro_seed_v1(h: Handle, v: *mut Sample) -> i32;
     fn ro_next_v1(h: Handle, v: *mut Sample, last: i32) -> i32;
     fn ro_finish_v1(h: Handle) -> i32;
     fn ro_close_v1(h: Handle);
+    fn live_mode(h: Handle, limit: u16, ground: bool) -> i32;
+    fn live_power(h: Handle, mask: u16, kp: *const u8) -> i32;
+    fn live_gain(h: Handle, kp: *const u8) -> i32;
+    fn live_goals(h: Handle, pos: *const u16) -> i32;
 }
 fn error(msg: &str) -> IoError {
     IoError::Bus(msg.into())
@@ -146,6 +153,9 @@ impl Board {
         })?;
         Ok(Self(NonNull::new(p).unwrap()))
     }
+    pub fn sample_on_tick(&mut self) {
+        unsafe { sample_on_tick(self.0.as_ptr()) }
+    }
     pub fn seed(&mut self) -> Result<Sample> {
         let mut s = Sample::default();
         check(unsafe { ro_seed_v1(self.0.as_ptr(), &mut s) })?;
@@ -174,7 +184,26 @@ pub fn now() -> u64 {
     (t.tv_sec as u64) * 1_000_000_000 + t.tv_nsec as u64
 }
 
+#[derive(Clone, Copy)]
+struct Drive {
+    limits: [[f64; 2]; N],
+    kp: [u8; N],
+    limp: [bool; N],
+    powered: bool,
+}
+impl Drive {
+    fn mask(&self) -> u16 {
+        if !self.powered {
+            return 0;
+        }
+        self.limp
+            .iter()
+            .enumerate()
+            .fold(0, |m, (j, limp)| m | ((!*limp as u16) << j))
+    }
+}
 pub struct GatewayIo {
+    drive: Option<Drive>,
     pub config: FeetechConfig,
     pub board: Option<Board>,
     imu: SflpDecoder,
@@ -193,12 +222,84 @@ impl GatewayIo {
             imu: SflpDecoder::new(config.imu_mount).with_median(config.imu_median),
             config,
             board,
+            drive: None,
             stale: ImuStale::default(),
             sample: None,
             pending: false,
             velocity: None,
             slow: None,
         }
+    }
+    pub fn live(&mut self, limits: [[f64; 2]; N], ground: bool) -> Result<()> {
+        let c = &self.config;
+        for (j, [lo, hi]) in limits.iter().copied().enumerate() {
+            if !(lo.is_finite()
+                && hi.is_finite()
+                && lo < hi
+                && (lo..=hi).contains(&duck_control::DEFAULT_POSITION[j]))
+            {
+                return Err(error("Home outside measured range"));
+            }
+            for angle in [lo, hi] {
+                let pos = rad_to_counts(angle, c.signs[j], c.offsets[j]);
+                if (angle - counts_to_rad(pos, c.signs[j], c.offsets[j])).abs() > 0.0008 {
+                    return Err(error("physical limit outside encoder range"));
+                }
+            }
+        }
+        let handle = self
+            .board
+            .as_ref()
+            .ok_or_else(|| error("physical board required"))?
+            .0
+            .as_ptr();
+        let block = c.goal_block(2048);
+        let limit = u16::from_le_bytes([block[2], block[3]]);
+        check(unsafe { live_mode(handle, limit, ground) })?;
+        self.drive = Some(Drive {
+            limits,
+            kp: c.position_kp,
+            limp: c.limp,
+            powered: false,
+        });
+        Ok(())
+    }
+    fn power(&mut self, on: bool, limp: [bool; N]) -> Result<()> {
+        let mut d = self.drive.ok_or_else(denied)?;
+        let old = d.mask();
+        d.powered = on;
+        d.limp = from_fn(|j| limp[j] || self.config.limp[j]);
+        let mask = d.mask();
+        if mask == old {
+            self.drive = Some(d);
+            return Ok(());
+        }
+        if mask & !old != 0 {
+            let s = self.sample.ok_or_else(|| error("no arming feedback"))?;
+            if !self.imu.ready() || now() - s.start_ns > 20_000_000 {
+                return Err(error("not ready to arm"));
+            }
+            for j in 0..N {
+                if (mask & !old) & (1 << j) == 0 {
+                    continue;
+                }
+                let angle = counts_to_rad(
+                    s.pos[j] as u16,
+                    self.config.signs[j],
+                    self.config.offsets[j],
+                );
+                let [lo, hi] = d.limits[j];
+                if !(lo..=hi).contains(&angle) {
+                    return Err(IoError::Bus(format!(
+                        "{} outside calibrated range",
+                        JOINT_NAMES[j]
+                    )));
+                }
+            }
+        }
+        check(unsafe { live_power(self.board.as_ref().unwrap().0.as_ptr(), mask, d.kp.as_ptr()) })?;
+        self.drive = Some(d);
+        Ok(())
     }
     // Consume every completed exchange. Only policy ticks advance HD-1910's velocity delay.
     pub fn accept(&mut self, s: Sample) -> Result<()> {
@@ -223,7 +324,11 @@ impl GatewayIo {
             }
         }
         let last = s.fast[N - 1];
-        let start = if s.direct { (s.start_ns / 1000) as u32 } else { s.granted };
+        let start = if s.direct {
+            (s.start_ns / 1000) as u32
+        } else {
+            s.granted
+        };
         let snapshot = if s.direct { s.granted } else { last };
         if s.updated != ALL
             || s.written != 0
@@ -240,6 +345,7 @@ impl GatewayIo {
             || s.bias.iter().any(|x| !x.is_finite())
             || s.voltage.contains(&0)
             || s.queued != [0; N]
+            || s.status != [0; N]
             || s.pos.iter().any(|p| !(0..4096).contains(p))
         {
             return Err(IoError::Bus(format!("invalid sample: {s:?}")));
@@ -267,8 +373,8 @@ impl GatewayIo {
         }))
     }
 }
-fn denied() -> Result<()> {
-    Err(error("read-only GatewayIo"))
+fn denied() -> IoError {
+    error("read-only GatewayIo")
 }
 impl RobotIo for GatewayIo {
     fn read(&mut self) -> Result<Sensors> {
@@ -283,9 +389,15 @@ impl RobotIo for GatewayIo {
         self.pending = false;
         let s = self.sample.unwrap();
         let c = &self.config;
+        // Direct snapshots contain raw angular rates and a separate SFLP bias.
+        let gyro = if s.direct {
+            from_fn(|i| s.gyro[i] - s.bias[i])
+        } else {
+            s.gyro
+        };
         let imu = self
             .imu
-            .gateway(s.q, s.gyro, s.accel, s.gravity)
+            .gateway(s.q, gyro, s.accel, s.gravity)
             .ok_or_else(|| error("bad SFLP"))?;
         let mut v = from_fn(|j| c.signs[j] as f64 * s.speed[j] as f64 * RAD_PER_SEC_PER_COUNT);
         if let Some((at, old)) = self.velocity.replace((s.finish_ns, v))
@@ -315,16 +427,34 @@ impl RobotIo for GatewayIo {
     fn imu_stale(&self) -> ImuStale {
         self.stale
     }
-    fn set_torque(&mut self, _: bool) -> Result<()> {
-        denied()
+    fn set_torque(&mut self, on: bool) -> Result<()> {
+        let limp = self.drive.as_ref().ok_or_else(denied)?.limp;
+        self.power(on, limp)
     }
-    fn set_gain(&mut self, _: u16) -> Result<()> {
-        denied()
+    fn set_gain(&mut self, gain: u16) -> Result<()> {
+        let d = self.drive.as_mut().ok_or_else(denied)?;
+        d.kp = self.config.position_kp.map(|kp| kp_for_gain(gain, kp));
+        if !d.powered {
+            return Ok(());
+        }
+        check(unsafe { live_gain(self.board.as_ref().unwrap().0.as_ptr(), d.kp.as_ptr()) })
     }
-    fn set_limp(&mut self, _: [bool; N]) -> Result<()> {
-        denied()
+    fn set_limp(&mut self, limp: [bool; N]) -> Result<()> {
+        let on = self.drive.as_ref().ok_or_else(denied)?.powered;
+        self.power(on, limp)
     }
-    fn write(&mut self, _: &JointTargets) -> Result<()> {
-        denied()
+    fn write(&mut self, targets: &JointTargets) -> Result<()> {
+        let d = self.drive.as_ref().ok_or_else(denied)?;
+        if !d.powered {
+            return Ok(());
+        }
+        if !targets.positions.iter().all(|v| v.is_finite()) {
+            return Err(error("invalid target"));
+        }
+        let pos = self.counts(from_fn(|j| {
+            let [lo, hi] = d.limits[j];
+            targets.positions[j].clamp(lo, hi)
+        }))?;
+        check(unsafe { live_goals(self.board.as_ref().unwrap().0.as_ptr(), pos.as_ptr()) })
     }
 }

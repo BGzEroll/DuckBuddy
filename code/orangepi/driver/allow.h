@@ -16,7 +16,7 @@ static inline bool servo_ram(unsigned int addr, unsigned int width, const unsign
 		return p[0] && p[0] <= 32 && p[1] == 0;
 	if (addr == 42 && width == 6) {
 		unsigned int limit = p[2] | p[3] << 8;
-		return p[1] < 16 && limit && limit <= 2000 &&
+		return p[1] < 16 && limit && limit <= 200 &&
 		       p[4] && p[4] <= 250 && !p[5];
 	}
 	return false;

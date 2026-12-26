@@ -32,7 +32,7 @@ APP 用 USART2 RXNE 收字节，每个字节重置 1 MHz TIM3 的 64 µs 单次�
 
 ## HD-1910 寄存器
 
-飞特包由 FF FF、ID、LEN、指令或错误字、参数、校验和组成。LEN 为参数数加二。从 ID 到校验和的低八位之和必须为 FF。读指令 02，参数为地址和宽度。同步读使用 FE、82 和明确 ID 列表，按原顺序逐个核对回复的 ID、长度、错误字节和校验。主机 DMA 出口拒绝重复 ID、PDB 地址、广播 PING 和所有舵机写操作。型号 0x1F0A、固件 3.46，副 ID 253，主 ID 实测 10–24。5 主 ID、6 波特率、7 副 ID、8 应答等级、33 模式、40 扭矩、55 EEPROM 锁。[飞特 HLS 表](https://ftservo.github.io/ftservo-wiki/reference/parameter/memory-hls/)给出通用定义。
+飞特包由 FF FF、ID、LEN、指令或错误字、参数、校验和组成。LEN 为参数数加二。从 ID 到校验和的低八位之和必须为 FF。读指令 02，参数为地址和宽度。同步读使用 FE、82 和明确 ID 列表，按原顺序逐个核对回复的 ID、长度、错误字节和校验。主机 DMA 出口拒绝重复 ID、PDB 地址、广播 PING。默认拒绝舵机写。实验分支的显式控制会话仅允许[限定的 RAM 写](ORANGEPI.md)。型号 0x1F0A、固件 3.46，副 ID 253，主 ID 实测 10–24。5 主 ID、6 波特率、7 副 ID、8 应答等级、33 模式、40 扭矩、55 EEPROM 锁。[飞特 HLS 表](https://ftservo.github.io/ftservo-wiki/reference/parameter/memory-hls/)给出通用定义。
 
 |模式|读回字节|
 |---|---|
@@ -40,4 +40,4 @@ APP 用 USART2 RXNE 收字节，每个字节重置 1 MHz TIM3 的 64 µs 单次�
 |全量 56 起 15 B|再加负载（符号位 10）、电压 0.1 V、温度、暂存、状态、运动、目标位置、原始电流|
 |轮询 62 起 9 B|电压至电流。单播或指定 ID 轮转，独立时间戳与掩码|
 
-未根据卸力读数推断电流标度。r16 继续使用既有配置与原报警条件，状态 65 与飞特状态包的错误字分别核对。
+未根据卸力读数推断电流标度。[HD-1910 内存表](https://wiki.xgorobot.com/uploads/downloads/hardware/actuators/HLS_HD-1910_Memory_Table_v2026.12.02_zh.pdf)给出 44、69 为 6.5 mA/count，r16 采用 0.65。未验证前控制出口限制为 1–200 计数，拒绝原配置的 2000。状态 65 与飞特状态包的错误字分别核对。

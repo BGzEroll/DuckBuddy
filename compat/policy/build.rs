@@ -2,6 +2,8 @@ fn main() {
     let io = "../../code/orangepi/io";
     for d in [
         io,
+        "../walk/drive.h",
+        "../../code/orangepi/driver/allow.h",
         "../../code/protocol",
         "bridge.cpp",
     ] {

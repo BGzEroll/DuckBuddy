@@ -189,7 +189,7 @@ def verify(rev, record):
         lo, hi = r["limit_rad"]
         if (
             not all(map(math.isfinite, [lo, hi]))
-            or not lo < data["model"]["home"][j] < hi
+            or not (lo < hi and lo <= data["model"]["home"][j] <= hi)
         ):
             raise ValueError(name)
         limits.append([lo, hi])

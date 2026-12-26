@@ -2,9 +2,10 @@
 
 Orange Pi Zero 3W 经 HAT 和 UART7 独占一根 **500000 bps、8N1 半双工**总线。15 台 HD-1910 2S 用原生飞特协议，PDB 地址 200，只在收到请求后提供 IMU 数据或执行固件维护。原厂 SCP 保持运行。
 
-**本分支仅供有机械支撑的只读台架。** 已实测的关节 ID 是 10–24，全部在 500 kbps。加速度计存在明显静态偏差，机械零位、限位和电流比例未获运动准入。禁止运行作者原版自检、标定、回中、上力及运动服务。即使写当前位置也有上力风险。
+**本实验分支默认卸力，实机控制需独立启用。** 已实测的关节 ID 是 10–24，全部在 500 kbps。加速度计存在明显静态偏差，机械零位、限位和电流比例未获运动准入。禁止运行作者原版自检、标定、回中、上力及运动服务。即使写当前位置也有上力风险。
 
-- [本轮实测、原始数据和遗留问题](docs/measurements/direct/README.md)
+- [手动标定、r16 控制与停止](compat/walk/README.md)
+- [底层实测、原始数据和遗留问题](docs/measurements/direct/README.md)
 - [PDB 固件与构建](docs/PDB.md) · [协议与寄存器](docs/PROTOCOL.md) · [在线升级及 SWD 救援](docs/IAP.md)
 - [一次性双速迁移](docs/MIGRATION.md) · [香橙派驱动、时钟、互锁](docs/ORANGEPI.md)
 - [r16 只读 robotd 和装机工作台](compat/bringup/README.md) · [模型和 15 关节动力学](model/README.md)
@@ -36,7 +37,9 @@ ssh "$BOARD" 'cd ~/pdb-direct/active && ./pdbctl rollback --json'
 flowchart TD
     IPC["工作台、订阅者"] <-->|只读 IPC| R["r16 robotd 50 Hz"]
     R --> S["Shadow · 原作者 ONNX / FakeIo"]
-    R <-->|观测| P["C++ hardware / periodic"]
+    R <-->|观测| P["C++ hardware"]
+    R -->|显式控制会话| W["实测限位、增益与同步目标"]
+    W --> P
     P --> D["UART7 独占驱动 · TX DMA + BMODE RX DMA"]
     D <-->|PL2 / PL3| B["HAT · 500 kbps 半双工总线"]
     B <-->|原生飞特| F["HD-1910 × 15"]

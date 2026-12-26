@@ -2,7 +2,7 @@
 
 [台架报告与准入结论](../../docs/measurements/bringup/README.md) · [资格 JSON](../../docs/measurements/bringup/qualification.json) · [上一阶段协议和策略审计](../../docs/measurements/policy/README.md)
 
-**当前使用 [500 kbps 直连](../../docs/ORANGEPI.md)，仅限只读。** 上轮未知交接经现场断电检查后已另建会话。 机器人需保持固定。不要清空事务文件、启动旧装机程序、重试发送、只重启 Linux 或用其他程序打开 UART。停止进程不会使已上力的舵机卸力。
+**本页的工作台与服务使用 [500 kbps 直连](../../docs/ORANGEPI.md)，仅限只读。** 另见独立的[实机实验入口](../walk/README.md)。 上轮未知交接经现场断电检查后已另建会话。 机器人需保持固定。不要清空事务文件、启动旧装机程序、重试发送、只重启 Linux 或用其他程序打开 UART。停止进程不会使已上力的舵机卸力。
 
 ## 部署的组成
 
@@ -13,7 +13,7 @@
 |FakeIo|独立临时 socket 上的 `--fake`|完整 robotd 生命周期，关节与执行状态全为模拟|
 |记录回放|单元 duck-r16-replay，`--read-only --replay capture.jsonl --shadow`|不打开 UART。循环读已采集文件，每轮重建传感器解码历史。状态标签 replay，记录时钟不改写|
 |实机只读|单元 duck-r16-ro，`--read-only --shadow`|真实全量反馈，50 Hz。原版控制状态保持未上力。Safety 对虚拟目标的处理只连接 FakeIo|
-|未来控制|无可启用开关|独立 init、直接 tty 和任何真实控制写均不提供。写后端仅在临时 PTY 测试目录编译|
+|实机控制|仅独立实验目录显式选择|工作台及只读服务没有这个入口|
 
 默认启动不选择后端时拒绝运行。两个服务共享原版 /tmp/robotd.sock，不可并行启动。工作台开标定页只检查已有服务，绝不自动接管。网页端不下载 PDB 固件。不得用原厂升级工具切换控制机型。
 
@@ -67,7 +67,7 @@ python3 build/bring/src/tools/bringup/app.py --host "$DUCK_HOST" --replay
 
 ## 直连只读装机流程
 
-默认独立 I/O 线程以 50 Hz 读取完整 15 B。可用单元临时环境变量 DUCK_IO_HZ=100 选择位置速度和分组慢读，策略仍按 50 Hz 取样。每次调用使用更新的观测，跳过的采集拍由底层 tick 与 wire 中的 C 记录核对。IPC 名称 gateway.status 保留兼容工作台，direct 字段标识直连。禁止启动其他访问 UART 的工具。
+robotd 默认每拍同步读取所有关节的完整 15 B 和 IMU。可用单元临时环境变量 DUCK_IO_HZ=100 选择位置速度和分组慢读，策略仍按 50 Hz 取样。每次调用使用更新的观测，跳过的采集拍由底层 tick 与 wire 中的 C 记录核对。IPC 名称 gateway.status 保留兼容工作台，direct 字段标识直连。禁止启动其他访问 UART 的工具。
 
 1. **先处理故障。** 确认供电、HAT 接触、PDB、线束、支撑和没有其他控制者。对未知交接须完整切断 PDB、主控及舵机电源再重新上电。标记非空时禁止继续，临时标记因重启消失也不代表实物已断电。不要直接重复本次失败长测，应先独立验证接收修复。
 2. **启动。** 查看 `systemctl --user is-active robotd-dev`、`cat /sys/module/pdb_uart/refcnt`、原作者服务禁运动条件与设备所有权。板上不应有 ttyS7、其他 robotd 或总线客户端。工作台去掉 --replay，点「启动 robotd」或板上 `systemctl --user start duck-r16-ro`，只选其一。先按已核实 ID 列表读取 40，确认 15 台都卸力，再读取各台 0–70，拒绝异常。默认单次运行上限 40 分钟，不自动重启。观察 `journalctl --user -fu duck-r16-ro`。失败立即查标记与日志，不能循环拉起。
