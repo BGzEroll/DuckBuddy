@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <memory>
+#include <sched.h>
 namespace shadow {
 constexpr unsigned maximum = direct::count;
 // ABI v1, Linux little-endian. All timestamps ending in _ns are
@@ -137,6 +138,11 @@ int live_mode(Reader *r, uint16_t limit, bool ground) {
     return -EINVAL;
   r->synchronous = true;
   r->ground = ground;
+#ifdef __aarch64__
+  sched_param priority{10};
+  if (sched_setscheduler(0, SCHED_RR, &priority))
+    perror("control SCHED_RR");
+#endif
   r->motors.limit = limit;
   r->motors.speed = 250;
   return 0;
@@ -155,6 +161,11 @@ int live_power(Reader *r, uint16_t mask, const uint8_t *kp) {
 }
 int live_gain(Reader *r, const uint8_t *kp) {
   return r->motors.gain(r->motors.active, kp) ? 0 : -EIO;
+}
+uint16_t live_outputs(Reader *r, uint16_t *pos) {
+  for (unsigned j = 0; j < direct::count; ++j)
+    pos[j] = r->motors.last[j].position;
+  return r->motors.active;
 }
 int live_goals(Reader *r, const uint16_t *pos) {
   auto &m = r->motors;

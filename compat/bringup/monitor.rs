@@ -25,8 +25,10 @@ pub struct Monitor {
     pub shadow: bool,
     pub six_face: bool,
     pub failed: AtomicBool,
+    outputs: ArcSwapOption<Outputs>,
     powered: AtomicBool,
-    pub hold_requested: AtomicBool,
+    pub hold_requested: AtomicU64,
+    pub bracing: AtomicBool,
     pub locked: AtomicU64,
     pub info: OnceLock<Value>,
     sample: ArcSwapOption<Sample>,
@@ -56,8 +58,10 @@ impl Monitor {
                     shadow,
                     six_face,
                     failed: false.into(),
+                    outputs: ArcSwapOption::empty(),
                     powered: false.into(),
-                    hold_requested: false.into(),
+                    hold_requested: 0.into(),
+                    bracing: false.into(),
                     locked: 0.into(),
                     info: OnceLock::new(),
                     sample: ArcSwapOption::empty(),
@@ -82,13 +86,18 @@ impl Monitor {
             | "robot.modelApi"
             | "robot.safeToRestart" => None,
             "robot.init" | "robot.enable" | "robot.relax" | "robot.stop" | "robot.move"
-            | "robot.head" | "robot.pose"
+            | "robot.head" | "robot.pose" | "robot.rest" | "robot.do"
                 if self.live.is_some() =>
             {
                 None
             }
-            "gateway.hold" if self.live.is_some() => {
-                self.hold_requested.store(true, Ordering::Release);
+            "gateway.hold" | "gateway.brace" if self.live.is_some() => {
+                let kind = if request.method == "gateway.brace" {
+                    2
+                } else {
+                    1
+                };
+                self.hold_requested.store(kind, Ordering::Release);
                 Some(proto::Response::ok(id, &json!({"accepted":true})))
             }
             "gateway.status" => {
@@ -106,8 +115,8 @@ impl Monitor {
                     id,
                     &json!({"backend":if self.live.is_some(){"direct-live"}else if self.replay.is_some(){"recording-replay"}else{"gateway-read-only"},"shadow":self.shadow,
                     "feedback_age_ms":feedback_age,"powered":self.powered.load(Ordering::Relaxed),
-                    "motion_allowed":self.live.is_some(),"six_face":self.six_face,"writes_blocked":self.locked.load(Ordering::Relaxed),
-                    "startup":self.info.get(),"age_us":age,"frame":last.as_deref()}),
+                    "bracing":self.bracing.load(Ordering::Acquire),"motion_allowed":self.live.is_some(),"six_face":self.six_face,"writes_blocked":self.locked.load(Ordering::Relaxed),
+                    "startup":self.info.get(),"outputs":self.outputs.load().as_deref(),"age_us":age,"frame":last.as_deref()}),
                 ))
             }
             "shadow.command" if self.shadow => {
@@ -266,7 +275,7 @@ impl Reader {
                 mismatch.push(c.ids[i]);
             }
         }
-        let info = json!({"source":if io.board.is_some(){"physical"}else{"replay"},"ids":c.ids,"signs":c.signs,"offsets":c.offsets,"home":DEFAULT_POSITION,
+        let info = json!({"source":if io.board.is_some(){"physical"}else{"replay"},"ids":c.ids,"signs":c.signs,"offsets":c.offsets,"home":DEFAULT_POSITION,"sit":duck_control::SIT_POSITION,"seat_distance":SEATED_BOOT_RAD,
             "limits":duck_control::model::JOINT_LIMITS,"names":duck_control::JOINT_NAMES,
             "mount":c.imu_mount,"six_face":io.tilt.is_some(),"registers":regs.iter().map(|r|r.as_slice()).collect::<Vec<_>>(),
             "ram_mismatch":mismatch,"torque_checked_off":true,"configuration_written":false});
@@ -330,6 +339,20 @@ impl RobotIo for Reader {
         self.io.set_gain(g)
     }
     fn set_torque(&mut self, t: bool) -> IoResult<()> {
+        let m = SESSION.get().unwrap();
+        if !t {
+            m.bracing.store(false, Ordering::Release);
+            self.io.brace = None;
+        } else if m.bracing.load(Ordering::Acquire) {
+            let c = &self.io.config;
+            let pos = self.io.sample.unwrap().pos;
+            self.io.brace = Some((
+                now(),
+                std::array::from_fn(|j| {
+                    duck_control::feetech::counts_to_rad(pos[j] as u16, c.signs[j], c.offsets[j])
+                }),
+            ));
+        }
         self.io
             .set_torque(t)
             .inspect(|_| SESSION.get().unwrap().powered.store(t, Ordering::Relaxed))
@@ -341,14 +364,37 @@ impl RobotIo for Reader {
             .inspect_err(|_| SESSION.get().unwrap().failed.store(true, Ordering::Relaxed))
     }
     fn write(&mut self, t: &JointTargets) -> IoResult<()> {
-        self.io.write(t)
+        self.io.write(t)?;
+        let m = SESSION.get().unwrap();
+        if live() {
+            let (mask, sent) = self.io.outputs();
+            m.bracing.store(self.io.brace.is_some(), Ordering::Release);
+            m.outputs.store(Some(Arc::new(Outputs {
+                mask,
+                sent,
+                safe: t.positions,
+                bounded: self.io.bounded,
+            })));
+        }
+        Ok(())
     }
+}
+
+#[derive(serde::Serialize)]
+struct Outputs {
+    mask: u16,
+    sent: [u16; 15],
+    safe: [f64; 15],
+    bounded: [f64; 15],
 }
 
 pub struct Trace {
     log: Option<BufWriter<File>>,
     sink: Safety<FakeIo>,
     held: [f64; 15],
+    clipped: [u64; 15],
+    peak: [f64; 15],
+    upstream_clipped: [u64; 15],
 }
 impl Trace {
     pub fn new(held: [f64; 15]) -> std::io::Result<Self> {
@@ -364,20 +410,48 @@ impl Trace {
             log,
             sink: Safety::new(FakeIo::new().frozen(), Default::default()),
             held,
+            clipped: [0; 15],
+            peak: [0.; 15],
+            upstream_clipped: [0; 15],
         })
     }
-    pub fn timing(&mut self, stage: [u64; 3], write: u64, policy: &str) -> std::io::Result<()> {
+    pub fn timing(
+        &mut self,
+        raw: Option<[f32; 14]>,
+        targets: [f64; 15],
+        stage: [u64; 3],
+        write: u64,
+        policy: &str,
+    ) -> std::io::Result<()> {
+        let m = SESSION.get().unwrap();
+        let Some(o) = m.outputs.load_full() else {
+            return Ok(());
+        };
+        let s = m.sample.load_full().unwrap();
+        let end = now();
+        for j in 0..15 {
+            if o.mask & (1 << j) == 0 {
+                continue;
+            }
+            let delta = (o.safe[j] - o.bounded[j]).abs();
+            self.clipped[j] += u64::from(delta > 1e-8);
+            self.peak[j] = self.peak[j].max(delta);
+            self.upstream_clipped[j] += u64::from((targets[j] - o.safe[j]).abs() > 1e-8);
+        }
+        m.last.store(Some(Arc::new(
+            json!({"seq":s.seq,"end_ns":end,"policy":policy,
+            "raw":raw,"author":targets,"clipped":self.clipped,"peak_rad":self.peak,
+            "r16_clipped":self.upstream_clipped,"elapsed_us":(end-s.start_ns)/1000}),
+        )));
         let Some(log) = &mut self.log else {
             return Ok(());
         };
-        let s = SESSION.get().unwrap().sample.load_full().unwrap();
-        let end = now();
         writeln!(
             log,
             "{}",
             json!({"start":s.start_ns,"servo":s.servo_done_ns,"imu":s.finish_ns,
             "age_us":s.published.map(|v|s.granted.wrapping_sub(v)), "stage":stage,
-            "write":write,"end":end,"policy":policy,"pos":s.pos,"current":s.current,"target":s.target})
+            "write":write,"end":end,"policy":policy,"raw":raw,"author":targets,"output":&*o,"pos":s.pos,"current":s.current,"target":s.target})
         )?;
         Ok(())
     }

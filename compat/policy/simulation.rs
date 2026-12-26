@@ -12,6 +12,10 @@ struct Input {
     quat: [f64; 4],
     vx: f64,
     #[serde(default)]
+    sit_toggle: bool,
+    #[serde(default)]
+    seated_start: bool,
+    #[serde(default)]
     hold: bool,
 }
 
@@ -25,6 +29,7 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
     let mut last_speed = None;
     let mut last_pos = None;
     let mut start = None;
+    let mut brace = DEFAULT_POSITION;
     let mut out = stdout().lock();
     let decode = |raw: [u16; N]| from_fn(|j| counts_to_rad(raw[j], c.signs[j], c.offsets[j]));
     let mut safety = Safety::new(FakeIo::new().frozen(), SafetyConfig::default());
@@ -61,11 +66,18 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
             (DEFAULT_POSITION, p.gain, "held")
         } else {
             command.twist[0] += 0.2 * (u.vx - command.twist[0]);
+            if u.seated_start && tick as u32 == ramp {
+                brace = positions;
+                controller.begin_shutdown_sit();
+            }
+            if u.sit_toggle {
+                controller.sit_toggle()?;
+            }
             let step = controller.step(&sensors, &command, false, 0.02, 1.)?;
             finite(&step)?;
             let a = ((tick as u32 - ramp) as f64 / 40.).min(1.);
             (
-                from_fn(|j| DEFAULT_POSITION[j] + a * (step.targets[j] - DEFAULT_POSITION[j])),
+                from_fn(|j| brace[j] + a * (step.targets[j] - brace[j])),
                 step.gain,
                 step.label,
             )
@@ -89,7 +101,7 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
         writeln!(
             out,
             "{}",
-            json!({"goal":by_id,"limited":limited,"policy":label,
+            json!({"goal":by_id,"desired":desired,"limited":limited,"policy":label,
              "kp":c.position_kp.map(|v|kp_for_gain(gain,v))})
         )?;
     }

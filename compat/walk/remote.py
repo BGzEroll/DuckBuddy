@@ -27,13 +27,6 @@ PAGE = Path(__file__).with_name("remote.html")
 LEASE = 0.24
 
 
-def stop_stamp():
-    try:
-        return walk.stop_file.stat().st_mtime_ns
-    except FileNotFoundError:
-        return 0
-
-
 class Remote:
     def __init__(self, token):
         self.token = token
@@ -44,19 +37,20 @@ class Remote:
         self.updated = 0
         self.peers = set()
 
-    def stop(self):
-        if self.owner is None:
-            return
+    async def stop(self):
+        owner = self.owner
         self.owner = self.direction = None
         try:
-            walk.rpc("robot.stop")
+            await asyncio.to_thread(walk.stop)
         except (OSError, ValueError, RuntimeError):
-            # No more twists. robotd's own deadman covers loss of IPC.
             self.state = {"ready": False}
+        finally:
+            if owner is not None:
+                self.lease.close()
 
-    def command(self, ws, message):
+    async def command(self, ws, message):
         if message == "stop":
-            self.stop()
+            await self.stop()
             return
         action, direction, stamp = message.split()
         now = time.monotonic()
@@ -64,23 +58,25 @@ class Remote:
                 or not 0 <= now - float(stamp) < LEASE
                 or now - self.updated >= LEASE):
             if self.owner is ws:
-                self.stop()
+                await self.stop()
             return
         if action == "press" and self.owner is None:
+            try:
+                self.lease = walk.claim()
+            except RuntimeError:
+                return
             self.owner = ws
             self.direction = direction
-            self.mark = stop_stamp()
+            self.mark = walk.stamp()
         elif not (action == "hold" and self.owner is ws and self.direction == direction):
-            return
-        if self.mark != stop_stamp():
-            self.stop()
             return
         self.expires = now + LEASE
         try:
-            vx, vy = VELOCITY[direction]
-            walk.rpc("robot.move", vx=vx, vy=vy, vyaw=0.0)
+            ok = await asyncio.to_thread(walk.twist, self.mark, *VELOCITY[direction], 0.0)
         except (OSError, ValueError, RuntimeError):
-            self.stop()
+            ok = False
+        if not ok and self.owner is ws:
+            await self.stop()
 
     async def session(self, ws):
         try:
@@ -89,13 +85,13 @@ class Remote:
                 return
             self.peers.add(ws)
             async for message in ws:
-                self.command(ws, message)
+                await self.command(ws, message)
         except (ConnectionClosed, TimeoutError, TypeError, ValueError):
             pass
         finally:
             self.peers.discard(ws)
             if self.owner is ws:
-                self.stop()
+                await self.stop()
 
     async def telemetry(self):
         while True:
@@ -111,15 +107,15 @@ class Remote:
                 while self.peers:
                     line = await asyncio.wait_for(reader.readline(), LEASE)
                     frame = json.loads(line)["params"]
-                    state = walk.rpc("gateway.status")
-                    h = walk.rpc("robot.health")
+                    state = await asyncio.to_thread(walk.rpc, "gateway.status")
+                    h = await asyncio.to_thread(walk.rpc, "robot.health")
                     g = frame["safety"]["gravity"]
                     ready = (state["powered"] and state["motion_allowed"]
                              and state["feedback_age_ms"] < 100 and h["healthy"]
                              and frame["policy"] in ("stand", "walk", "settle")
                              and not frame["safety"]["fallen"])
-                    if self.owner and (not ready or self.mark != stop_stamp()):
-                        self.stop()
+                    if self.owner and (not ready or self.mark != walk.stamp()):
+                        await self.stop()
                     self.updated = time.monotonic()
                     self.state = {
                         "ready": ready, "policy": frame["policy"],
@@ -131,7 +127,8 @@ class Remote:
                         "vx": frame["move"]["applied"][0], "powered": state["powered"],
                     }
             except (OSError, ValueError, RuntimeError, KeyError, TypeError):
-                self.stop()
+                if self.owner:
+                    await self.stop()
                 self.state = {"ready": False}
                 await asyncio.sleep(0.4)
             finally:
@@ -142,7 +139,7 @@ class Remote:
         while True:
             now = time.monotonic()
             if self.owner and (now >= self.expires or now - self.updated >= LEASE):
-                self.stop()
+                await self.stop()
             for ws in tuple(self.peers):
                 try:
                     await asyncio.wait_for(ws.send(json.dumps(dict(
@@ -151,7 +148,7 @@ class Remote:
                     ))), 0.05)
                 except (ConnectionClosed, TimeoutError):
                     if self.owner is ws:
-                        self.stop()
+                        await self.stop()
                     ws.transport.close()
             await asyncio.sleep(0.05)
 
@@ -186,7 +183,8 @@ async def main(host, port, token_file=None):
         try:
             await done.wait()
         finally:
-            app.stop()
+            if app.owner:
+                await app.stop()
             for task in tasks:
                 task.cancel()
 

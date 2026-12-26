@@ -255,25 +255,37 @@
 +                }
                  let n = state.consecutive_errors.fetch_add(1, Ordering::Relaxed) + 1;
                  // One dropped transaction is ordinary on a serial bus; a run of them is not.
-@@ -1750,5 +1762,22 @@
+@@ -1750,5 +1762,34 @@
          // still-set `enabled` flag wins — `request_relax` clears that flag, and reading the request
          // first means the order cannot invert.
 -        match intents.take_power_request() {
 +        let power_request = intents.take_power_request();
-+        if monitor::SESSION.get().is_some_and(|m|m.hold_requested.swap(false, Ordering::Acquire))
++        let pickup = monitor::SESSION.get().map_or(0, |m|m.hold_requested.swap(0, Ordering::Acquire));
++        if pickup != 0
 +            && power_request.is_none() && !snapshot.enabled && bringup == Bringup::Limp
 +            && let Some(s) = fresh.as_ref()
 +        {
 +            if state.battery_refusal().is_some() || !safety.imu_ready() {
 +                tracing::warn!("hold refused: check battery and feedback");
 +            } else {
++                monitor::SESSION.get().unwrap().bracing.store(pickup == 2, Ordering::Release);
 +                if let Err(e) = safety.set_torque(true) {
 +                    tracing::error!(%e, "cannot hold pose");
 +                    return;
 +                }
-+                hold = s.positions;
-+                bringup = Bringup::Holding;
-+                tracing::info!("holding measured pose; explicit init required");
++                if pickup == 2 {
++                    hold = gateway::travel::brace_pose();
++                    if let Some(c) = controller.as_mut() {
++                        c.begin_shutdown_sit();
++                    }
++                    seated_boot = false;
++                    bringup = Bringup::Ready;
++                    tracing::info!("taking up folded pose into seated support");
++                } else {
++                    hold = s.positions;
++                    bringup = Bringup::Holding;
++                    tracing::info!("holding measured pose; explicit init required");
++                }
 +            }
 +        }
 +        match power_request {
@@ -286,16 +298,18 @@
 +                (Bringup::Holding | Bringup::Ready, Some(sensors)) => {
                      tracing::warn!(?HOME_RAMP, "robot.init: re-homing from the current pose");
                      bringup = Bringup::Homing {
-@@ -2653,4 +2683,5 @@
+@@ -2653,4 +2683,6 @@
 
          let mut step_ms = 0.0;
 +        let mut stages = [0;3];
++        let mut policy_raw = None;
          let (mut targets, gain, moving, policy_label) = match (driving, sensors.as_ref()) {
              // The limp-fall sequence, before anything else — `driving` is false throughout,
-@@ -2695,4 +2735,9 @@
+@@ -2695,4 +2735,10 @@
                      Ok(mut step) => (
                          {
 +                            stages = step.stage_ns;
++                            policy_raw = Some(step.raw);
 +                            if monitor::live() && !step.raw.iter().chain(step.obs.iter()).all(|v|v.is_finite()) {
 +                                tracing::error!("non-finite policy data");
 +                                return;
@@ -350,7 +364,7 @@
 +                Ok(applied) => limits.extend(applied.limits),
 +                Err(e) => tracing::warn!(error = %e, "bus write failed"),
 +            }
-+            if monitor::live() && trace.timing(stages,write_ns,policy_label).is_err() {
++            if monitor::live() && trace.timing(policy_raw,targets,stages,write_ns,policy_label).is_err() {
 +                tracing::error!("timing log failed");
 +                return;
 +            }

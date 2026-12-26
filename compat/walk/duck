@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Board-local agent CLI. Positions in radians, CLI tilt and head angles in degrees."""
+import argparse
+from contextlib import nullcontext
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+root = Path(__file__).resolve().parent
+sys.path.insert(0, str(root))
+import walk
+
+unit = "duck-core.service"
+legs = (*range(5), *range(10, 15))
+
+
+def command(method, **params):
+    result = walk.rpc("robot." + method, **params)
+    if not result["accepted"]:
+        raise RuntimeError(result.get("reason", method + " refused"))
+
+
+def status():
+    f = walk.rpc("robot.subscribe", hz=50)
+    g = walk.rpc("gateway.status")
+    h = walk.rpc("robot.health")
+    meta = g["startup"]
+    q = f["joints"]
+    def distance(pose):
+        return sum(abs(q[i] - meta[pose][i]) for i in legs) / len(legs)
+    sit = distance("sit")
+    seated = sit < min(distance("home"), meta["seat_distance"])
+    x, y, z = f["safety"]["gravity"]
+    rest = f.get("rest") or {}
+    o = g["outputs"]
+    mask = o["mask"] if o else 0
+    f.update(
+        bracing=g.get("bracing",False),enabled=g["powered"], torque_ids=[v for i,v in enumerate(meta["ids"]) if mask & (1<<i)],
+        ids=meta["ids"], seated=seated, seat_distance=sit, home_distance=distance("home"),
+        pitch=math.degrees(math.asin(max(-1., min(1.,x)))), roll=math.degrees(math.atan2(-y,-z)),
+        six_face=g["six_face"], rest=rest, output=o, trace=g["frame"],
+        health=h, feedback_ms=g["feedback_age_ms"],
+        phase=rest.get("phase") or f["policy"],
+    )
+    return f
+
+
+def standing(s):
+    return (s["policy"]=="stand" and not s["rest"] and not s["seated"]
+            and not s["safety"]["fallen"] and s["safety"]["gravity"][2] < -0.9
+            and len(s["torque_ids"])==14)
+
+
+def seated(s):
+    return s["seated"] and s["safety"]["gravity"][2] < -0.9 and math.hypot(*s["gyro"])<0.15
+
+
+def wait(test, label, duration=12, stable=0):
+    begin = time.monotonic()
+    since = None
+    while True:
+        s = status()
+        now = time.monotonic()
+        if test(s):
+            if since is None:
+                since = now
+            if now-since >= stable:
+                return s
+        else:
+            since = None
+        if now-begin > duration:
+            raise RuntimeError(f"{label} 未确认，{brief(s)}")
+        time.sleep(.04)
+
+
+def stopped(s):
+    return (s["policy"] not in ("walk","settle")
+            and not any(s["move"]["requested"])
+            and max(map(abs,s["move"]["applied"])) < 0.001)
+
+
+def stop():
+    walk.stop()
+    return wait(stopped, "收步")
+
+
+def brace():
+    s = status()
+    if not s["enabled"]:
+        walk.rpc("gateway.brace")
+    s=wait(lambda x: x["enabled"] and not x["bracing"] and seated(x), "收拢到坐姿", stable=.6)
+    if s["policy"]=="held":
+        command("enable", on=True)
+    return wait(lambda x:x["policy"]=="sit" and seated(x), "坐姿接管", stable=.45)
+
+
+def stand():
+    s = status()
+    if not s["enabled"] and s["seat_distance"] < s["home_distance"] and (
+        not s["seated"] or s["joints"][5] < math.radians(-80)
+    ):
+        s = brace()
+    if s["rest"]:
+        command("rest", on=False)
+    elif not s["enabled"]:
+        command("enable", on=True)
+    elif s["policy"]=="sit":
+        command("do", skill="sit_toggle")
+    elif s["policy"]=="held":
+        command("enable", on=True)
+    elif s["policy"] in ("walk","settle"):
+        walk.stop()
+    return wait(standing, "站立", duration=20, stable=.5)
+
+
+def sit():
+    s = stop()
+    if not s["enabled"]:
+        if seated(s):
+            return s
+        s = stand()
+    if s["policy"] != "sit" and not s["rest"]:
+        if not standing(s):
+            s = wait(standing, "等待起立")
+        command("do", skill="sit_toggle")
+    return wait(lambda f: f["policy"]=="sit" and seated(f), "坐稳", stable=.45)
+
+
+def rest(deep):
+    s = sit()
+    if not s["enabled"]:
+        return s
+    if not s["rest"] or (deep and not s["rest"].get("deep")):
+        command("rest", on=True, deep=deep)
+    return wait(lambda f: f["phase"]=="resting" and
+                len(f["torque_ids"])==(0 if f["rest"]["deep"] else 4), "休息", stable=.45)
+
+
+def service(action):
+    subprocess.run(["sudo","-S","-p","","systemctl",action,unit],check=True)
+
+
+def start():
+    if not subprocess.run(["systemctl","is-active","--quiet",unit]).returncode:
+        return status()
+    service("start")
+    end = time.monotonic()+12
+    while time.monotonic()<end:
+        try:
+            s=status()
+            if s["health"].get("battery") and s["health"].get("imu",{}).get("ready"):
+                return s
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        time.sleep(.1)
+    raise RuntimeError("启动未确认，请查看 journalctl -u "+unit)
+
+
+def shutdown():
+    s = status()
+    if s["enabled"]:
+        if not (s["rest"].get("deep") and s["phase"]=="resting"):
+            s=rest(True)
+        if not s["seated"] or s["torque_ids"]:
+            raise RuntimeError("未处于稳定卸力坐姿，保留当前会话")
+        command("relax")
+        s=wait(lambda f: not f["enabled"] and not f["torque_ids"], "卸力")
+    service("stop")
+    if subprocess.run(["systemctl","is-failed","--quiet",unit]).returncode==0:
+        raise RuntimeError("控制器退出异常，检查日志及总线交接")
+    if Path("/sys/module/pdb_uart/refcnt").read_text().strip()!="0" or Path("/dev/shm/duck-policy.transaction").stat().st_size:
+        raise RuntimeError("总线尚未交接")
+    return dict(s,phase="shutdown")
+
+
+def deploy(path, resume):
+    binary=root/"robotd"
+    if path:
+        staged=root/"robotd.new"
+        shutil.copyfile(path, staged)
+        staged.chmod(0o755)
+        subprocess.run([staged,"--help"],stdout=subprocess.DEVNULL,check=True)
+    shutdown()
+    if path:
+        os.replace(staged,binary)
+    s=start()
+    if resume:
+        s=stand()
+    s["binary_sha256"]=hashlib.file_digest(binary.open("rb"),"sha256").hexdigest()
+    return s
+
+
+def run(a):
+    action=a.action
+    if action=="start":
+        return start()
+    if action=="status":
+        return status()
+    if action=="stop":
+        return stop()
+    if action=="relax":
+        walk.stop()
+        command("relax")
+        return wait(lambda s:not s["enabled"] and not s["torque_ids"],"卸力")
+    if action=="capture":
+        end=time.monotonic()+a.time
+        with a.out.open("x") as f:
+            while time.monotonic()<end:
+                s=status()
+                print(json.dumps(s,separators=(",",":")),file=f)
+        return status()
+    if action=="move":
+        if not standing(status()):
+            raise RuntimeError("请先完成 stand")
+        completed=walk.move(a.vx,a.yaw,a.time,a.vy)
+        s=wait(lambda f:stopped(f) and standing(f),"停步",stable=.4)
+        s["interrupted"]=not completed
+        return s
+    with walk.claim():
+        if action=="brace":
+            return brace()
+        if action=="hold":
+            walk.rpc("gateway.hold")
+            return wait(lambda f: f["policy"]=="held" and len(f["torque_ids"])==14,"保持")
+        if action=="init":
+            command("init")
+            return wait(lambda f: f["enabled"] and f["policy"]=="held" and f["home_distance"]<.25,"回中",stable=.35)
+        if action in ("stand","wake","recover"):
+            return stand()
+        if action=="sit":
+            return sit()
+        if action=="rest":
+            return rest(a.deep)
+        if action=="head":
+            values=[math.radians(x) for x in (a.neck,a.pitch,a.yaw,a.roll)]
+            command("head", **dict(zip(("neck_pitch","head_pitch","head_yaw","head_roll"),values)))
+            return wait(lambda f: max(abs(x-y) for x,y in zip(f["head"],values))<.01,"头部指令")
+        if action=="shutdown":
+            return shutdown()
+        if action in ("restart","deploy"):
+            return deploy(getattr(a,"binary",None),a.stand)
+
+
+def brief(f):
+    h=f["health"]
+    return (f'{f["phase"]} 扭矩 {len(f["torque_ids"])}/15 坐姿距离 {f["seat_distance"]:.3f} '
+            f'俯仰 {f["pitch"]:.1f}° 横滚 {f["roll"]:.1f}° 跌倒 {f["safety"]["fallen"]} '
+            f'{(h.get("battery") or {}).get("volts",0):.2f} V '
+            f'{(h.get("motors") or {}).get("max_c",0):.0f}°C {f["loop"]["hz"]:.1f} Hz')
+
+
+def depth():
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(2)
+        client.connect("/tmp/tofd.sock")
+        client.sendall(b'{"jsonrpc":"2.0","id":1,"method":"tof.stream","params":{}}\n')
+        f=client.makefile()
+        stream=json.loads(f.readline())["result"]
+        return dict(sensor=stream["sensor"], **json.loads(f.readline())["params"])
+
+
+def camera(out, seconds):
+    # The author's head-camera process supplies the sensor and ISP frames.
+    import cv2
+    cv2.setNumThreads(1)
+    folder=Path.home()/"visiond"
+    sys.path.insert(0,str(folder))
+    from visiond import frames
+    source=frames(str(folder/"duckcam"), every=3)
+    video=None
+    count=0
+    try:
+        for t, _, _, gray in source:
+            if count == 0:
+                start=t
+            count+=1
+            if t-start<.8:
+                continue
+            if not seconds:
+                if not cv2.imwrite(str(out),gray):
+                    raise RuntimeError("camera write failed")
+                return
+            if video is None:
+                video=cv2.VideoWriter(str(out),cv2.VideoWriter_fourcc(*"mp4v"),10,gray.shape[::-1],False)
+                if not video.isOpened():
+                    raise RuntimeError("video write failed")
+            video.write(gray)
+            if t-start>=seconds+.8:
+                return
+        raise RuntimeError("camera stream closed")
+    finally:
+        source.close()
+        if video is not None:
+            video.release()
+
+
+def main():
+    p=argparse.ArgumentParser()
+    commands=p.add_subparsers(dest="action",required=True)
+    for name in "start status hold init brace stand sit rest wake recover move stop head relax capture camera depth restart deploy shutdown".split():
+        c=commands.add_parser(name)
+        c.add_argument("--json",action="store_true")
+        if name=="rest":
+            c.add_argument("--deep",action="store_true")
+        if name=="move":
+            for axis in ("vx","vy","yaw"):
+                c.add_argument("--"+axis,type=float,default=0.)
+            c.add_argument("--time",type=float,required=True)
+        if name=="head":
+            for axis in ("neck","pitch","yaw","roll"):
+                c.add_argument("--"+axis,type=float,default=0.)
+        if name=="camera":
+            c.add_argument("--out",type=Path,required=True)
+            c.add_argument("--time",type=float,default=0)
+        if name=="capture":
+            c.add_argument("--time",type=float,required=True)
+            c.add_argument("--out",type=Path,required=True)
+        if name=="deploy":
+            c.add_argument("binary",type=Path)
+        if name in ("deploy","restart"):
+            c.add_argument("--stand",action="store_true")
+    a=p.parse_args()
+    try:
+        if a.action=="depth":
+            print(json.dumps(depth()))
+            return 0
+        if a.action=="camera":
+            camera(a.out,a.time)
+            return 0
+        s=run(a)
+        print(json.dumps(s,ensure_ascii=False) if a.json else brief(s))
+    except (RuntimeError,OSError,ValueError,subprocess.CalledProcessError) as e:
+        print(json.dumps({"error":str(e)},ensure_ascii=False) if a.json else str(e),file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__=="__main__":
+    sys.exit(main())

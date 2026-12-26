@@ -1,0 +1,13 @@
+[Unit]
+Description=DuckBuddy r16 direct controller
+After=pdb-uart7.service
+
+[Service]
+Type=exec
+User=@USER@
+WorkingDirectory=@DIR@
+ExecStart=@DIR@/walk.py run ground
+LimitRTPRIO=10
+CPUAffinity=6
+KillMode=mixed
+Restart=no

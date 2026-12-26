@@ -61,6 +61,7 @@ def run(
     dt=0.002,
     duration=3.0,
     hold=False,
+    sit=False,
 ):
     path = src / "hardware/rev-a/mjcf-hd1910" / f"{scene}.xml"
     halves = np.radians(np.full(14, play)) if play else None
@@ -117,7 +118,7 @@ def run(
         try:
             for tick in range(ramp + round((6 + duration) * 50)):
                 t = (tick - ramp) / 50
-                cmd = vx if not hold and 2 <= t < 2 + duration else 0.0
+                cmd = vx if not (hold or sit) and 2 <= t < 2 + duration else 0.0
                 mj.mj_forward(m, d)
                 gravity = -d.xmat[trunk].reshape(3, 3)[2]
                 q = d.qpos[qa] + (d.qpos[bq] if play else 0.0)
@@ -134,6 +135,7 @@ def run(
                     "quat": d.xquat[trunk].tolist(),
                     "vx": cmd,
                     "hold": hold,
+                    "sit_toggle": sit and tick-ramp in (100, 100+round(duration*50)),
                 }
                 proc.stdin.write(json.dumps(inputs) + "\n")
                 proc.stdin.flush()
@@ -157,7 +159,7 @@ def run(
                         foot=np.array([b in contact for b in feet]),
                         cmd=cmd,
                         goal=target,
-                        **{k: feedback[k] for k in ("policy", "limited")},
+                        **{k: feedback[k] for k in ("policy", "limited", "desired")},
                     )
                 )
                 if gravity[2] > -0.5 or d.qpos[2] < 0.05:
@@ -218,6 +220,7 @@ if __name__ == "__main__":
     p.add_argument("--play", default=1.0, type=float)
     p.add_argument("--kp", default=0, type=int)
     p.add_argument("--duration", type=float, default=3.0)
+    p.add_argument("--sit", action="store_true", help="站立两秒后坐下，按 duration 保持后再起立")
     p.add_argument("--hold", action="store_true", help="回中后保持 Home，不启动策略")
     p.add_argument("--save")
     a = vars(p.parse_args())

@@ -121,6 +121,7 @@ unsafe extern "C" {
     fn live_mode(h: Handle, limit: u16, ground: bool) -> i32;
     fn live_power(h: Handle, mask: u16, kp: *const u8) -> i32;
     fn live_gain(h: Handle, kp: *const u8) -> i32;
+    fn live_outputs(h: Handle, pos: *mut u16) -> u16;
     fn live_goals(h: Handle, pos: *const u16) -> i32;
 }
 fn error(msg: &str) -> IoError {
@@ -209,6 +210,8 @@ impl Drive {
 }
 pub struct GatewayIo {
     drive: Option<Drive>,
+    pub bounded: [f64; N],
+    pub brace: Option<(u64, [f64; N])>,
     pub config: FeetechConfig,
     pub board: Option<Board>,
     imu: SflpDecoder,
@@ -230,6 +233,8 @@ impl GatewayIo {
             config,
             board,
             drive: None,
+            bounded: [0.; N],
+            brace: None,
             stale: ImuStale::default(),
             sample: None,
             pending: false,
@@ -271,6 +276,12 @@ impl GatewayIo {
         });
         Ok(())
     }
+    pub fn outputs(&self) -> (u16, [u16; N]) {
+        let mut pos = [0; N];
+        let mask =
+            unsafe { live_outputs(self.board.as_ref().unwrap().0.as_ptr(), pos.as_mut_ptr()) };
+        (mask, pos)
+    }
     fn power(&mut self, on: bool, limp: [bool; N]) -> Result<()> {
         let mut d = self.drive.ok_or_else(denied)?;
         let old = d.mask();
@@ -286,24 +297,35 @@ impl GatewayIo {
             if !self.imu.ready() || now() - s.start_ns > 20_000_000 {
                 return Err(error("not ready to arm"));
             }
-            let angles = from_fn(|j| {
+            let angles: [f64; N] = from_fn(|j| {
                 counts_to_rad(
                     s.pos[j] as u16,
                     self.config.signs[j],
                     self.config.offsets[j],
                 )
             });
-            let bounded = travel::constrain(angles);
+
             for (j, angle) in angles.into_iter().enumerate() {
                 let [lo, hi] = d.limits[j];
-                // One count of jitter was observed on the jig after a power cycle.
-                let tick = std::f64::consts::TAU / 4096.;
-                // The passive beak rests a few counts past zero when closed.
-                // This only affects the start check, never a driven target.
-                if j == 9 && self.config.limp[j] && (-4. * tick..0.).contains(&angle) {
+                // Arm only at the measured position. Resting joints may sag
+                // past a command limit; do not drive them there intentionally.
+                if mask & !old & (1 << j) == 0 {
                     continue;
                 }
-                if angle < lo - tick || angle > hi + tick || (bounded[j] - angle).abs() > tick {
+                // Passive roll at rest reached +24.9° / -23.6°. These
+                // are capture positions only, not newly permitted targets.
+                let tick = std::f64::consts::TAU / 4096.;
+                let lo = if j == 11 {
+                    lo.min(-23.6_f64.to_radians())
+                } else {
+                    lo
+                };
+                let hi = if j == 1 {
+                    hi.max(24.9_f64.to_radians())
+                } else {
+                    hi
+                };
+                if angle < lo - tick || angle > hi + tick {
                     return Err(IoError::Bus(format!(
                         "{} outside calibrated range",
                         JOINT_NAMES[j]
@@ -490,6 +512,20 @@ impl RobotIo for GatewayIo {
         {
             return Err(error("target outside measured travel"));
         }
+        // A powered-off neck can be past the command range. During initial
+        // pickup only, interpolate inward from the actual unpowered pose.
+        let bounded = if let Some((since, from)) = self.brace {
+            let progress = (now() - since) as f64 / 2_000_000_000.;
+            if progress >= 1. {
+                self.brace = None;
+                bounded
+            } else {
+                from_fn(|j| from[j] + (bounded[j] - from[j]) * progress)
+            }
+        } else {
+            bounded
+        };
+        self.bounded = bounded;
         let pos = self.counts(bounded)?;
         check(unsafe { live_goals(self.board.as_ref().unwrap().0.as_ptr(), pos.as_ptr()) })
     }

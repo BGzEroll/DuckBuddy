@@ -2,6 +2,8 @@
 """Local r16 controller. No startup torque, raw frame API or automatic restart."""
 
 import argparse
+import fcntl
+import contextlib
 import json
 import math
 import os
@@ -23,13 +25,18 @@ def rpc(method, **params):
         client.connect(str(sock))
         req = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
         client.sendall(json.dumps(req).encode() + b"\n")
-        res = json.loads(client.makefile().readline())
+        stream = client.makefile()
+        res = json.loads(stream.readline())
+        if "error" not in res and method == "robot.subscribe":
+            return json.loads(stream.readline())["params"]
     if "error" in res:
         raise RuntimeError(res["error"])
     return res["result"]
 
 
-def run(mode, record, six_face=False):
+def run(mode, record, six_face=None):
+    if six_face is None:
+        six_face = json.loads((profile / "profile.json").read_text()).get("six_face", False)
     subprocess.run(
         ["sha256sum", "-c", "--quiet", "models.sha256"], cwd=root, check=True
     )
@@ -86,18 +93,58 @@ def run(mode, record, six_face=False):
     return child.returncode
 
 
-def move(vx, vyaw, seconds):
-    if not all(map(math.isfinite, (vx, vyaw, seconds))) or seconds <= 0:
-        raise ValueError("速度和时间须是有限值，时间须为正")
-    stop_file.touch()
-    mark = stop_file.stat().st_mtime_ns
-    end = time.monotonic() + seconds
+def claim():
+    lease = (root / "motion.lock").open("a")
     try:
-        while time.monotonic() < end and stop_file.stat().st_mtime_ns == mark:
-            rpc("robot.move", vx=vx, vy=0.0, vyaw=vyaw)
-            time.sleep(0.04)
-    finally:
-        rpc("robot.stop")
+        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lease.close()
+        raise RuntimeError("已有控制任务，先执行 stop")
+    return lease
+
+
+@contextlib.contextmanager
+def command_lock():
+    with stop_file.open("a+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield f
+
+
+def stop():
+    # A human stop invalidates the current task before issuing the IPC stop.
+    with command_lock() as f:
+        f.truncate(0)
+        f.write(str(time.monotonic_ns()))
+        f.flush()
+        return rpc("robot.stop")
+
+
+def stamp():
+    return stop_file.read_bytes() if stop_file.exists() else b""
+
+
+def twist(mark, vx, vy, yaw):
+    with command_lock():
+        if stamp() != mark:
+            return False
+        return rpc("robot.move", vx=vx, vy=vy, vyaw=yaw)["accepted"]
+
+
+def move(vx, vyaw, seconds, vy=0.0):
+    if not all(map(math.isfinite, (vx, vy, vyaw, seconds))) or seconds <= 0:
+        raise ValueError("速度和时间须是有限值，时间须为正")
+    with claim():
+        with command_lock():
+            mark = stamp()
+        end = time.monotonic() + seconds
+        try:
+            while time.monotonic() < end:
+                if not twist(mark, vx, vy, vyaw):
+                    return False
+                time.sleep(min(0.04, max(0, end - time.monotonic())))
+        finally:
+            stop()
+        return True
 
 
 def main():
@@ -106,10 +153,11 @@ def main():
     start = cmd.add_parser("run")
     start.add_argument("mode", choices=("read", "shadow", "bench", "ground"))
     start.add_argument("--record", type=Path)
-    start.add_argument("--six-face", action="store_true", help="仅当前 PDB 临时补正")
+    start.add_argument("--six-face", action=argparse.BooleanOptionalAction, help="覆盖当前 PDB 补正开关")
     go = cmd.add_parser("move")
     go.add_argument("vx", type=float)
     go.add_argument("seconds", type=float)
+    go.add_argument("--vy", type=float, default=0.0)
     go.add_argument("--yaw", type=float, default=0.0)
     for name in ("hold", "init", "steps", "enable", "disable", "stop", "relax", "status"):
         cmd.add_parser(name)
@@ -123,7 +171,7 @@ def main():
         signal.signal(signal.SIGHUP, stop)
         return run(args.mode, args.record, args.six_face)
     if args.action == "move":
-        return move(args.vx, args.yaw, args.seconds)
+        return int(not move(args.vx, args.yaw, args.seconds, args.vy))
     if args.action == "status":
         state = rpc("gateway.status")
         print(
@@ -144,9 +192,12 @@ def main():
         print(json.dumps(rpc("robot.health")))
         return
     if args.action in ("stop", "disable", "relax"):
-        stop_file.touch()
+        result = stop()
+        if args.action == "stop":
+            print(result)
+            return int(not result["accepted"])
     if args.action == "steps":
-        return move(0.16, 0.0, 2.0)
+        return int(not move(0.16, 0.0, 2.0))
     if args.action == "hold":
         reply = rpc("gateway.hold")
     elif args.action in ("enable", "disable"):
