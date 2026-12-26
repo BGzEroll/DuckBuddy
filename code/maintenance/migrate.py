@@ -19,7 +19,7 @@ def require(condition, why):
 
 class Probe:
     def __init__(self):
-        self.sock = socket.create_connection(('127.0.0.1', 6666), timeout=3)
+        self.sock = socket.create_connection(('127.0.0.1', 19666), timeout=3)
         require(self.read(BOX) in (READY, DONE), 'mailbox not ready')
 
     def command(self, cmd):
