@@ -1,0 +1,7 @@
+trial,id,kp,kd,speed_code,current_limit_raw,start,delta,peak_displacement,end,peak_current_raw,min_voltage_raw,max_temp_c,frames,target_errors,motion_pass,all_off
+ankle14,14,5,0,16,200,2053,24,0,2053,38,73,22,60,0,0,1
+ankle14-free,14,5,0,16,200,2058,24,0,2058,37,73,22,60,0,0,1
+ankle14-kp8,14,8,0,16,200,2058,24,7,2065,47,73,22,60,0,0,1
+ankle14-reverse,14,8,0,16,200,2065,-36,-12,2054,46,73,22,60,0,0,1
+ankle14-kp10,14,10,0,16,200,2054,36,22,2073,53,73,22,60,0,0,1
+ankle14-kp20,14,20,0,16,200,2074,-24,-14,2068,49,73,22,60,0,1,1

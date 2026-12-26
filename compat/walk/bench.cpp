@@ -83,7 +83,7 @@ int main(int argc, char **argv) {
   int id = atoi(argv[2]), delta = atoi(argv[3]), lo = atoi(argv[4]),
       hi = atoi(argv[5]), limit = atoi(argv[6]);
   int gain = argc == 8 ? atoi(argv[7]) : 5;
-  if (gain < 1 || gain > 10 || id < 10 || id > 24 || delta < -36 ||
+  if (gain < 1 || gain > 20 || id < 10 || id > 24 || delta < -36 ||
       delta > 36 || !delta || lo < 0 || hi > 4095 || lo >= hi || limit < 1 ||
       limit > hd1910_max_current_counts)
     return 2;
