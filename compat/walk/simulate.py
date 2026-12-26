@@ -61,6 +61,7 @@ def run(
     dt=0.002,
     duration=3.0,
     hold=False,
+    balance=False,
 ):
     path = src / "hardware/rev-a/mjcf-hd1910" / f"{scene}.xml"
     halves = np.radians(np.full(14, play)) if play else None
@@ -117,7 +118,7 @@ def run(
         try:
             for tick in range(ramp + round((6 + duration) * 50)):
                 t = (tick - ramp) / 50
-                cmd = vx if not hold and 2 <= t < 2 + duration else 0.0
+                cmd = vx if not (hold or balance) and 2 <= t < 2 + duration else 0.0
                 mj.mj_forward(m, d)
                 gravity = -d.xmat[trunk].reshape(3, 3)[2]
                 q = d.qpos[qa] + (d.qpos[bq] if play else 0.0)
@@ -134,6 +135,7 @@ def run(
                     "quat": d.xquat[trunk].tolist(),
                     "vx": cmd,
                     "hold": hold,
+                    "balance": balance,
                 }
                 proc.stdin.write(json.dumps(inputs) + "\n")
                 proc.stdin.flush()
@@ -222,7 +224,9 @@ if __name__ == "__main__":
     p.add_argument("--play", default=1.0, type=float)
     p.add_argument("--kp", default=0, type=int)
     p.add_argument("--duration", type=float, default=3.0)
-    p.add_argument("--hold", action="store_true", help="回中后保持 Home，不启动策略")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--balance", action="store_true", help="双脚支撑下用足底与陀螺仪估计倾斜")
+    group.add_argument("--hold", action="store_true", help="回中后保持 Home，不启动策略")
     p.add_argument("--save")
     a = vars(p.parse_args())
     save = a.pop("save")

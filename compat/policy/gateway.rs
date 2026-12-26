@@ -484,3 +484,53 @@ impl RobotIo for GatewayIo {
         check(unsafe { live_goals(self.board.as_ref().unwrap().0.as_ptr(), pos.as_ptr()) })
     }
 }
+
+/// Supported, two-foot stance only. At small yaw the average sole normal
+/// supplies a low-frequency reference. The live gyro tracks faster motion.
+#[derive(Default)]
+pub struct Stance {
+    down: Option<[f64; 3]>,
+    last: Option<[f64; N]>,
+}
+
+impl Stance {
+    pub fn observe(&mut self, s: &mut Sensors, dt: f64) {
+        let q = s.positions;
+        let pitch = (q[2] - q[3] + q[4] - q[12] + q[13] - q[14]) * 0.5;
+        let roll = (q[1] + q[11]) * 0.5;
+        let foot = [
+            -pitch.sin(),
+            roll.sin() * pitch.cos(),
+            -roll.cos() * pitch.cos(),
+        ];
+        let mut down = foot;
+        if let Some([x, y, z]) = self.down {
+            let [a, b, c] = s.imu.gyro;
+            let rate = [y * c - z * b, z * a - x * c, x * b - y * a];
+            let last = [x, y, z];
+            for j in 0..3 {
+                down[j] = last[j] + dt * (rate[j] + foot[j] - last[j]);
+            }
+            let norm = down.iter().map(|v| v * v).sum::<f64>().sqrt();
+            down = down.map(|v| v / norm);
+        }
+        s.imu.gravity = down;
+        self.down = Some(down);
+    }
+
+    pub fn limit(&mut self, target: &mut [f64; N]) {
+        let band = 80. * std::f64::consts::TAU / 4096.;
+        let step = 12. * std::f64::consts::TAU / 4096.;
+        let last = self.last.unwrap_or(duck_control::DEFAULT_POSITION);
+        for ((v, home), prev) in target
+            .iter_mut()
+            .zip(duck_control::DEFAULT_POSITION)
+            .zip(last)
+        {
+            *v = v
+                .clamp(home - band, home + band)
+                .clamp(prev - step, prev + step);
+        }
+        self.last = Some(*target);
+    }
+}

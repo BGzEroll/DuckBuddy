@@ -73,7 +73,7 @@ def run(mode, record):
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
-        if child.returncode < 0 and mode == "bench":
+        if child.returncode < 0 and mode in ("bench", "balance"):
             # A new owner may only open after an unambiguous handover.
             result = subprocess.run([root / "bench", "relax"], check=False)
             if result.returncode:
@@ -101,7 +101,7 @@ def main():
     parser = argparse.ArgumentParser()
     cmd = parser.add_subparsers(dest="action", required=True)
     start = cmd.add_parser("run")
-    start.add_argument("mode", choices=("read", "shadow", "bench", "ground"))
+    start.add_argument("mode", choices=("read", "shadow", "bench", "balance", "ground"))
     start.add_argument("--record", type=Path)
     go = cmd.add_parser("move")
     go.add_argument("vx", type=float)
@@ -132,6 +132,7 @@ def main():
                         "feedback_age_ms",
                         "motion_allowed",
                         "powered",
+                        "balance",
                     )
                 }
             )

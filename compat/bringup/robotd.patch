@@ -20,7 +20,7 @@
      fake: bool,
 +    #[arg(long, conflicts_with = "fake")]
 +    read_only: bool,
-+    #[arg(long, value_parser=["bench","ground"], conflicts_with_all=["fake","read_only"],requires="params")]
++    #[arg(long, value_parser=["bench","balance","ground"], conflicts_with_all=["fake","read_only"],requires="params")]
 +    motion: Option<String>,
 +    #[arg(long, requires = "read_only")]
 +    shadow: bool,
@@ -49,7 +49,7 @@
 +        return ExitCode::FAILURE;
 +    }
 +    if args.read_only {
-+        monitor::Monitor::install(args.record.clone(), args.shadow, args.replay.clone(),None);
++        monitor::Monitor::install(args.record.clone(), args.shadow, false, args.replay.clone(),None);
 +    } else if let Some(mode) = &args.motion {
 +        let path = params_path.with_file_name("profile.json");
 +        let profile = match std::fs::read(&path).map_err(|e|e.to_string())
@@ -57,7 +57,7 @@
 +            Ok(p)=>p,
 +            Err(e)=>{tracing::error!(%e,"physical calibration required");return ExitCode::FAILURE;}
 +        };
-+        monitor::Monitor::install(args.record.clone(),false,None,Some((profile, mode=="ground")));
++        monitor::Monitor::install(args.record.clone(),false,mode=="balance",None,Some((profile, mode=="ground")));
      }
 
 @@ -887,14 +922,6 @@
@@ -227,9 +227,11 @@
 +    };
      let mut ticker = tokio::time::interval(period);
      // `Skip`, not `Burst` and not `Delay`.
-@@ -1700,4 +1696,5 @@
+@@ -1700,4 +1696,7 @@
      }
 
++    let balance = monitor::SESSION.get().is_some_and(|m| m.balance);
++    let mut stance = gateway::Stance::default();
 +    let mut late_completions = 0;
      while !state.shutdown.load(Ordering::Relaxed) {
          ticker.tick().await;
@@ -291,7 +293,20 @@
 +        let mut stages = [0;3];
          let (mut targets, gain, moving, policy_label) = match (driving, sensors.as_ref()) {
              // The limp-fall sequence, before anything else — `driving` is false throughout,
-@@ -2695,4 +2726,9 @@
+@@ -2690,4 +2723,11 @@
+                 let step_start = Instant::now();
++                let mut input = *sensors;
++                if balance {
++                    if leg_blend.as_ref().is_some_and(|(_, t)| *t == 0.) {
++                        stance = gateway::Stance::default();
++                    }
++                    stance.observe(&mut input, dt);
++                }
+                 let stepped =
+-                    controller.step(sensors, &command, snapshot.pose.active, dt, scale_mult);
++                    controller.step(&input, &command, snapshot.pose.active, dt, scale_mult);
+                 step_ms = step_start.elapsed().as_secs_f64() * 1e3;
+@@ -2695,4 +2735,9 @@
                      Ok(mut step) => (
                          {
 +                            stages = step.stage_ns;
@@ -301,6 +316,18 @@
 +                            }
                              if params.safety.head_band_deg > 0.0 {
                                  band_head(
+@@ -2716,4 +2761,11 @@
+                             }
++                            if balance {
++                                if step.label != "stand" {
++                                    tracing::error!("unexpected policy in supported balance");
++                                    return;
++                                }
++                                stance.limit(&mut step.targets);
++                            }
+                             step.targets
+                         },
+                         step.gain,
 @@ -2723,4 +2759,8 @@
                      ),
                      Err(e) => {

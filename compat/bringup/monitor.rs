@@ -23,6 +23,7 @@ pub struct Monitor {
     pub trace: Option<PathBuf>,
     pub replay: Option<PathBuf>,
     pub shadow: bool,
+    pub balance: bool,
     pub failed: AtomicBool,
     powered: AtomicBool,
     pub hold_requested: AtomicBool,
@@ -38,8 +39,7 @@ pub fn readonly() -> bool {
 pub fn live() -> bool {
     SESSION.get().is_some_and(|m| m.live.is_some())
 }
-// The r16 ramp ends on a timer. Live engagement also needs the joints
-// to have reached Home to within one 80-count command step.
+// The r16 ramp ends on a timer. Check the measured pose before handoff.
 pub fn home_refusal(homed: bool) -> Option<String> {
     let m = SESSION.get()?;
     let (profile, _) = m.live.as_ref()?;
@@ -60,13 +60,16 @@ pub fn home_refusal(homed: bool) -> Option<String> {
             (home.abs_diff(s.pos[j] as u16), map.id[j])
         })
         .max()?;
-    (error > 80).then(|| format!("ID {id} is {error} counts from Home, still holding"))
+    // The bounded stance mode tolerates loaded deflection up to 10 degrees.
+    let tolerance = if m.balance { 114 } else { 80 };
+    (error > tolerance).then(|| format!("ID {id} is {error} counts from Home, still holding"))
 }
 
 impl Monitor {
     pub fn install(
         trace: Option<PathBuf>,
         shadow: bool,
+        balance: bool,
         replay: Option<PathBuf>,
         live: Option<(Profile, bool)>,
     ) {
@@ -77,6 +80,7 @@ impl Monitor {
                     trace,
                     replay,
                     shadow,
+                    balance,
                     failed: false.into(),
                     powered: false.into(),
                     hold_requested: false.into(),
@@ -103,6 +107,9 @@ impl Monitor {
             | "robot.mode"
             | "robot.modelApi"
             | "robot.safeToRestart" => None,
+            "robot.move" | "robot.head" | "robot.pose" if self.balance => {
+                err("supported balance only")
+            }
             "robot.init" | "robot.enable" | "robot.relax" | "robot.stop" | "robot.move"
             | "robot.head" | "robot.pose"
                 if self.live.is_some() =>
@@ -128,7 +135,7 @@ impl Monitor {
                     id,
                     &json!({"backend":if self.live.is_some(){"direct-live"}else if self.replay.is_some(){"recording-replay"}else{"gateway-read-only"},"shadow":self.shadow,
                     "feedback_age_ms":feedback_age,"powered":self.powered.load(Ordering::Relaxed),
-                    "motion_allowed":self.live.is_some(),"writes_blocked":self.locked.load(Ordering::Relaxed),
+                    "motion_allowed":self.live.is_some(),"balance":self.balance,"writes_blocked":self.locked.load(Ordering::Relaxed),
                     "startup":self.info.get(),"age_us":age,"frame":last.as_deref()}),
                 ))
             }

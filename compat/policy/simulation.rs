@@ -13,6 +13,8 @@ struct Input {
     vx: f64,
     #[serde(default)]
     hold: bool,
+    #[serde(default)]
+    balance: bool,
 }
 
 pub fn run(mode: &str, ramp: u32) -> Result<()> {
@@ -25,6 +27,7 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
     let mut last_speed = None;
     let mut last_pos = None;
     let mut start = None;
+    let mut stance = Stance::default();
     let mut out = stdout().lock();
     let decode = |raw: [u16; N]| from_fn(|j| counts_to_rad(raw[j], c.signs[j], c.offsets[j]));
     let mut safety = Safety::new(FakeIo::new().frozen(), SafetyConfig::default());
@@ -37,7 +40,7 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
                 * RAD_PER_SEC_PER_COUNT
         });
         let positions = decode(raw);
-        let sensors = Sensors {
+        let mut sensors = Sensors {
             positions,
             velocities: last_speed.replace(velocity).unwrap_or(velocity),
             imu: ImuData {
@@ -61,6 +64,9 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
             (DEFAULT_POSITION, p.gain, "held")
         } else {
             command.twist[0] += 0.2 * (u.vx - command.twist[0]);
+            if u.balance {
+                stance.observe(&mut sensors, 0.02);
+            }
             let step = controller.step(&sensors, &command, false, 0.02, 1.)?;
             finite(&step)?;
             let a = ((tick as u32 - ramp) as f64 / 40.).min(1.);
@@ -70,6 +76,9 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
                 step.label,
             )
         };
+        if u.balance && label == "stand" {
+            stance.limit(&mut target);
+        }
         target[9] = 0.;
         safety.observe(&sensors, PERIOD);
         safety.apply(target, previous, gain)?;
