@@ -42,8 +42,7 @@ golden = struct.pack(
 assert encode(16, 65535, golden) == Path("golden.bin").read_bytes()
 app = (repo / "code/pdb/build/pdb.bin").read_bytes()
 for data in [
-    (repo / "code/pdb/build" / p).read_bytes()
-    for p in ("factory.bin", "boot.bin")
+    (repo / "code/pdb/build" / p).read_bytes() for p in ("factory.bin", "boot.bin")
 ] + [app[:180], bytes(512), app[:192] + b"XXXX" + app[196:]]:
     try:
         image.check(data)
@@ -90,10 +89,10 @@ def exchange(b):
         if b[5] == 1:
             return status(b[3], b"") if b[3] != 24 else b""
         if b[5] == 3:
-            assert b[3] == 10 and b[6:8] == bytes([40,0])
+            assert b[3] == 10 and b[6:8] == bytes([40, 0])
             return status(10, b"")
         if b[5] == 0x83:
-            assert b[6:-1] == bytes([40,1,10,0,11,0])
+            assert b[6:-1] == bytes([40, 1, 10, 0, 11, 0])
             return b""
         ids = b[3:4] if b[5] == 2 else b[8:-1]
         return b"".join(status(i, regs[i][b[6] : b[6] + b[7]]) for i in ids)
@@ -117,7 +116,7 @@ for case in range(8):
     with tempfile.TemporaryDirectory() as folder:
         mark = Path(folder) / "mark"
         proc = subprocess.Popen(["./pty", os.ttyname(slave), mark, str(case)])
-        for _ in range(36 if not case else {6:3, 7:2}.get(case, 1)):
+        for _ in range(36 if not case else {6: 3, 7: 2}.get(case, 1)):
             b = os.read(master, 512)
             reply = exchange(b)
             if case == 1:
