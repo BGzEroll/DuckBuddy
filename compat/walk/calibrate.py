@@ -4,6 +4,7 @@ import argparse
 import json
 import subprocess
 import sys
+import tomllib
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -12,6 +13,10 @@ from threading import Lock
 root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "build/bring/src/tools/joint_align"))
 import server as align
+
+mapping = tomllib.loads((root / "compat/policy/mapping.toml").read_text())
+id_by_joint = dict(zip(mapping["joint"], mapping["id"], strict=True))
+ids = [id_by_joint[name] for name in align.JOINT_NAMES]
 
 # Directions at q=0 from joint_align MJCF xaxis. Trunk axes forward, left, up.
 moves = [
@@ -56,22 +61,28 @@ def references():
             (folder / f"{i}-{deg}.jpg").write_bytes(data)
 
 
-def measure(start, end, jig):
-    # A loose joint can sag when the robot leaves the jig. Identify the
-    # movement relative to its starting pose, but keep the jig's ID zero.
-    delta = [b - a for a, b in zip(start, end, strict=True)]
-    order = sorted(range(15), key=lambda k: abs(delta[k]), reverse=True)
-    k = order[0]
-    if abs(delta[k]) > 2048:
-        raise ValueError("读数跨过单圈边界，请停止并检查该轴，不要继续掰")
-    if abs(delta[k]) < 45 or abs(delta[k]) < 2 * abs(delta[order[1]]):
-        raise ValueError("变化太小或多个关节一起动，请扶住相邻关节再试")
+def joint_position(sid):
+    samples = sample(f"p{sid}", 6)
+    value = round(sum(samples) / len(samples))
+    if any(abs(x - value) > 5 for x in samples):
+        raise ValueError(f"请让 ID {sid} 暂停一下再点记录，其他关节可以动")
+    return value
+
+
+def measure(sid, start, end, jig):
+    delta = end - start
+    if abs(delta) > 2048:
+        raise ValueError(f"ID {sid} 跨过单圈边界，请停止并检查")
+    if abs(delta) < 20:
+        raise ValueError(
+            f"ID {sid} 只变化了 {abs(delta)} 个计数，请再移动一点或核对 ID"
+        )
     return {
-        "id": k + 10,
-        "sign": 1 if delta[k] > 0 else -1,
-        "offset": jig[k] - 2048,
-        "delta": delta[k],
-        "wrap": min(start[k], end[k]) < 0 or max(start[k], end[k]) > 4095,
+        "id": sid,
+        "sign": 1 if delta > 0 else -1,
+        "offset": jig[sid - 10] - 2048,
+        "delta": delta,
+        "wrap": min(start, end) < 0 or max(start, end) > 4095,
     }
 
 
@@ -106,23 +117,21 @@ def record(j, step):
         (folder / f"imu-{j}.json").write_text(json.dumps(frames))
         result = {"samples": len(frames)}
     elif step == "start":
-        pending[j] = stationary()
+        pending[j] = joint_position(ids[j])
         return {"ready": True}
     elif step == "direction":
         if j not in pending:
-            raise ValueError("请先点开始识别")
+            raise ValueError("请先点记录起点")
         result = measure(
-            pending[j], stationary(), json.loads(jig_path.read_text())["pos"]
+            ids[j],
+            pending[j],
+            joint_position(ids[j]),
+            json.loads(jig_path.read_text())["pos"],
         )
-        for i, other in records.items():
-            if other.get("id") == result["id"] and key != i:
-                raise ValueError(
-                    f"ID {result['id']} 已记录在第 {int(i) + 1} 项，请检查关节"
-                )
         del pending[j]
     elif step in ("positive", "negative") and key in records:
         result = records[key].copy()
-        value = stationary()[result["id"] - 10]
+        value = joint_position(ids[j])
         delta = (value - 2048 - result["offset"]) * result["sign"]
         if not 0 <= value <= 4095 or abs(delta) > 2048:
             raise ValueError("超出单圈，请停止并检查，不要继续掰")
@@ -161,10 +170,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(
                 Path(__file__).with_name("calibrate.html").read_bytes(), "text/html"
             )
+        if self.path == "/ids.png":
+            return self.reply(
+                (root / "model/cad/previews/DuckBuddy-servo-ids.png").read_bytes(),
+                "image/png",
+            )
         if self.path == "/list":
             return self.reply(
                 {
                     "names": [align.JOINT_CN[n] for n in align.JOINT_NAMES] + poses,
+                    "ids": ids,
                     "moves": moves,
                     "done": records,
                     "jig": json.loads(jig_path.read_text())
@@ -218,6 +233,10 @@ if __name__ == "__main__":
     jig_path = folder / "jig.json"
     output = folder / "manual.json"
     records = json.loads(output.read_text()) if output.exists() else {}
+    # Older versions guessed IDs from the largest movement of any joint.
+    records = {
+        k: r for k, r in records.items() if int(k) >= 15 or r["id"] == ids[int(k)]
+    }
     images = {"/" + f.name for f in folder.glob("*-*.jpg")}
     capture_lock = Lock()
     pending = {}

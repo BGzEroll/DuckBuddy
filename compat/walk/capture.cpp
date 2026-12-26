@@ -12,6 +12,23 @@ int main() {
     return 1;
   char line[16];
   while (fgets(line, sizeof line, stdin)) {
+    // Only the joint under test participates in direction and range checks.
+    unsigned id;
+    if (sscanf(line, "p%u", &id) == 1) {
+      if (id < 10 || id > 24)
+        return 1;
+      uint8_t sid = id;
+      for (int i = 0; i < 6; ++i) {
+        uint8_t raw[15];
+        if (!hw.bus.read(&sid, 1, 56, 15, raw) || raw[8] || raw[9] || !raw[6])
+          return 1;
+        printf("%d\n", direct::servo::magnitude(direct::servo::value(raw)));
+        if (i < 5)
+          usleep(20000);
+      }
+      fflush(stdout);
+      continue;
+    }
     int n = line[0] == 'i' ? 250 : line[0] == 'j' ? 6 : 1;
     auto due = direct::now();
     while (n--) {

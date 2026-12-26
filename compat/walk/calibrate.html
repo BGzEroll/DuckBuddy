@@ -12,7 +12,7 @@ nav button{flex:1;font-size:14px;padding:10px 0}
 select,button{font:inherit;color:inherit;background:#223246;border:0;border-radius:9px;padding:12px}
 button{cursor:pointer}button:disabled{opacity:.45;cursor:default}
 button[aria-current=true]{background:#284d53;color:#8ef2cb}
-select{flex:1;min-width:0}b{color:#76ddbc}h2{margin:14px 0 5px;font-size:21px}
+select{flex:1;min-width:0}b,a{color:#76ddbc}h2{margin:14px 0 5px;font-size:21px}
 figure{margin:8px 0 0;text-align:center;width:49%;color:#b5c5d4;font-size:14px}img{border-radius:10px;width:100%;display:block;margin-bottom:4px}
 #mark{background:#ffcb52;color:#1c2732;font-weight:700;flex:1}
 #result{color:#ffc761;min-height:1.6em;margin:10px 0}small,#progress{font-size:14px;color:#aec1d4}
@@ -23,7 +23,7 @@ figure{margin:8px 0 0;text-align:center;width:49%;color:#b5c5d4;font-size:14px}i
 </style>
 <header><strong>DuckBuddy · 手动标定</strong><b>卸力只读</b></header>
 <nav><button>1 零位架</button><button>2 方向</button><button>3 行程</button><button>4 姿态</button></nav>
-<p id="progress"></p>
+<section><p id="progress"></p><a href="/ids.png" target="_blank" style="white-space:nowrap">ID 图</a></section>
 <section id="picker"><select id="joint" aria-label="选择关节或姿态"></select><button id="next">下一项 →</button></section>
 <h2 id="title"></h2><div id="prompt"></div>
 <div id="grid"></div>
@@ -49,7 +49,7 @@ function render(){
   const complete=!!done(mode,j)&&step===0
   tabs.forEach((b,i)=>{b.disabled=busy||(!jig&&i!==0);b.setAttribute('aria-current',i===mode)})
   el('picker').hidden=rack
-  el('joint').replaceChildren(...items(mode).map(i=>new Option((done(mode,i)?'✓ ':'')+data.names[i],i)))
+  el('joint').replaceChildren(...items(mode).map(i=>new Option((done(mode,i)?'✓ ':'')+data.names[i]+(i<15?' · ID '+data.ids[i]:''),i)))
   el('joint').value=j
   el('joint').disabled=el('next').disabled=busy
   const count=m=>items(m).filter(i=>done(m,i)).length
@@ -75,15 +75,15 @@ function render(){
     label=complete?'重新采集 5 秒':'开始采集 5 秒'
   }else if(complete){
     title=data.names[j]+' · '+(direction?'方向已确认':'行程已记录')
-    prompt='ID '+r.id+' · 方向 '+(r.sign>0?'+1':'−1')+' · 架上零位 '+(2048+r.offset)+(r.span?' · 行程 '+r.span.join(' – '):'')+(r.wrap?' · 需要检查跨圈':'')
+    prompt='ID '+r.id+' · 方向 '+(r.sign>0?'+1':'−1')+' · 架上零位 '+(2048+r.offset)+' · 位移 '+(r.delta*360/4096).toFixed(1)+'°'+(r.span?' · 行程 '+r.span.join(' – '):'')+(r.wrap?' · 需要检查跨圈':'')
     label=items(mode).every(i=>done(mode,i))?(direction?'进入行程确认':'进入姿态采集'):'下一个未完成关节'
   }else if(direction){
     title=data.names[j]+' · '+data.moves[j]
-    prompt=step===1?'只动这一轴，按上方方向缓慢移动 5～10°，停稳后点确认。无需反向移动。':'先扶住相邻关节，保持当前姿势，点开始识别。等提示后再移动。无需重新摆零位。'
-    label=step===1?'确认方向':'开始识别'
+    prompt=step===1?'按上方方向移动约 5～10°，让这个关节停一下再确认。其他关节可以跟着动。':'点击「记录起点」，看到提示后再动。只看当前舵机，其他关节可以自由活动。'
+    label=step===1?'确认方向':'记录起点'
   }else{
     title=data.names[j]+' · '+(step===2?'反向行程':data.moves[j])
-    prompt=!r?'请先完成该关节方向确认。':step===2?'缓慢越过零位，到反向可安全到达的位置，停稳后记录。':'沿上方方向移动到安全位置，停稳后记录。不要硬顶。'+(j===9?'闭嘴端使用架上零位。':'')
+    prompt=!r?'请先完成该关节方向确认。':step===2?'缓慢越过零位，到反向可安全到达的位置，停稳后记录。':'只测选中的舵机。沿上方方向移动到安全位置，停稳后记录。不要硬顶。'+(j===9?'闭嘴端使用架上零位。':'')
     label=step===2?'记录反向行程':'记录正向行程'
   }
   el('title').textContent=title;el('prompt').textContent=prompt
@@ -100,7 +100,7 @@ el('mark').onclick=async()=>{
     return select(items(mode).every(i=>done(mode,i))?mode+1:mode)
   const action=['jig',step===1?'direction':'start',step===2?'negative':'positive','imu'][mode]
   busy=true;render()
-  el('result').textContent=mode===3?'正在采集，请按提示操作…':'正在读取，请保持静止…'
+  el('result').textContent=mode===3?'正在采集，请按提示操作…':mode===0?'正在读取全身零位…':'正在读取 ID '+data.ids[j]+'…'
   try{
     const r=await (await fetch('/mark',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([j,action])})).json()
     if(r.error)el('result').textContent=r.error
