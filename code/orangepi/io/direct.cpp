@@ -79,8 +79,12 @@ bool serial_bus::exchange(const uint8_t *tx, unsigned n, unsigned expected,
     return failure("residue");
   ++requests;
   uint64_t end = now() + timeout_ms * 1000000ull;
-  if (write(fd, tx, n) != ssize_t(n))
+  ssize_t sent = write(fd, tx, n);
+  if (sent != ssize_t(n)) {
+    fprintf(stderr, "UART submit %zd/%u errno=%d\n", sent, n,
+            sent < 0 ? errno : 0);
     return failure("submit");
+  }
   if (!expected && ioctl(fd, _IO('P', 11)))
     return failure("TX drain");
   while (got < expected) {

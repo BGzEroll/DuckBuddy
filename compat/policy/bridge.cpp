@@ -176,18 +176,18 @@ int live_goals(Reader *r, const uint16_t *pos) {
   auto &m = r->motors;
   if (!m.active || r->just_armed)
     return 0;
-  if (direct::now() - r->observation.start > 17000000)
-    return -ETIMEDOUT;
   uint16_t next[direct::count], previous[direct::count];
   for (unsigned j = 0; j < direct::count; ++j) {
     next[j] = pos[j];
     previous[j] = m.last[j].position;
   }
   slew_counts(next, previous, m.active);
+  bool changed = false;
   // Don't latch a target that already fails the next feedback check.
   for (unsigned j = 0; j < direct::count; ++j) {
     if (!(m.active & (1u << j)))
       continue;
+    changed |= next[j] != previous[j];
     const auto measured = r->observation.joints[j].position;
     if (std::abs(int(next[j]) - measured) > direct::drive::max_error) {
       fprintf(stderr, "reject id=%u pos=%d next=%u before write\n",
@@ -195,6 +195,11 @@ int live_goals(Reader *r, const uint16_t *pos) {
       return -ERANGE;
     }
   }
+  // feedback() already confirmed the goal register for each powered ID.
+  if (!changed)
+    return 0;
+  if (direct::now() - r->observation.start > 17000000)
+    return -ETIMEDOUT;
   for (unsigned j = 0; j < direct::count; ++j)
     if (m.active & (1u << j))
       m.last[j].position = next[j];

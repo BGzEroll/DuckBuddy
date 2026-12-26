@@ -11,6 +11,8 @@ struct Input {
     gravity: [f64; 3],
     quat: [f64; 4],
     vx: f64,
+    #[serde(default)]
+    hold: bool,
 }
 
 pub fn run(mode: &str, ramp: u32) -> Result<()> {
@@ -55,6 +57,8 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
                 p.gain,
                 "homing",
             )
+        } else if u.hold {
+            (DEFAULT_POSITION, p.gain, "held")
         } else {
             command.twist[0] += 0.2 * (u.vx - command.twist[0]);
             let step = controller.step(&sensors, &command, false, 0.02, 1.)?;
