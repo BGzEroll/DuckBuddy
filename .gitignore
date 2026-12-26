@@ -26,3 +26,5 @@ __pycache__/
 *~
 *.FCStd[0-9]*
 *.FCBak
+
+/code/**/*.wire

@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+import argparse
+import ctypes
+import json
+import math
+import os
+import struct
+import sys
+import time
+from pathlib import Path
+
+import image
+
+root = Path(__file__).resolve().parent
+store = Path.home() / ".local/state/pdb"
+ids = bytes(range(10, 25))
+boot_info, enter, begin, write_block, finish, run = 0x71, 0x70, 0x72, 0x73, 0x74, 0x75
+
+
+def require(condition, why):
+    if not condition:
+        raise RuntimeError(why)
+
+
+def save(name, data):
+    tmp = store / (name + ".tmp")
+    with tmp.open("wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    tmp.replace(store / name)
+    d = os.open(store, os.O_DIRECTORY)
+    os.fsync(d)
+    os.close(d)
+
+
+def checked(entry):
+    data = (store / entry["sha256"]).read_bytes()
+    require(image.check(data) == entry, "archive mismatch")
+    return data
+
+
+class inventory_error(RuntimeError):
+    pass
+
+
+class controller:
+    def __init__(self):
+        self.lib = ctypes.CDLL(str(root / "libpdb.so"))
+        require(self.lib.connect_pdb(), "UART busy, driver unavailable or interlocked")
+        store.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.state = (
+            json.loads((store / "state.json").read_text())
+            if (store / "state.json").exists()
+            else {}
+        )
+
+    def record(self, phase, **kw):
+        self.state.update(phase=phase, time_ns=time.time_ns(), **kw)
+        save("state.json", json.dumps(self.state, indent=2).encode())
+        keep = {
+            self.state[k]["sha256"]
+            for k in ("current", "previous", "staging")
+            if self.state.get(k)
+        }
+        for f in store.iterdir():
+            if (
+                len(f.name) == 64
+                and set(f.name) <= set("0123456789abcdef")
+                and f.name not in keep
+            ):
+                f.unlink()
+
+    def call(self, op, data=b"", length=1):
+        out = ctypes.create_string_buffer(length)
+        require(
+            self.lib.invoke(op, out, length, data, len(data)),
+            f"unknown transaction {op:#x}",
+        )
+        if length == 1:
+            require(out.raw == b"\0", f"NAK {op:#x}")
+        return out.raw
+
+    def info(self, boot=False):
+        values = struct.unpack("<9I", self.call(boot_info if boot else 1, length=36))
+        fields = "app valid reset size crc done board address build".split()
+        info = dict(zip(fields, values))
+        require(
+            (info["board"], info["address"]) == (image.tag, image.app),
+            "unexpected board",
+        )
+        return info
+
+    def inventory(self):
+        buf = ctypes.create_string_buffer(71 * 15)
+        if not self.lib.inventory(ids, buf):
+            raise inventory_error("servo inventory failed, no recovery writes")
+        return [buf.raw[i : i + 71].hex() for i in range(0, 71 * 15, 71)]
+
+    def health(self):
+        return struct.unpack("<9I", self.call(2, length=36))
+
+    def bootloader(self, prior):
+        if prior["app"]:
+            self.call(enter)
+            time.sleep(0.2)
+        info = self.info(boot=True)
+        require(not info["app"], "not in boot")
+        return info
+
+    def snapshot(self):
+        values = struct.unpack("<fIIQI7fIQI11fI", self.call(0x10, length=116))
+        return (*values[:3], values[3:13], values[13:])
+
+    def sample(self):
+        tick, stamp, status, a, f = self.snapshot()
+        return {
+            "tick_us": tick,
+            "snapshot_us": stamp,
+            "status": status,
+            "axes": {
+                "ticks": a[0],
+                "published_us": a[1],
+                "dt_s": a[2],
+                "accel": a[3:6],
+                "gyro": a[6:9],
+                "sequence": a[9],
+            },
+            "fusion": {
+                "ticks": f[0],
+                "published_us": f[1],
+                "dt_s": f[2],
+                "q": f[3:7],
+                "gravity": f[7:10],
+                "bias": f[10:13],
+                "sequence": f[13],
+            },
+        }
+
+    def verify(self, meta):
+        info = self.info()
+        require(
+            info["app"]
+            and info["valid"]
+            and all(
+                info[k] == meta[k] for k in ("board", "address", "size", "crc", "build")
+            ),
+            f"image mismatch {info}",
+        )
+        start = self.health()
+        prev = None
+        for i in range(31):
+            tick, stamp, status, a, f = self.snapshot()
+            require(
+                status == 3
+                and 20 < tick < 24
+                and all(map(math.isfinite, a + f))
+                and abs(sum(q * q for q in f[3:7]) - 1) < 0.001
+                and (stamp - a[1]) % 2**32 <= 3000
+                and (stamp - f[1]) % 2**32 <= 6000
+                and 0 < a[2] < 0.01
+                and 0 < f[2] < 0.01,
+                f"IMU health {status}",
+            )
+            if prev is None:
+                first = stamp, a, f
+            else:
+                require(
+                    all(
+                        x[0] > y[0] and 0 < (x[-1] - y[-1]) % 2**32 < 2**31
+                        for x, y in zip((a, f), prev)
+                    ),
+                    "frozen sample",
+                )
+            prev = a, f
+            time.sleep(0.012)
+        h = self.health()
+        require(h[0] == 3 and not any(h[1:6]), f"health {h}")
+        elapsed = (stamp - first[0]) % 2**32
+        hz = [
+            (x[-1] - y[-1]) % 2**32 * 1e6 / elapsed for x, y in zip((a, f), first[1:])
+        ]
+        require(970 < hz[0] < 1020 and 480 < hz[1] < 515, f"ODR {hz}")
+        return {
+            "info": info,
+            "health": h,
+            "hz": hz,
+            "active": (h[7] - start[7]) % 2**32 / 64 / ((h[6] - start[6]) % 2**32),
+            "accel": a[3:6],
+            "gyro": a[6:9],
+            "q": f[3:7],
+            "registers": self.inventory(),
+        }
+
+    def program(self, meta):
+        data = checked(meta)
+        self.inventory()
+        prior = self.info()
+        if (
+            prior["app"]
+            and prior["valid"]
+            and all(prior[k] == meta[k] for k in ("size", "crc", "build"))
+        ):
+            return self.verify(meta)
+        self.bootloader(prior)
+        self.call(
+            begin, struct.pack("<4I", image.tag, image.app, len(data), meta["crc"])
+        )
+        for off in range(0, len(data), 256):
+            self.call(
+                write_block,
+                struct.pack("<I", off) + data[off : off + 256].ljust(256, b"\xff"),
+            )
+        self.call(finish)
+        # Wait through one full IWDG period before the first mode query.
+        time.sleep(3.5)
+        return self.verify(meta)
+
+    def deploy(self, action, path):
+        last = self.state.get("current")
+        if action == "rollback":
+            meta = self.state["previous"]
+        elif path:
+            data = path.read_bytes()
+            meta = image.check(data)
+            if action != "verify":
+                save(meta["sha256"], data)
+        else:
+            meta = last
+        require(meta, "provide a verified APP")
+        if action == "verify":
+            if not path:
+                checked(meta)
+            result = self.verify(meta)
+            if last == meta and self.state.get("phase") != "verified":
+                self.record("verified", staging=None, error=None)
+            return result
+        if action == "adopt":
+            require(not last, "already provisioned")
+            report = self.verify(meta)
+        else:
+            require(last, "adopt factory first")
+            checked(last)
+            self.record("staging", staging=meta)
+            try:
+                report = self.program(meta)
+            except RuntimeError as exc:
+                self.record("failed", error=str(exc))
+                if (
+                    not isinstance(exc, inventory_error)
+                    and not self.lib.blocked()
+                    and last != meta
+                ):
+                    self.record("recovering")
+                    self.program(last)
+                    self.record("recovered", staging=None)
+                raise
+        self.record(
+            "verified",
+            current=meta,
+            previous=last
+            if last and last != meta
+            else self.state.get("previous", meta),
+            staging=None,
+            error=None,
+        )
+        return report
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument(
+        "action",
+        choices="health imu config bootloader run info verify adopt flash rollback recover".split(),
+    )
+    p.add_argument("path", nargs="?", type=Path)
+    p.add_argument("--json", action="store_true")
+    args = p.parse_args()
+    if args.path and args.action not in ("verify", "flash", "adopt"):
+        p.error("unexpected APP argument")
+    if args.action in ("flash", "adopt") and not args.path:
+        p.error("APP required")
+    os.umask(0o077)
+    c = controller()
+    if args.action == "bootloader":
+        c.inventory()
+        result = c.bootloader(c.info())
+    elif args.action == "run":
+        c.inventory()
+        info = c.info()
+        require(not info["app"] and info["valid"], "valid APP in maintenance required")
+        c.call(run)
+        time.sleep(3.5)
+        result = c.info()
+        require(result["app"], "APP did not start")
+    elif args.action in ("health", "imu", "config"):
+        require(c.info()["app"], "Boot mode")
+        if args.action == "imu":
+            result = c.sample()
+        elif args.action == "config":
+            result = struct.unpack("<7f", c.call(0x11, length=28))
+        else:
+            fields = "status spi fifo time echo line us cycles stack".split()
+            result = dict(zip(fields, c.health()))
+    elif args.action == "info":
+        info = c.info()
+        result = {
+            "info": info,
+            "state": c.state,
+            "health": c.health() if info["app"] else None,
+        }
+    else:
+        result = c.deploy(args.action, args.path)
+    print(json.dumps(result, indent=None if args.json else 2))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, RuntimeError, ValueError, KeyError, struct.error) as e:
+        print(json.dumps({"error": str(e)}), file=sys.stderr)
+        sys.exit(1)

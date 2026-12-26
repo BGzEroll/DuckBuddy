@@ -1,37 +1,45 @@
 # DuckBuddy
 
-DuckBuddy 的硬件接口由 Orange Pi Zero 3W（A733）、HAT、STM32G031F8P6 PDB、LSM6DSV16X 和 15 台 HD-1910 组成。ARM Linux 负责发起访问，在独立 I/O 线程中按 100 Hz 交换数据。PDB 接到一次授权后才操作共享单线总线，以完整回复交还总线。IMU 采集和片上姿态融合独立运行，分别约 997 Hz 和 498.5 Hz。
+DuckBuddy 的硬件底层与机械模型。Orange Pi Zero 3W 是总线唯一主机，直接读取 15 台飞特 HD-1910 2S 和独立 IMU 从机。当前实机接口只允许读取舵机，PDB 可单独在线升级。
 
-PDB 只提供传感器数据、舵机寄存器访问和时间戳。机械零点、关节映射、轨迹与机器人控制留给上层。正式启动保留原厂 SCP，E902 目前仅支持台架短时接管。
-
-## 工程入口
-
-平台选型与性能边界见 [Orange Pi Zero 3W / A733 能力报告](docs/ORANGEPI_CAPABILITIES.md)，其中区分主线实现、台架实测和仅在实验分支验证的方案。
-
-|目录|内容|详细说明|
-|---|---|---|
-|[code/pdb/](code/pdb/)|唯一 STM32 裸机固件，C++17、64 MHz、DMA 与 WFI|[引脚、执行流程与烧录](docs/PDB.md) · [IMU 数据与时间](docs/PDB.md#imu-数据与时间)|
-|[code/protocol/](code/protocol/)|跨处理器的 Gateway 定义、IMU 类型与主机编解码|[通信协议](docs/GATEWAY.md) · [舵机寄存器](docs/GATEWAY.md#hd-1910-寄存器)|
-|[code/orangepi/driver/](code/orangepi/driver/)|BSP 内核模块、设备树覆盖层与 systemd 服务|[安装与设备所有权](docs/ORANGEPI.md)|
-|[code/orangepi/io/](code/orangepi/io/) · [tools/](code/orangepi/tools/)|ARM C++ 硬件访问库、周期线程、验证与部署工具|[用户态接口和只读检查](docs/ORANGEPI.md#arm-用户态接口)|
-|[code/orangepi/e902/](code/orangepi/e902/) · [firmware/](code/orangepi/e902/firmware/)|ARM 加载接口与共享内存，裸机 RISC-V 程序单独构建|[E902 能力与限制](docs/E902.md)|
-|[model/](model/README.md)|HD-1910 机械装配、质量属性与 15 关节动力学|[FreeCAD 整机](model/cad/DuckBuddy.FCStd) · [刚体数据](model/dynamics/links.json) · [MuJoCo 场景](model/mjcf/scene.xml)|
-|[docs/measurements/](docs/measurements/)|实机记录和原始数据|[机械尺寸与称重](docs/measurements/mechanical/README.md) · [PDB 验收](docs/measurements/pdb/README.md) · [异步调度](docs/measurements/orangepi/README.md)|
-
-## 快速使用
-
-在仓库根目录运行。首次编译需联网获取 CMSIS 头文件。烧录前停止主机总线访问并接入 CMSIS-DAP。
-
-```sh
-make -C code/pdb -j4
-make -C code/pdb flash
+```mermaid
+flowchart LR
+  A["Orange Pi Zero 3W · A733"] <-->|UART7 TX/RX DMA| H["HAT · 500000 bps<br/>8N1 半双工"]
+  H <-->|原生飞特协议| S["15 台 HD-1910 2S<br/>ID 10–24"]
+  H <-->|自定义帧| P["STM32G031F8P6<br/>PDB 地址 200"]
+  P <-->|SPI DMA| I["LSM6DSV16X"]
 ```
 
-在已安装专用驱动的香橙派上，使用同一提交构建 ARM 程序。以下命令适用于 100 至 86 号舵机全接入的台架，只读取反馈。
+## 快速入口
+
+开发机需要 GNU Make、Arm GNU Toolchain（含 newlib-nano）、AArch64 Linux G++ 和 binutils、Python 3、curl。首次构建下载 CMSIS 头文件。驱动需匹配板端 BSP 的内核头和 dtc，SWD 需 OpenOCD 和 CMSIS-DAP。
 
 ```sh
-make -C code/orangepi -j2
-code/orangepi/tools/build/test-io read:6:2:0:1:20
+make -C code/pdb -j          # Release APP
+make -C code/pdb boot        # 常驻 Bootloader
+make -C code/pdb factory -j  # 工厂镜像
+make -C code/orangepi -j     # AArch64 静态 IO 库和维护库
 ```
 
-**写目标位置可能使舵机上力。** 操作前阅读[总线授权与事务边界](docs/GATEWAY.md#授权与事务边界)。本板加速度 Z 轴存在已测静态偏移，固件保留原始观测，详见[测量记录](docs/measurements/pdb/README.md)。
+以下操作按需单独执行。将 BOARD 设为目标 SSH 别名，先确认机器人有独立支撑、运动服务停用、端口空闲、没有未完成事务。新板按 [IAP 指南](docs/IAP.md) 连接 SWD 并首次登记。
+
+```sh
+export BOARD=orangepi
+make -C code/pdb swd-factory     # 首烧
+make -C code/pdb deploy BOARD="$BOARD"  # 日常只更新 APP
+ssh "$BOARD" 'cd ~/pdb-direct/active && ./pdbctl info --json'
+ssh "$BOARD" 'cd ~/pdb-direct/active && ./pdbctl verify --json'  # IMU 和 15 台舵机只读核查
+```
+
+## 工程与文档
+
+|目录|内容|
+|---|---|
+|[code/pdb](code/pdb/)|[MCU 和 IMU 数据语义](docs/PDB.md)、[分区、升级与救援](docs/IAP.md)|
+|[code/orangepi](code/orangepi/)|[UART7 驱动、部署与 C++ 接口](docs/ORANGEPI.md)、[A733 平台能力](docs/ORANGEPI_CAPABILITIES.md)|
+|[code/protocol](code/protocol/)|[共享协议、寄存器与 116 B 快照](docs/PROTOCOL.md)|
+|[model](model/README.md)|FreeCAD 装配、质量属性、转动惯量、运动刚体及 MuJoCo 场景，依据[机械测量](docs/measurements/mechanical/README.md)|
+
+默认 50 Hz 读取全部舵机反馈和 IMU，已通过无动作实测。100 Hz 尚未证明稳定。加速度计 Z 轴存在约 +0.6 g 静态偏移。机械零位、方向、限位和真实运动闭环仍需独立验收。
+
+原作者兼容工程和完整实验记录保留在 `feature/pdb-imu-iap-500k` 分支。

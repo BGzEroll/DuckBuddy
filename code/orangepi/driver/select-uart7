@@ -1,0 +1,27 @@
+#!/bin/bash
+# 仅适用于实测 Zero 3W 6.6 BSP。默认只加载 Linux 驱动，不打开总线。
+set -eu
+mode=${1:-arm}
+case "$mode" in arm|stock) ;; *) exit 2;; esac
+cd /sys/bus/platform
+dev=devices/7080000.uart
+name=uart-ng7 # BSP 设置的 dev.init_name，和 sysfs 目录不同
+ko=/lib/modules/$(uname -r)/extra/pdb_uart.ko
+if [ "$mode" != stock ]; then test -r "$ko"; fi
+if fuser /dev/ttyS7 /dev/pdb-uart7 /dev/pdb-e902 2>/dev/null; then
+    echo "UART7 正在使用" >&2
+    exit 1
+fi
+if [ -d /sys/module/pdb_uart ]; then rmmod pdb_uart; fi
+stock() {
+    echo > "$dev/driver_override"
+    if [ ! -L "$dev/driver" ]; then echo "$name" > drivers/uart-ng/bind; fi
+}
+if [ "$mode" = stock ]; then stock; exit; fi
+if [ -L "$dev/driver" ]; then echo "$name" > drivers/uart-ng/unbind; fi
+echo pdb-uart7 > "$dev/driver_override"
+if ! insmod "$ko" || [ ! -L "$dev/driver" ]; then
+    stock
+    exit 1
+fi
+if [ "$mode" = arm ]; then chgrp dialout /dev/pdb-uart7; fi

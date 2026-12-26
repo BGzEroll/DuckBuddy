@@ -23,7 +23,7 @@ Orange Pi Zero 3W 是一块能运行 Linux 的小型电脑。DuckBuddy 用它读
 >
 > 长测最高温度约 80.36°C，距实验停测线只有约 1.64°C。机械结构尚未完成最终装配，封壳散热、供电和真实运动负载仍待验证。本次没有超期或丢失回包，其他工况仍可能发生。
 >
-> **现在能用什么？** 主线 `main` 已有底层通信和传感器读取。组合运行的视觉、推理和新串口接收方案保存在实验分支。可从[能力矩阵](#能力矩阵)核对每条路径的归属。
+> **当前工程**　主线包含 500 kbps 舵机直连、PDB 读取与 UART7 双向 DMA。上表中的 100 Hz 为历史定长 IMU 实验，未包含 15 台舵机。联合视觉和推理保留为平台实验。
 
 ## 硬件分工
 
@@ -34,7 +34,8 @@ Orange Pi Zero 3W 是一块能运行 Linux 的小型电脑。DuckBuddy 用它读
 ```mermaid
 flowchart TB
   cam["IMX219<br/>摄像头"] --> isp["CSI 接收<br/>ISP 成像"]
-  pdb["STM32 PDB<br/>惯性与舵机"] <-->|UART7| cpu["A733 · 8 核 CPU<br/>2 × A76 计算与通信<br/>6 × A55 外设与调度"]
+  pdb["STM32 PDB · IMU 从机"] <--> bus["HAT · 500 kbps 半双工"] <-->|UART7| cpu["A733 · 8 核 CPU<br/>2 × A76 计算与通信<br/>6 × A55 外设与调度"]
+  servo["HD-1910 2S × 15"] <--> bus
   ext["ToF 与音频<br/>Wi-Fi 与 SD 卡"] <--> cpu
   cpu -. "共享 SRAM<br/>消息箱" .-> scp["E902<br/>独立小核"]
   cpu <--> mem["系统互连与共享内存<br/>DMA 搬运数据"]
@@ -45,7 +46,7 @@ flowchart TB
   classDef external fill:#f3f5f8,stroke:#697b8f,color:#263344
   classDef chip fill:#e4f1ff,stroke:#3874ad,color:#103b60
   classDef shared fill:#e1f6ef,stroke:#31816f,color:#084838
-  class cam,pdb,ext external
+  class cam,pdb,servo,bus,ext external
   class isp,cpu,gpu,npu,media,scp chip
   class mem shared
 ```
@@ -63,7 +64,7 @@ flowchart TB
 |VPU 视频处理单元|在硬件中压缩或解压视频，减少通用核心的编解码工作|H.264 长测，其他编码和解码有短测|
 |共享内存、系统互连与 DMA|不同单元经互连访问内存。直接内存访问（DMA）可让外设搬运数据，无需 CPU 逐字节复制|实机复用过图像缓冲区，仍有带宽和同步成本|
 |E902 协处理器|板上有独立执行程序的小核，原厂固件涉及系统管理，不能当作闲置核心|自编程序只短时上板，新调度器只做离线验证|
-|STM32 PDB 与惯性传感器（IMU）|独立控制板采集加速度和角速度等数据，按主机授权访问舵机总线|主线已有接口，舵机交换与只读长测分开验证|
+|STM32 PDB 与惯性传感器（IMU）|采集和处理惯性数据，按请求返回最新快照|主机分别读取 PDB 和舵机，二者共线|
 |摄像头与飞行时间测距（ToF）|摄像头给出外观，ToF 根据光的往返时间测距离|两者可同时工作，尚未标定画面中各点的距离|
 |双麦、扬声器、网络和存储|采集声音、播放提示、传输数据、记录日志|录放和传输已验证，回声消除、网络和写卡延迟仍有限制|
 
@@ -92,12 +93,12 @@ flowchart TB
 
 |模块与接口|归属|状态|代表性结果与采用条件|
 |---|---|---|---|
-|A76 / A55，Linux affinity、FIFO、NEON|主线调度，实验布局|实机|CPU7 模拟策略最慢约 515 µs，CPU5 可调度 1080p 视觉。时限敏感任务要隔开调频和中断干扰|
+|A76 / A55，Linux affinity、FIFO、NEON|系统支持，实验布局|实机|CPU7 模拟策略最慢约 515 µs，CPU5 可调度 1080p 视觉。时限敏感任务要隔开调频和中断干扰|
 |PowerVR BXM-4-64，OpenCL / Vulkan / GLES|镜像驱动，实验程序|实机|特定 CL FP32 向量循环 56.95 GFLOP/s，仅代表该负载。适合部分算术密集任务|
 |GPU 半精度、CL 外部内存|实验|问题|半精度有舍入偏差，CL 导入见过错误数据和崩溃。Vulkan 与 EGL 的不同路径见[逐项核验](#区分句柄可见性和正确结果)|
 |VIP9000 系列，VIPLite / NBG|镜像驱动，实验部署|实机|YOLOv5 单跑约 36.4 FPS，联合约 29.95 FPS。适合感知，小网络可能排队数十毫秒|
 |DMAengine、DMA-BUF、NSI PMU|镜像与实验|部分|可跨多个引擎复用文件描述符（fd），长测总带宽中位 6.30 GB/s。要同步所有权，不能推定驱动无复制或带宽已饱和|
-|E902，CLIC、SRAM、消息箱|主线有实验加载器，实验固件|部分|10 kHz 定时器短测，空载荷核间通信中位 8.83 µs。正式启动保留原厂 SCP|
+|E902，CLIC、SRAM、消息箱|独立实验|部分|10 kHz 定时器短测，空载荷核间通信中位 8.83 µs。正式启动保留原厂 SCP|
 |E902 新调度器 / 常驻接管|实验 / 未集成|离线 / 未验|队列与调度已模拟，尚无系统管理功能共存保障|
 |PREEMPT_RT 实时内核|实验|离线|两套内核与配套模块已构建，未启动，兼容性和收益未知|
 
@@ -105,9 +106,9 @@ flowchart TB
 
 |模块与接口|归属|状态|代表性结果与采用条件|
 |---|---|---|---|
-|UART7，`/dev/pdb-uart7`|主线|实机|发送用 DMA，接收靠中断。变长事务遵循完整协议分帧|
-|UART7 接收 DMA|实验|部分|100 Hz 只读 IMU 长测 186,600 次成功。定长正常帧通过，错误短帧与变长事务未覆盖|
-|STM32 PDB，Gateway|主线|实机|既有 15 台台架 100 Hz 交换，六轴与融合约 997 / 498 Hz。PDB 管共享单线事务和本地采样，主机读取最新值|
+|UART7，`/dev/pdb-uart7`|主线|实机|24 MHz、除数 3，TX DMA 与 BMODE 循环 RX DMA，按实际进度读取变长应答|
+|15 台 HD-1910 2S|主线|实机|默认 50 Hz 读取全量反馈和 IMU。100 Hz 混合读取尚未证明稳定|
+|STM32 PDB|主线|实机|六轴与融合约 997 / 498.5 Hz，按请求返回 116 B 快照|
 |CAM2，MIPI CSI、VIN、ISP、V4L2|镜像与实验|实机|1080p NV12 约 29.95 FPS。长曝光会降帧率，自动成像调节（3A）和几何标定有限|
 |G2D，BITBLT、DMA-BUF|实验|实机|合成 720p NV12 缩放并转 640×360 ARGB 约 4.11 ms。优先做缩放、旋转，需校验像素和布局|
 |VE / VE2，CedarC、OMX|镜像与实验|实机 / 部分|实拍 H.264 长测，H.265 实拍短测，MJPEG 有合成源验证。编码与推理重叠，检查解码和排空|
@@ -130,7 +131,7 @@ flowchart TB
 
 ## 适用范围
 
-**基准日期为 2026-12-20。** 主线功能对照基于 [`88ee2c0`][main]，安装和调用以 [ORANGEPI.md](ORANGEPI.md) 为准。
+平台联合负载基准来自 2026-12-20 的测试环境。串口时序及负载结果按各节具体工况解读。当前安装与调用见 [Orange Pi 硬件访问](ORANGEPI.md)。
 
 **硬件与系统**
 
@@ -140,7 +141,7 @@ flowchart TB
 
 **执行条件**
 
-系统可见 GICv3、wakeupgen、DMAengine、IOMMU 和 DMA heap。实验临时更换模块、亲和性、频率与 PM QoS，保留原厂热保护。实际运动服务已隔离，PDB 仅用空载荷 INFO、IMU，未通过这些请求检查舵机在线数。
+系统可见 GICv3、wakeupgen、DMAengine、IOMMU 和 DMA heap。实验临时更换模块、亲和性、频率与 PM QoS，保留原厂热保护。该平台联合实验中运动服务已隔离，PDB 仅用空载荷 INFO、IMU，未通过这些请求检查舵机在线数。
 
 相机接回后的“合装”指外设接通。机械结构、外壳风道、最终散热、供电和运动负载仍未按成品验证。没有直接的整板功率或能效测量。[接线核对][live] · [联合负载配置][runner]
 
@@ -301,27 +302,23 @@ CPU7 发起的 785 拍长尾全部落在本核变频窗口，21 次超期中 17 
 
 |来源|含义|可用的设计依据|
 |---|---|---|
-|[PDB 既有测量](measurements/pdb/README.md)|STM32 发布六轴约 997 Hz、融合约 498 Hz|主机按自己的节拍取得最新值，设备发布率不能代替主机更新率|
-|主线 [Periodic][main-periodic] 与 [Gateway](GATEWAY.md)|ARM 每 10 ms 调度一次 EXCHANGE，独立线程尝试绑定 CPU7、FIFO 20，错过完整时隙则跳过|现有调度与实验 CPU6 的 FIFO 50 只读客户端不同|
+|[PDB 采集](PDB.md)|六轴约 997 Hz、融合约 498.5 Hz|每路有自己的序号、采样间隔和发布时间|
+|[主机周期线程](../code/orangepi/io/periodic.cpp)|每 20 ms 直接读取 15 台全量反馈与 IMU|整组采集约 11.2 ms，需单独评估数据年龄和超期|
 |实验 ORT|CPU7 每 1 ms 处理模拟输入|可评估本地计算预算，未覆盖真实观测到执行器的闭环|
 
-主线已有独立的 **15 台空载台架 EXCHANGE** 基线。封版记录 `6b6549b` 的 500 拍包含 15 个位置目标、每台 6 B 高频反馈、每拍两台轮换 9 B 低频反馈和 108 B IMU。
-
-实测 100.000 Hz，提交到合法完成帧解码的平均 / P99 / 最大为 8.049 / 8.109 / 8.146 ms，最小内部余量 1.848 ms。
-
-另有约 9 ms 应用计算跨拍并行，不能把这 9 ms 当作本拍反馈到下拍目标的可用时间。见[逐拍数据](measurements/pdb/pdb.csv)和[异步调度记录](measurements/orangepi/README.md)。这套历史台架使用主线通信路径，未验证实验 RX DMA 承载舵机事务。
+默认配置使用 500000 bps、8N1。含 HAT 前导的 15 台全量同步读占 339 B，IMU 请求与应答合计 139 B，理论线速下限 9.56 ms。换向、设备应答间隙和主机调度另计。15 台每台只读位置速度时线速下限降至 6.26 ms，加入慢字段和并发负载后仍可能超过 10 ms。上述均为只读预算。验收过的 50 Hz 直连基线曾连续运行 90,259 拍，未验证带载写控制。
 
 ### 线速、接收与失效机制
 
-[主线模块][main-driver]独占 `7080000.uart`，PL2/PL3 经 HAT 接 PDB。一次写入对应一个不超过 288 B 的 TX DMA 描述符。RX 由硬件 FIFO 水位和字符超时中断推进，进入 4 KiB 软件 kfifo，再由 poll/read 取走。TX 回调只归还发送缓冲，授权交接以序号、状态和 CRC 等校验通过的完整回复为准。未收到合法完成帧时按[总线授权规则](GATEWAY.md#授权与事务边界)处理，不能盲目重发。
+[UART7 驱动](../code/orangepi/driver/pdb_uart.c) 独占 7080000.uart。单个 TX DMA 描述符最多 288 B，完成回调归还缓冲区。RX 用 16 KiB BMODE 环，按 residue 读取变长回复。主机验证每台的 ID、长度、设备错误字和校验和，PDB 回复独立检查序号和 CRC。详见[协议](PROTOCOL.md)。
 
 #### 时钟与波特率
 
-按运行时 R-APBS1 的 200 MHz / 12、UART 16 倍采样和除数 1 推算约 1.041667 Mbps，相对标称 1 Mbps 快 4.17%。改 /13 为 0.961538 Mbps。16 MHz 内部源精度声明不足，独立 16 MHz PLL 不在可选父源中，共享 R-APBS1 还涉及 R-TWI、PMIC 等设备，实验未切换。没有线端位宽、DE 换向和末停止位的仪器测量。[时钟与 BSP 分析][platform]
+R-APBS1 和 R-TWI、PMIC 共用时钟。正式配置保持 24 MHz，UART 16 倍采样除以 3 得 500000 bps。历史 1 Mbps 方案用 200 MHz / 12 再除以 16，实际约 1.041667 Mbps，偏差 +4.17%。下列 FIFO 失效和定长 IMU 对照来自这一历史配置，不能直接套用其往返时间。
 
 #### 可复现证据
 
-主线 overruns 混计硬件 OE 和软件溢出。[实验模块][rx-driver]分拆计数并保存时间窗。
+当前驱动区分硬件 OE、软件丢弃、线路错误和 DMA 错误。[历史实验模块][rx-driver]的时间窗展示了 FIFO 对 IRQ 延迟的敏感性。
 
 动态调频、CPU6 同核收发、1/4 FIFO 的 `fifo16` 在第 4 笔仅收 120 B，OE +1、软件丢弃 0。
 
@@ -357,15 +354,13 @@ CPU7 发起的 785 拍长尾全部落在本核变频窗口，21 次超期中 17 
 
 原 BSP 释放通道后仍保留扩展描述符指针，实验驱动按提供者生命周期分配，反复加载有小额驻留成本。仅 RT 观测版包含清理补丁。
 
-[开发机编解码模拟][wire]覆盖八类回复和全部 65,536 个序号。正常 IMU 为 134 B，无附加数据的错误帧可短至 26 B。反相 COBS 遇到连续 254 个非 FF 字节会改变线长，15 路 6 B 快速字段的模拟 EXCHANGE 为 289–290 B，15 B 字段为 424–425 B。
-
-固定槽收到短包再继续收会有跨帧拼接风险。**当前变长路径优先保留 IRQ 与协议分帧**，任何 DMA 替代都要覆盖长度、错误短帧、超时后重新同步和授权边界。模拟结果在[原始包][raw3]的 `wire.csv`。
+定长槽收到短包后继续填充，可能拼接下一帧。当前实现以 DMA 字节进度和协议边界分别判断接收和事务完成。单一长度的长测不能证明所有变长业务均可靠。
 
 ## E902 与系统管理
 
 **正式运行时保留原厂系统管理固件（SCP）。** E902 已展示出精确定时和快速核间通信的潜力，但短时接管没有验证整机休眠、唤醒和供电管理能否长期正常。
 
-[主线 E902 文档](E902.md)详述加载器、恢复和 UART 中断台架。E902 为 RV32EMC，约 200 MHz，MTIME 约 26 MHz。已验证的 SRAM 试验区共 32 KiB，24 KiB 给代码与栈、8 KiB 共享。Linux 通过受控映射、发布序号和屏障交接数据，消息箱只负责通知。裸机通过 CLIC、绝对定时和 WFI 工作。该镜像没有可直接用的厂商 remoteproc / RPMsg 端点。
+E902 为 RV32EMC，约 200 MHz，MTIME 约 26 MHz。已验证的 SRAM 试验区共 32 KiB，24 KiB 给代码与栈、8 KiB 共享。Linux 通过受控映射、发布序号和屏障交接数据，消息箱只负责通知。裸机通过 CLIC、绝对定时和 WFI 工作。该镜像没有可直接用的厂商 remoteproc / RPMsg 端点。
 
 - **短时实机**　独立[定时与 IPC 固件][ipc-fw]不操作 UART 或 DMA。约 328 ms 内记录 3,277 次 10 kHz 中断，ISR 读取 MTIME 时最晚 13 tick，约 0.50 µs。5 种载荷各 1,000 次校验往返，空载荷中位 / P99 为 8.83 / 11.30 µs，单向 256 B 时为 26.42 / 35.07 µs，3,072 B 的双向有效吞吐约 30.04 MB/s。[IPC 表][ipc] · [计时端][ipc-host]。不能外推长时抖动或引脚时序。
 - **离线**　[新调度器][scp]使用双向各 32 槽 SPSC、64 B 记录和绝对时限跳拍。宿主双线程验证 100 万次往返，QEMU 用户态覆盖 10 万次调度计算及回绕、背压、错误注入。未在 E902 上运行新版本。[模拟记录][raw3]见 `scp.txt`。
@@ -649,12 +644,12 @@ NSI 按 BSP 的 KiB / 100 ms 折算十进制带宽。`steady` 约每半秒采 10
 
 ## 架构选择与未决边界
 
-**优先复用已测通路，按实际控制需求重新分配资源。** 下表把推荐方案与尚未解决的问题放在一起。主线的 I/O 线程和实验的策略线程都选择过 CPU7。若要合用，需要重新安排这两项任务。
+主线 I/O 线程不强制绑核。若选择实验中的 A76 策略布局，需共同评估调频、IRQ 归属、反馈年龄和超期。
 
 |需求|有证据支持的起点|改变方案前要回答的问题|
 |---|---|---|
-|确定性控制|A76 跑预热的小策略，独立 I/O 线程发布带序号和时间戳的最新完整快照，PDB 处理本地采样及授权内事务|主线 CPU7 已有 I/O 线程。若改用长测布局，需一起调整线程与 IRQ 归属，并重新核对反馈年龄、错过时隙策略和执行器时限|
-|可变长度通信|保留 TX DMA、RX IRQ 和协议完成检查。只对有明确长度和异常退出语义的流评估 RX DMA|线端时钟容差、方向切换、错误短帧和跨帧恢复能否覆盖实际线束和完整事务|
+|确定性控制|A76 跑预热的小策略，独立 I/O 线程发布带序号和时间戳的最新完整快照，PDB 处理本地采样|如何安排策略与通信，控制最坏延迟和数据年龄|
+|可变长度通信|TX DMA、循环 RX DMA 和协议完成检查|线端时序、方向切换、错误短帧和跨帧恢复能否覆盖实际业务|
 |持续视觉|ISP 处理成像，G2D 缩放，按复制与等待成本选 NEON 或 GPU，VIP 负责整帧检测，VE2 编码|换驱动或布局后需核对图案、颜色、同步和解码。增加网络时需重新评估排队与帧龄|
 |外设和后台工作|优先用 A55 承担音频、ToF、网络、异步日志，以有界缓冲隔离背压|几何、声学、真实网络时限及存储突发是否满足应用，传感器原始观测按 [PDB 文档](PDB.md)解释|
 |平台替换与寿命周期|优先保留现有 PREEMPT 和 SCP，按实际负载选择频率与核分配|RT 缺少启动和回退实证，E902 缺少管理功能共存条件，成品仍缺带载、供电、散热和闭环验证|
@@ -711,13 +706,10 @@ NSI 按 BSP 的 KiB / 100 ms 折算十进制带宽。`steady` 约每半秒采 10
 
 ### 主线专项文档
 
-主线使用说明与专项记录继续由 [Orange Pi](ORANGEPI.md)、[E902](E902.md)、[PDB](PDB.md)、[Gateway](GATEWAY.md)、[机械测量](measurements/mechanical/README.md)、[主机时序](measurements/orangepi/README.md)和 [PDB 验收](measurements/pdb/README.md)维护。
+[Orange Pi 驱动](ORANGEPI.md) · [PDB](PDB.md) · [直连协议](PROTOCOL.md) · [在线升级](IAP.md) · [机械测量](measurements/mechanical/README.md)
 
-[main]: https://github.com/BGzEroll/DuckBuddy/tree/88ee2c0c55e62839c2e0cbdc2b286ab50e09e817
 [rev1]: https://github.com/BGzEroll/DuckBuddy/tree/46c68af328ef39eaef92b7fbf31d9aafc33763c7/lab
 [rev3]: https://github.com/BGzEroll/DuckBuddy/tree/dbba2c4f76ad87997324c91b320b77bd899dff28/lab
-[main-driver]: https://github.com/BGzEroll/DuckBuddy/blob/88ee2c0c55e62839c2e0cbdc2b286ab50e09e817/code/orangepi/driver/pdb_uart.c
-[main-periodic]: https://github.com/BGzEroll/DuckBuddy/blob/88ee2c0c55e62839c2e0cbdc2b286ab50e09e817/code/orangepi/io/periodic.cpp
 [base]: https://github.com/BGzEroll/DuckBuddy/blob/46c68af328ef39eaef92b7fbf31d9aafc33763c7/lab/README.md
 [repro1]: https://github.com/BGzEroll/DuckBuddy/blob/46c68af328ef39eaef92b7fbf31d9aafc33763c7/lab/REPRODUCE.md
 [analysis]: https://github.com/BGzEroll/DuckBuddy/blob/46c68af328ef39eaef92b7fbf31d9aafc33763c7/lab/analyze.py
@@ -766,7 +758,6 @@ NSI 按 BSP 的 KiB / 100 ms 折算十进制带宽。`steady` 约每半秒采 10
 [delay]: https://github.com/BGzEroll/DuckBuddy/blob/dbba2c4f76ad87997324c91b320b77bd899dff28/lab/next/delay.py
 [dma-fix]: https://github.com/BGzEroll/DuckBuddy/blob/dbba2c4f76ad87997324c91b320b77bd899dff28/lab/next/trace_dma.patch
 [serial-impl]: https://github.com/BGzEroll/DuckBuddy/blob/dbba2c4f76ad87997324c91b320b77bd899dff28/lab/next/serial.cpp
-[wire]: https://github.com/BGzEroll/DuckBuddy/blob/dbba2c4f76ad87997324c91b320b77bd899dff28/lab/next/wire.cpp
 [scp]: https://github.com/BGzEroll/DuckBuddy/blob/dbba2c4f76ad87997324c91b320b77bd899dff28/lab/next/scp/tick.cpp
 [kernels]: https://github.com/BGzEroll/DuckBuddy/blob/dbba2c4f76ad87997324c91b320b77bd899dff28/lab/next/gpu/kernels.py
 [bench]: https://github.com/BGzEroll/DuckBuddy/blob/dbba2c4f76ad87997324c91b320b77bd899dff28/lab/next/gpu/bench.c

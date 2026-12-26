@@ -67,7 +67,7 @@
 | 右腿 J6 | 5–9 | `right_yaw`、`right_roll`、`right_pitch`、`right_knee`、`right_ankle` | 15、16、17、18、19 |
 | 颈、头、嘴 J7 | 10–14 | `neck`、`nod`、`pan`、`tilt`、`beak` | 20、21、22、23、24 |
 
-[空载台架](../../docs/measurements/pdb/README.md)验证过的 ID 为 100 至 86，装机位置待逐个核对。三个接口[共用一条总线](../../docs/PDB.md)，15 个 ID 必须互不重复。若保留原 ID，香橙派按表中关节顺序排列实际 ID，再传给 [`Hardware::init(ids, count)`](../../code/orangepi/io/pdb.cpp)。反馈和写掩码按列表下标对应。例如左膝建议 ID 为 13，若实机读到 93，则填 `ids[3] = 93`，左膝仍对应 `ctrl[3]`。
+[实机总线](../../docs/PROTOCOL.md)已核实 15 个主 ID 为 10 至 24。三个接口共线，实际关节对应关系仍需逐个核对。将已确认的 ID 按关节顺序传给 [hardware::open](../../code/orangepi/io/hardware.h)，反馈和更新掩码按列表下标对应。
 
 核对时支撑整机，确认舵机扭矩已关闭，只读位置反馈。每次轻动一个关节，往返确认同步变化的 ID，遇到阻力就停。不要用台架的 `hold` 或 `move` 识别装机关节。
 

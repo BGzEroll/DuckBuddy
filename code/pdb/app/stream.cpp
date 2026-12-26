@@ -1,0 +1,205 @@
+#include "stream.h"
+#include "stm32g031xx.h"
+#include "timebase.h"
+#include "units.h"
+#include <string.h>
+
+namespace imu {
+float tick_seconds;
+static const six_axis *volatile latest_axes;
+static const fusion *volatile latest_fusion;
+const six_axis *get_axes() { return latest_axes; }
+const fusion *get_fusion() { return latest_fusion; }
+
+namespace {
+struct raw_vector {
+  int16_t x, y, z;
+};
+
+struct sample_slot {
+  uint8_t cnt, mask;
+  uint16_t xyz[3];
+  raw_vector accel, gyro, gravity, bias;
+  uint64_t ticks;
+} slot;
+
+enum : uint8_t {
+  time_tag = 1,
+  acc_tag = 2,
+  gyro_tag = 4,
+  rotation_tag = 8,
+  gravity_tag = 16,
+  bias_tag = 32
+};
+constexpr uint8_t axes = acc_tag | gyro_tag,
+                  sflp = rotation_tag | gravity_tag | bias_tag;
+constexpr float g = 9.80665f, rad = 0.01745329252f;
+
+vec3 scale(raw_vector v, float k) {
+  return {scale_count(v.x, k), scale_count(v.y, k), scale_count(v.z, k)};
+}
+
+// SFLP 的有限 binary16 分量均可精确扩展到 binary32。
+float half(uint16_t h) {
+  uint32_t bits = uint32_t(h & 0x8000) << 16;
+  unsigned exp = (h >> 10) & 31;
+  unsigned fraction = h & 1023;
+  if (exp) {
+    bits |= ((exp + 112) << 23) | (fraction << 13);
+  } else if (fraction) {
+    // binary16 次正规数的值是 fraction × 2^-24。
+    unsigned top = 31 - __builtin_clz(fraction);
+    bits |= ((103 + top) << 23) | ((fraction << (23 - top)) & 0x7fffff);
+  }
+  float value;
+  memcpy(&value, &bits, 4);
+  return value;
+}
+
+// IEEE 754 逐位开方。这里的输入只有 +0 或正的正规数。
+// 每轮产生一位有效数。最终余数 > q 才向上舍入，平方根不会恰落在两值中点。
+float root(float value) {
+  uint32_t bits;
+  memcpy(&bits, &value, 4);
+  if (!bits)
+    return 0;
+  int e = int(bits >> 23) - 127;
+  uint32_t rem = ((bits & 0x7fffff) | 0x800000) << (e & 1);
+  uint32_t q = 0;
+  for (uint32_t bit = 1u << 23; bit; bit >>= 1) {
+    uint32_t trial = 2 * q + bit;
+    if (rem >= trial) {
+      rem -= trial;
+      q += bit;
+    }
+    rem <<= 1;
+  }
+  bits = (uint32_t((e >> 1) + 126) << 23) + q + ((rem >> 1) > q);
+  memcpy(&value, &bits, 4);
+  return value;
+}
+
+quaternion rotation(const uint16_t xyz[3], const fusion *previous) {
+  float x = half(xyz[0]), y = half(xyz[1]), z = half(xyz[2]);
+  float norm2 = x * x + y * y + z * z;
+  float w = 0;
+  if (norm2 > 1) { // ST sflp2q：半精度舍入可能使向量超出单位球
+    float k = 1 / root(norm2);
+    x *= k;
+    y *= k;
+    z *= k;
+  } else {
+    w = root(1 - norm2);
+  }
+  if (previous) {
+    const auto &last = previous->q;
+    if (w * last.w + x * last.x + y * last.y + z * last.z < 0)
+      return {-w, -x, -y, -z};
+  }
+  return {w, x, y, z};
+}
+
+// 写入非活动槽，全部字段就绪后才切换单个对齐指针。
+void publish_axes() {
+  static six_axis buffers[2];
+  const auto *previous = latest_axes;
+  auto &a = buffers[previous == buffers];
+  a.sequence = previous ? previous->sequence + 1 : 1;
+  a.ticks = slot.ticks;
+  a.accel = scale(slot.accel, 0.000244f * g);
+  a.gyro = scale(slot.gyro, 0.035f * rad);
+  a.dt_s = previous ? uint32_t(a.ticks - previous->ticks) * tick_seconds : 0.0f;
+  const uint32_t cycles = TIM2->CNT;
+  a.published_us = clock64::microseconds(cycles);
+  __DMB();
+  latest_axes = &a;
+}
+
+void publish_fusion() {
+  static fusion buffers[2];
+  const auto *previous = latest_fusion;
+  auto &f = buffers[previous == buffers];
+  f.sequence = previous ? previous->sequence + 1 : 1;
+  f.ticks = slot.ticks;
+  f.q = rotation(slot.xyz, previous);
+  f.gravity = scale(slot.gravity, 0.000061f * g);
+  f.bias = scale(slot.bias, 0.004375f * rad);
+  f.dt_s = previous ? uint32_t(f.ticks - previous->ticks) * tick_seconds : 0.0f;
+  const uint32_t cycles = TIM2->CNT;
+  f.published_us = clock64::microseconds(cycles);
+  __DMB();
+  latest_fusion = &f;
+}
+
+uint16_t le16(const uint8_t *p) { return p[0] | uint16_t(p[1] << 8); }
+raw_vector vector(const uint8_t *p) {
+  return {int16_t(le16(p)), int16_t(le16(p + 2)), int16_t(le16(p + 4))};
+}
+
+void timestamp(const uint8_t *p) {
+  uint32_t raw = le16(p) | (uint32_t(le16(p + 2)) << 16);
+  uint32_t delta = raw - uint32_t(slot.ticks);
+  if (slot.ticks && (!delta || delta > 92))
+    ++time_errors;
+  slot.ticks += delta;
+  slot.mask |= time_tag;
+}
+} // namespace
+
+void parse_fifo(const uint8_t *p) {
+  // 编译期确定的 TAG 偏移。空字的低三位及载荷不保证为零。
+  unsigned tags = 0;
+  for (unsigned i = 0; i < fifo_words; ++i)
+    tags |= p[7 * i];
+  if (tags < 8)
+    return;
+  for (unsigned i = 0; i < fifo_words; i++, p += 7) {
+    unsigned tag = p[0] >> 3;
+    if (!tag)
+      continue;
+    unsigned cnt = (p[0] >> 1) & 3;
+    if (cnt != slot.cnt || tag == 0x04) {
+      slot.cnt = cnt;
+      slot.mask = 0;
+    }
+    switch (tag) {
+    case 0x01:
+      slot.gyro = vector(p + 1);
+      slot.mask |= gyro_tag;
+      break;
+    case 0x02:
+      slot.accel = vector(p + 1);
+      slot.mask |= acc_tag;
+      break;
+    case 0x04:
+      timestamp(p + 1);
+      break;
+    case 0x13:
+      for (unsigned j = 0; j < 3; ++j)
+        slot.xyz[j] = le16(p + 1 + 2 * j);
+      slot.mask |= rotation_tag;
+      break;
+    case 0x16:
+      slot.bias = vector(p + 1);
+      slot.mask |= bias_tag;
+      break;
+    case 0x17:
+      slot.gravity = vector(p + 1);
+      slot.mask |= gravity_tag;
+      break;
+    default:
+      continue;
+    }
+    if (!(slot.mask & time_tag))
+      continue;
+    if ((slot.mask & axes) == axes) {
+      slot.mask &= ~axes;
+      publish_axes();
+    }
+    if ((slot.mask & sflp) == sflp) {
+      slot.mask &= ~sflp;
+      publish_fusion();
+    }
+  }
+}
+} // namespace imu

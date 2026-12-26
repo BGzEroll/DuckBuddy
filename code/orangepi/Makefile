@@ -1,14 +1,41 @@
-CXXFLAGS = -O3 -flto -std=c++17 -Wall -Wextra -Iio
-HEADERS = $(wildcard io/*.h ../protocol/*.h)
-IO = io/uart.cpp io/pdb.cpp
+# A733 Linux only. Native AArch64 builds use the system toolchain.
+CROSS_COMPILE := $(if $(filter aarch64,$(shell uname -m)),,aarch64-linux-gnu-)
+CC := $(CROSS_COMPILE)gcc
+CXX := $(CROSS_COMPILE)g++
+AR := $(CROSS_COMPILE)ar
+CXXFLAGS := -O3 -std=c++17 -Wall -Wextra -Werror -fPIC -MMD -MP
+io := build/direct.o build/hardware.o build/periodic.o
 
-.PHONY: all
-all: tools/build/test-io tools/build/async-io
+.PHONY: all clean rebuild
+all: build/libio.a build/libpdb.so
 
-tools/build/test-io: $(IO) tools/test-io.cpp $(HEADERS) Makefile
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $@
+ifneq ($(MAKECMDGOALS),clean)
+ifeq ($(filter aarch64%,$(shell $(CXX) -dumpmachine)),)
+$(error $(CXX) must target AArch64)
+endif
+# An old host build can be newer than its sources. Invalidate those targets.
+stale := $(shell for f in $(wildcard $(io) build/maint.o build/libpdb.so build/libio.a); do \
+    LC_ALL=C readelf -h $$f 2>/dev/null | awk '/Machine:/ {n++; if ($$NF != "AArch64") bad=1} END {exit (!n || bad)}' || echo $$f; done)
+ifneq ($(stale),)
+$(stale): rebuild
+endif
+endif
 
-tools/build/async-io: e902/loader.cpp $(IO) io/periodic.cpp tools/async-io.cpp e902/*.h $(HEADERS) Makefile
-	mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -pthread $(filter %.cpp,$^) -o $@
+build/%.o: io/%.cpp Makefile
+	mkdir -p build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/maint.o: tools/maint.cpp Makefile
+	mkdir -p build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/libio.a: $(io)
+	rm -f $@
+	$(AR) rcs $@ $(io)
+
+build/libpdb.so: build/direct.o build/maint.o
+	$(CXX) -shared $(filter %.o,$^) -o $@
+
+-include $(io:.o=.d) build/maint.d
+clean:
+	rm -rf build
