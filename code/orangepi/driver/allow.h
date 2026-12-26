@@ -2,6 +2,9 @@
 #pragma once
 #include "../../protocol/packet.h"
 
+/* HD-1910 2S: 1300 mA / 0.65 mA per count. */
+enum { hd1910_max_current_counts = 2000 };
+
 static inline bool servo_id(unsigned int id)
 {
 	return id >= 10 && id <= 24;
@@ -23,7 +26,7 @@ static inline bool servo_ram(unsigned int addr, unsigned int width, const unsign
 		return p[0] && p[0] <= 32 && p[1] == 0;
 	if (addr == 42 && width == 6) {
 		unsigned int limit = p[2] | p[3] << 8;
-		return p[1] < 16 && limit && limit <= 200 &&
+		return p[1] < 16 && limit && limit <= hd1910_max_current_counts &&
 		       p[4] && p[4] <= 250 && !p[5];
 	}
 	return false;

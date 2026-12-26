@@ -51,6 +51,20 @@ fn map_errors_and_round_trip() {
     assert_eq!(DRIVEN, 0x7dff);
 }
 #[test]
+fn hd1910_current_scale() {
+    let mut io = gateway();
+    assert_eq!(io.config.current_ma_per_count, 0.65);
+    assert_eq!(io.config.current_limit_ma, 1300.0);
+    let block = io.config.goal_block(2048);
+    assert_eq!(u16::from_le_bytes([block[2], block[3]]), 2000);
+    let mut sample = synthetic(1, &io.config);
+    sample.current[..4].copy_from_slice(&[200, -200, 2000, -2000]);
+    io.accept(sample).unwrap();
+    let s = io.read().unwrap();
+    assert_eq!(&s.currents_ma[..4], &[130.0, 130.0, 1300.0, 1300.0]);
+}
+
+#[test]
 fn reject_missing_expired_and_broken() {
     for i in 0..11 {
         let mut io = gateway();

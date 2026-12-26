@@ -42,6 +42,11 @@ for i, name in enumerate(calibration["joint"]):
         raise ValueError(f"mapping.toml differs from measured {name}")
 
 
+# Quantize to the same register-44 command used by the r16 controller.
+ma_per_count = calibration["ma_per_count"]
+default_current = round(calibration["limit_ma"] / ma_per_count) * ma_per_count / 1000
+
+
 def run(
     mode="full",
     motor="m6",
@@ -51,7 +56,7 @@ def run(
     ramp=100,
     scene="scene",
     play=1.0,
-    current=1.3,
+    current=default_current,
     kp=0,
     dt=0.002,
     duration=3.0,
@@ -211,7 +216,7 @@ if __name__ == "__main__":
     p.add_argument("--ramp", default=100, type=int)
     p.add_argument("--delay", default=12, type=int)
     p.add_argument("--vx", default=0.12, type=float)
-    p.add_argument("--current", default=1.3, type=float)
+    p.add_argument("--current", default=default_current, type=float)
     p.add_argument("--play", default=1.0, type=float)
     p.add_argument("--kp", default=0, type=int)
     p.add_argument("--duration", type=float, default=3.0)

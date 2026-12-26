@@ -49,7 +49,7 @@ TX 使用单个连续描述符，最大 288 B，DMA 回调归还缓冲区。RX �
 |periodic|start 启动独立绝对时间线程，latest 尝试非阻塞读取，wait 等待更新，submit 只接受下一拍未过期目标，stop 等当前传输完成。每拍消费一次目标，未投递不重放|
 |observation|valid、updated、slow_mask、tick、skipped 和时间戳。组接收时间是 Linux 收齐时刻，慢字段独立保留最近更新时间。读失败或缺失时不得继续控制|
 
-工作台的 gateway.status 是兼容 IPC 名称。底层走直连。按 [mapping.toml](../compat/policy/mapping.toml) 顺序 10–14、20–24、15–19，左腿、头颈和右腿，方向和零位见[实测记录](measurements/direct/joints.csv)，组合限制见[行程说明](../compat/walk/README.md#关节标定与组合限位)。位置用每圈 4096 counts，速度按 r16 原换算。电流保留原始计数，0.65 与通用表 6.5 mA/count 分歧待确认。IMU 以 WXYZ 输入作者 SFLP 适配器，使用 y,x,−z 安装旋转，直连数据先从原始角速度扣除一次 bias。旧日志按原时钟回放，direct 样本中的 granted 表示 MCU snapshot_us，fast/slow 为 Linux 微秒低 32 位。满 25 次有效姿态后才推理。
+工作台的 gateway.status 是兼容 IPC 名称。底层走直连。按 [mapping.toml](../compat/policy/mapping.toml) 顺序 10–14、20–24、15–19，左腿、头颈和右腿，方向和零位见[实测记录](measurements/direct/joints.csv)，组合限制见[行程说明](../compat/walk/README.md#关节标定与组合限位)。位置用每圈 4096 counts，速度按 r16 原换算。电流保留原始计数，HD-1910 目标和反馈按 0.65 mA/计数换算。IMU 以 WXYZ 输入作者 SFLP 适配器，使用 y,x,−z 安装旋转，直连数据先从原始角速度扣除一次 bias。旧日志按原时钟回放，direct 样本中的 granted 表示 MCU snapshot_us，fast/slow 为 Linux 微秒低 32 位。满 25 次有效姿态后才推理。
 
 ## 实测入口
 

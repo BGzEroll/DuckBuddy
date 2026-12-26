@@ -40,4 +40,4 @@ APP 用 USART2 RXNE 收字节，每个字节重置 1 MHz TIM3 的 64 µs 单次�
 |全量 56 起 15 B|再加负载（符号位 10）、电压 0.1 V、温度、暂存、状态、运动、目标位置、原始电流|
 |轮询 62 起 9 B|电压至电流。单播或指定 ID 轮转，独立时间戳与掩码|
 
-未根据卸力读数推断电流标度。[HD-1910 内存表](https://wiki.xgorobot.com/uploads/downloads/hardware/actuators/HLS_HD-1910_Memory_Table_v2026.12.02_zh.pdf)给出 44、69 为 6.5 mA/count，r16 采用 0.65。未验证前控制出口限制为 1–200 计数，拒绝原配置的 2000。状态 65 与飞特状态包的错误字分别核对。
+本机 HD-1910 2S 按[原作者台架记录](https://github.com/Animan-AI/DuckBuddy/blob/d958628a8398960a5dbfc39c9d9d9fb04913a5a6/duck-control/src/feetech.rs#L141-L145)采用 0.65 mA/计数。寄存器 44 目标限流 1300 mA 对应 2000 计数（小端 D0 07），允许 1–2000 计数。寄存器 69 的有符号原值保留，策略侧取幅值乘 0.65 转为 mA。状态 65 与飞特状态包的错误字分别核对。

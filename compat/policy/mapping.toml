@@ -1,5 +1,5 @@
 # r16 duck.toml 的关节顺序，ID 与 2026-12-26 实测方向见 docs/measurements/direct/joints.csv。
-# 零位架校准后全部为 2048。IMU 安装与电流比例仍待确认。
+# 零位架校准后全部为 2048。HD-1910 2S 按原作者台架换算，IMU 安装待确认。
 axes = "y,x,-z"
 median = false
 id = [10,11,12,13,14,20,21,22,23,24,15,16,17,18,19]

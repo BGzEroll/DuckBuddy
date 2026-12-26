@@ -72,6 +72,19 @@ int main() {
   assert(f.write(86, 50, gain, 2) && !allowed());
   uint8_t goal[] = {0, 8, 100, 0, 50, 0};
   assert(f.write(10, 42, goal, 6) && allowed());
+  for (unsigned limit : {0u, 1u, 200u, 2000u, 2001u, 2047u}) {
+    const bool valid = limit >= 1 && limit <= 2000;
+    goal[2] = limit;
+    goal[3] = limit >> 8;
+    assert(f.write(10, 42, goal, 6) && allowed() == valid);
+    assert(!tx_allowed(f.bytes, f.size));
+    target.goals.back().limit = limit;
+    assert(f.goals(ids.data(), count, target.goals.data()) &&
+           allowed() == valid);
+    assert(!tx_allowed(f.bytes, f.size));
+  }
+  goal[2] = 100;
+  goal[3] = 0;
   goal[1] = 16;
   assert(f.write(10, 42, goal, 6) && !allowed());
   assert(!f.action(254) && !f.ping(200));

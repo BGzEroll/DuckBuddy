@@ -1,4 +1,5 @@
 #pragma once
+#include "../../code/orangepi/driver/allow.h"
 #include "../../code/orangepi/io/hardware.h"
 #include <algorithm>
 #include <cmath>

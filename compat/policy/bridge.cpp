@@ -132,7 +132,8 @@ int ro_seed_v1(Reader *r, Sample *v) { return r->next(*v); }
 int ro_next_v1(Reader *r, Sample *v, int) { return r->next(*v); }
 int ro_finish_v1(Reader *r) { return r->finish() ? 0 : -EIO; }
 int live_mode(Reader *r, uint16_t limit, bool ground) {
-  if (r->delivered || !limit || limit > 200 || !r->hw.bus.enable_motion())
+  if (r->delivered || !limit || limit > hd1910_max_current_counts ||
+      !r->hw.bus.enable_motion())
     return -EINVAL;
   r->synchronous = true;
   r->ground = ground;
