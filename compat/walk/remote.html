@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f6f6f1">
+<link rel="icon" href="data:,">
+<title>DuckBuddy · 行走控制</title>
+<style>
+*{box-sizing:border-box}
+:root{color:#19211f;background:#f6f6f1;font:16px Inter,"PingFang SC","Microsoft YaHei",sans-serif;--ink:#19211f;--line:#dedfd8;--yellow:#ffcd41}
+body{margin:0}main{width:min(1060px,92%);margin:0 auto;padding:clamp(18px,4vh,46px) 0}
+header,.row,.status,.brand,.key,.cap,footer,.label{display:flex;align-items:center}
+header,.row,footer{justify-content:space-between}header{margin-bottom:clamp(18px,4vh,42px)}
+.brand{font-size:24px;font-weight:820;letter-spacing:-1px;gap:10px}.brand svg{width:40px}
+.status{border-radius:24px;padding:9px 15px;gap:9px;background:#e8eae5;color:#58625f;font-size:14px;font-weight:650}
+.status i{width:8px;height:8px;border-radius:50%;background:currentColor}.online{background:#dcf3e5;color:#187346}
+.layout{display:grid;grid-template-columns:1.22fr 1fr;gap:20px}
+article,.stage,.metrics{border:1px solid var(--line);border-radius:26px;background:white}
+.stage{background:#ffda6b;position:relative;overflow:hidden;border-color:#f5ce59;min-height:418px;isolation:isolate}
+.stage:before{content:"";position:absolute;inset:0;z-index:-1;background-image:radial-gradient(#a6791d50 .9px,transparent 1px);background-size:18px 18px;mask-image:linear-gradient(130deg,transparent 10%,black 90%)}
+.stage .row{position:absolute;inset:27px 30px auto;z-index:1;align-items:flex-start}
+small{font-size:13px;font-weight:550;color:#66716b}
+.stage small{color:#695221}h1,h2,p{margin:0}h1{font-size:30px;letter-spacing:-.7px;margin-top:4px}h2{font-size:24px}
+#robot{width:100%;position:absolute;inset:8% 0 4%;height:88%;overflow:visible}
+.tag{font:600 13px ui-monospace,monospace;letter-spacing:1px;border:1px solid #392d1038;border-radius:10px;padding:7px 10px}
+.speed{position:absolute;bottom:23px;left:30px;font-size:13px;color:#584618}.speed strong{font:700 24px ui-monospace,monospace;letter-spacing:-1px;color:var(--ink);margin-right:5px}
+article{padding:28px 30px;display:flex;flex-direction:column;gap:14px}
+article p{color:#63706b;font-size:14px;line-height:1.6;margin-top:-7px;margin-bottom:3px}
+button{font:inherit;border:0;color:inherit;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+.key{border:1px solid #d8dcd6;box-shadow:0 3px #d8dcd6;border-radius:17px;background:#fafbf8;padding:14px 20px;gap:16px;flex:1;text-align:left;transition:transform .08s,background .1s}
+.key svg{width:29px}.text{display:grid;gap:3px;font-size:19px;font-weight:700}button small{font-family:ui-monospace,monospace;font-size:13px}
+.cap{gap:7px;margin-left:auto}kbd{display:inline-grid;place-items:center;min-width:36px;height:35px;padding:0 9px;font:650 17px ui-monospace,monospace;background:white;border:1px solid #d5dad6;box-shadow:0 2px #d5dad6;border-radius:8px;color:var(--ink)}
+.key.active{background:var(--ink);color:white;transform:translateY(3px);border-color:var(--ink);box-shadow:none}
+.active small{color:#b7c7c0}.active svg{color:var(--yellow)}.active kbd{background:var(--yellow);border-color:var(--yellow);box-shadow:none}
+button:disabled{cursor:default;opacity:.48}
+.stop{display:flex;align-items:center;justify-content:center;gap:10px;color:#aa352b;background:#ffefeb;border:1px solid #ffd2ca;font-weight:720;min-height:56px;border-radius:15px;margin-top:4px}
+.stop i{width:13px;height:13px;background:currentColor;border-radius:3px}.stop kbd{background:none;font-size:12px;height:26px;color:inherit;border-color:#e4b4ac;box-shadow:none}.stop:active{background:#ffd6cd}
+button:focus-visible{outline:3px solid #416aee;outline-offset:4px}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);margin-top:20px;padding:25px 0}
+.metric{padding:0 26px;border-left:1px solid #e6e8e3;min-width:0}.metric:first-child{border:0}
+.label{font-size:14px;gap:8px;color:#5b6761}.label svg{width:21px;height:21px}strong,b{font-variant-numeric:tabular-nums}
+.metric b{font-size:25px;letter-spacing:-.6px;margin:10px 0 0 1px;display:inline-block}
+footer{gap:16px;font-size:13px;line-height:1.65;color:#68716d;padding:21px 4px}
+#hint{font-weight:600;color:var(--ink)}
+@media(max-width:790px){main{max-width:550px}.layout{grid-template-columns:1fr;gap:14px}.stage{min-height:220px;height:30vh;max-height:300px}.stage .row{inset:20px 21px auto}.speed{bottom:14px;left:20px}.tag{font-size:11px}.brand{font-size:21px}.brand svg{width:34px}.status{padding:8px 11px;font-size:12px}h1,h2{font-size:21px}article{padding:20px;gap:12px}.key{padding:11px 14px;gap:10px}.text{font-size:17px}.metrics{grid-template-columns:repeat(2,1fr);row-gap:17px;margin-top:14px;padding:18px 0}.metric:nth-child(3){border:0}.metric{padding:0 16px}.metric b{font-size:21px;margin-top:5px}footer{align-items:flex-start;flex-direction:column;gap:4px}kbd{min-width:32px;font-size:16px}#robot{width:86%;left:12%}}
+</style>
+<main>
+<header>
+<div class="brand"><svg viewBox="0 0 44 44" aria-hidden="true"><rect width="44" height="44" rx="14" fill="#ffcd41"/><path d="M10 25v-7q1-9 12-9t11 11v5" fill="#fff"/><path d="M12 23h24q4 0 3 4-1 5-14 5t-15-5z" fill="#1c2420"/><circle cx="26" cy="17" r="2.4" fill="#1c2420"/></svg>DuckBuddy</div>
+<div class="status" id="status" role="status"><i></i><span id="conn">正在连接</span></div>
+</header>
+<div class="layout">
+<section class="stage" aria-label="运动状态">
+<div class="row"><div><small>当前状态</small><h1 id="mode">等待连接</h1></div><span class="tag">HD-1910</span></div>
+<svg id="robot" viewBox="0 0 500 380" aria-hidden="true">
+<defs>
+<linearGradient id="shell" x2=".35" y2="1"><stop stop-color="#fff"/><stop offset=".65" stop-color="#fbfbf7"/><stop offset="1" stop-color="#d9ddd5"/></linearGradient>
+<linearGradient id="metal" x2=".4" y2="1"><stop stop-color="#55615d"/><stop offset="1" stop-color="#202623"/></linearGradient>
+<linearGradient id="gold" x2="0" y2="1"><stop stop-color="#ffb71b"/><stop offset="1" stop-color="#ec8600"/></linearGradient>
+<g id="leg">
+<path d="M0 0l-13 31 26 21 -6 35" stroke="#3a413d" fill="none" stroke-width="23" stroke-linejoin="round"/>
+<path d="M-18 42q-12-6-6-21l8-19q4-11 19-12l18 3q9 0 7 15l-5 22q-3 17-19 15z" fill="url(#shell)" stroke="#41493f" stroke-width="3"/>
+<circle cx="4" cy="23" r="6" fill="#68736f"/><path d="M-6 55l-1 20 23 2 3-21" fill="#697470" stroke="#252a27" stroke-width="3"/>
+<path d="M-11 78q0-8 9-8l17 2 9 11 35 5q13 3 10 13l-5 6-76-1z" fill="url(#gold)" stroke="#473a20" stroke-width="3"/>
+<path d="M-12 99l80 1-3 9h-76z" fill="#ffda57" stroke="#473a20" stroke-width="3"/>
+<circle cx="6" cy="84" r="4" fill="#49483c"/></g>
+</defs>
+<ellipse cx="256" cy="310" rx="181" ry="44" fill="none" stroke="#ab7723" stroke-opacity=".4" stroke-dasharray="3 6"/>
+<ellipse cx="256" cy="310" rx="152" ry="32" fill="#e8ad2c" opacity=".4"/>
+<ellipse cx="248" cy="311" rx="106" ry="17" fill="#9d6914" opacity=".26"/>
+<use href="#leg" transform="translate(270,195) scale(.93)" opacity=".93"/>
+<g stroke="#27302a" stroke-width="3.6" stroke-linejoin="round">
+<path d="M199 177l38-30-6-36 40-1-6 64-27 31z" fill="url(#metal)"/>
+<rect x="218" y="127" width="44" height="15" rx="6" fill="#8a9690"/>
+<circle cx="239" cy="157" r="14" fill="#58635f"/><circle cx="239" cy="157" r="5" fill="#b8c1ba"/>
+<path d="M151 194q0-27 41-28l76 4q29 1 33 23v16q-4 23-49 24l-76-7q-26-3-25-32z" fill="url(#shell)"/>
+<path d="M299 193q-4 14-30 13l-57-2" fill="none" stroke="#b7bfb8"/>
+<path d="M172 181l-2 12m11-12-2 12m11-12-2 12" stroke-linecap="round" stroke-width="4"/>
+<g transform="rotate(-5 250 103)">
+<path d="M162 99c-2-43 22-62 63-62l57 4q47 1 49 52v23l-165 1z" fill="url(#shell)"/>
+<path d="M171 98c2-40 21-50 56-50l39 2q-31 9-32 56z" stroke="none" fill="#fff"/>
+<path d="M235 99q1-45 49-45 42 1 46 44l1 11-97-1z" fill="url(#metal)"/>
+<circle cx="282" cy="82" r="17" fill="#182320"/><circle cx="282" cy="82" r="10" fill="#3f514e"/><circle cx="287" cy="76" r="4" fill="#d8f1ea" stroke="none"/>
+<path d="M187 77h15m-15 9h15m-15 9h15" fill="none" stroke-width="5" stroke-linecap="round"/>
+<path d="M163 104l166 2 29 9q8 3 4 11-7 13-38 15l-136-6q-24-1-25-31z" fill="url(#gold)"/>
+<path d="M239 108l94 2 24 8-98 1z" fill="#ffd553" stroke="none"/>
+<path d="M257 127l99-1" stroke="#8c580d" stroke-linecap="round"/>
+<circle cx="223" cy="116" r="7" fill="#ac7014"/><circle cx="223" cy="116" r="2.5" fill="#eee" stroke="none"/>
+</g></g>
+<use href="#leg" transform="translate(190,208)"/>
+</svg>
+<div class="speed"><small>指令速度</small><br><strong id="vx">—</strong> m/s</div>
+</section>
+<article>
+<h2>行走控制</h2>
+<p>按住方向键移动，松开后自动收步。</p>
+<button class="key" id="forward" disabled>
+<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M16 27V5M6 15 16 5 26 15"/></svg><span class="text">前进<small id="fwd">—</small></span><span class="cap"><kbd>W</kbd><kbd>↑</kbd></span></button>
+<button class="key" id="reverse" disabled>
+<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M16 5V27M6 17 16 27 26 17"/></svg><span class="text">后退<small id="rev">—</small></span><span class="cap"><kbd>S</kbd><kbd>↓</kbd></span></button>
+<button class="stop" id="stop"><i></i>停止移动 <kbd>Space</kbd></button>
+</article>
+</div>
+<div class="metrics">
+<div class="metric"><div class="label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="6" width="18" height="12" rx="3"/><path d="M22 10v4M6 10v4m4-4v4m4-4v4"/></svg>供电电压</div><b id="volts">—</b> <small>V</small></div>
+<div class="metric"><div class="label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 13h5l4-10 4 18 4-8h5"/></svg>控制频率</div><b id="hz">—</b> <small>Hz</small></div>
+<div class="metric"><div class="label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0Z"/><path d="M13 11v7"/></svg>舵机最高温</div><b id="temp">—</b> <small>°C</small></div>
+<div class="metric"><div class="label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 17h20M4 17 21 8M15 17a10 10 0 0 0-1-5"/></svg>俯仰 / 横滚</div><b id="pose">—</b></div>
+</div>
+<footer><span id="hint">正在获取机器人状态…</span><span>首次后退请在旁保护，确保后方和电源线有余量。</span></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id), keys={KeyW:'forward',ArrowUp:'forward',KeyS:'reverse',ArrowDown:'reverse'};
+let ws, stamp, last=0, ready=false, active=null, source, busy=false;
+function write(id,value){if(el(id).textContent!==value)el(id).textContent=value}
+function display(status,connected=false){
+  write('conn',status);el('status').classList.toggle('online',connected);
+  for(const id of ['forward','reverse'])el(id).disabled=!ready||busy;
+}
+function send(msg){if(ws?.readyState===1)ws.send(msg)}
+function stop(force=false){
+  if(active||force)send('stop');
+  active=null;source=null;
+  for(const id of ['forward','reverse'])el(id).classList.remove('active');
+}
+function offline(label){
+  stop();ready=false;display(label);
+  write('mode','未连接');write('hint','连接恢复后需重新按键。');
+  for(const id of ['volts','hz','temp','vx','pose'])write(id,'—');
+}
+function press(dir,input){
+  if(!ready||busy||!document.hasFocus()||document.hidden||performance.now()-last>200)return;
+  if(active){if(active!==dir)stop();return}
+  active=dir;source=input;el(dir).classList.add('active');
+  send('press '+dir+' '+stamp);
+}
+function connect(){
+  const key=location.hash.slice(1);
+  if(!key){offline('请使用完整控制链接');return}
+  ws=new WebSocket('ws://'+location.host+'/control');
+  ws.onopen=()=>send(key);
+  ws.onclose=e=>{
+    offline(e.code===1008?'控制链接已失效':'连接中断');
+    if(e.code!==1008)setTimeout(connect,1200);
+  };
+  ws.onmessage=e=>{
+    const s=JSON.parse(e.data);
+    last=performance.now();stamp=s.stamp;
+    if(!s.policy){offline('等待控制器');return}
+    ready=s.ready;busy=s.busy;
+    if(!ready||busy)stop();
+    display(busy?'其他页面控制中':ready?'已连接':'只读',ready&&!busy);
+    const state={stand:'站立',walk:s.vx<0?'后退':'前进',settle:'收步中',held:'保持姿态',homing:'正在回中'};
+    write('mode',!s.powered?'已卸力':state[s.policy]||s.policy);
+    write('volts',s.battery.volts?.toFixed(2)??'—');
+    write('hz',s.hz.toFixed(1));write('temp',s.temp.toFixed(0));
+    write('vx',(Math.abs(s.vx)<.005?0:s.vx).toFixed(2));
+    write('fwd',s.speeds.forward.toFixed(2)+' m/s');
+    write('rev',Math.abs(s.speeds.reverse).toFixed(2)+' m/s');
+    write('pose',s.pitch.toFixed(1)+'° / '+s.roll.toFixed(1)+'°');
+    write('hint',busy?'其他页面正在操控，按空格可停止。':ready?'空格或 Esc 停步，保持站立。':'等待站立策略就绪，当前无法移动。');
+  };
+}
+window.addEventListener('keydown',e=>{
+  if(e.code==='Space'||e.code==='Escape'){e.preventDefault();stop(true);return}
+  if(!keys[e.code]||e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
+  e.preventDefault();
+  if(!e.repeat)press(keys[e.code],e.code);
+});
+window.addEventListener('keyup',e=>{if(e.code===source)stop()});
+for(const id of ['forward','reverse']){
+  const btn=el(id);
+  btn.onpointerdown=e=>{
+    if(e.button!==0)return;
+    btn.setPointerCapture(e.pointerId);press(id,e.pointerId);
+  };
+  btn.onpointerup=btn.onpointercancel=btn.onlostpointercapture=e=>{if(source===e.pointerId)stop()};
+  btn.oncontextmenu=e=>e.preventDefault();
+}
+el('stop').onpointerdown=()=>stop(true);
+el('stop').onclick=()=>stop(true);
+for(const event of ['blur','pagehide','offline','hashchange'])window.addEventListener(event,()=>stop());
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});
+setInterval(()=>{
+  if(performance.now()-last>200 && ready)offline('通信延迟');
+  if(active){
+    if(document.hidden||!document.hasFocus()||ws.bufferedAmount>256)stop();
+    else send('hold '+active+' '+stamp);
+  }
+},60);
+connect();
+</script>
+</html>
