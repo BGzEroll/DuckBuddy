@@ -45,6 +45,9 @@ def run(mode, record, six_face=None):
     os.environ["ORT_DYLIB_PATH"] = str(
         Path.home() / "robot/onnxruntime-linux-aarch64-1.28.3/lib/libonnxruntime.so"
     )
+    with (root / "robotd").open("rb") as f:
+        if f.read(4) != b"\x7fELF":
+            raise RuntimeError("robotd 文件头损坏，需重新部署")
     args = [
         "taskset",
         "-c",

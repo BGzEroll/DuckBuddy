@@ -3,7 +3,7 @@
 const LEG: [[f64; 2]; 5] = [
     [-19., 27.],
     [-22., 22.],
-    [-75., 65.],
+    [-82., 65.],
     [-55., 70.],
     [-18., 67.],
 ];
@@ -19,7 +19,7 @@ const HEAD: [[f64; 2]; 5] = [
 // Used only for picking up a slumped robot, never to drive a live policy.
 pub fn brace_pose() -> [f64; 15] {
     [
-        0., 0., -26., 68., 6., 20., 20., 0., 0., 0., 0., 0., 26., -68., -6.,
+        0., 0., -26., 68., 6., -4., 18., 0., 0., 0., 0., 0., 26., -68., -6.,
     ]
     .map(f64::to_radians)
 }
@@ -32,6 +32,14 @@ pub fn constrain(target: [f64; 15]) -> [f64; 15] {
     // With both shins folded under the trunk, the soles are below the
     // hip pivots. The rising network tucks the thighs and turns the toes out.
     let tuck = ((q[3].min(-q[13]) - 30.) / 30.).clamp(0., 1.);
+    // In a supine get-up one ankle swings past the other. Estimate
+    // fore/aft ankle separation from the two sagittal links (mm).
+    let ankle_x = |hip: f64, knee: f64| {
+        42. * (-58. - hip).to_radians().sin() + 45. * (knee - hip - 2.).to_radians().sin()
+    };
+    let gap = (ankle_x(q[2], q[3]) - ankle_x(-q[12], -q[13])).abs();
+    let straight = (1. - q[0].abs().max(q[10].abs()) / 12.).max(0.);
+    let apart = ((gap - 53.) / 20.).clamp(0., 1.) * straight;
     for (i, mirror) in [(0, 1.), (10, -1.)] {
         // Express both legs in the left leg's coordinates.
         let [yaw, roll, pitch, knee, ankle] = std::array::from_fn(|j| {
@@ -44,9 +52,9 @@ pub fn constrain(target: [f64; 15]) -> [f64; 15] {
         // beyond 20 degrees of pitch. Preserve the free sagittal sweep.
         let clearance = (yaw.max(0.) / 15.).min(1.) * split;
         let roll = roll
-            .max(-13. - 9. * tuck)
+            .max(-13. - 9. * tuck.max(apart))
             .min(14. - 0.24 * (pitch - 20.) + 8. * clearance);
-        let toes = 1.6 * (roll + 13.).max(0.) + split * 30.;
+        let toes = 1.6 * (roll + 13.).max(0.) + split * 30. + apart * 8.;
         let shell = (0.65 * roll - 9.).max(0.17 * pitch - 7.).min(0.);
         let yaw = yaw.clamp(
             (shell - tuck * 4. * (-pitch / 20.).clamp(0., 1.)).max(-toes - tuck * 15.),
@@ -71,12 +79,16 @@ pub fn constrain(target: [f64; 15]) -> [f64; 15] {
     // Side recovery brings the neck forward as the thighs lift. The
     // previous reach rule cut this to -16 degrees even with feet clear.
     let mut neck_min = q[6] - 105.;
-    let fold = (q[3] - q[2]).max(q[12] - q[13]);
-    neck_min = neck_min.max(fold - 142.);
+    for (pitch, knee, ankle) in [(q[2], q[3], q[4]), (-q[12], -q[13], -q[14])] {
+        // In a side get-up the lifted toe points away from the bill.
+        let clear = (ankle - 35.).clamp(0., 25.) * 2.;
+        let room = ((35. - q[6] - q[9]) * 3.).clamp(0., clear);
+        neck_min = neck_min.max(knee - pitch - 142. - room);
+    }
     q[5] = q[5].min(q[6] + 20.).max(neck_min);
     // PitchFork and HeadBase intersect for some combinations of yaw and roll.
     if q[7].abs() > 10. {
-        q[8] = q[8].clamp(-2., 2.);
+        q[8] = q[8].clamp(-3., 3.);
     }
     q.map(f64::to_radians)
 }
@@ -86,14 +98,15 @@ pub fn constrain(target: [f64; 15]) -> [f64; 15] {
 pub fn transition(target: [f64; 15], measured: [f64; 15], previous: [f64; 15]) -> [f64; 15] {
     // ID 24 is passive, so use its measured opening for beak clearance.
     let mut input = target;
+    input[9] = measured[9].max(0.);
     input[6] = input[6].min(90_f64.to_radians() - measured[9].max(0.));
     let mut q = constrain(input);
     let beyond =
         |j: usize, limit: f64| measured[j].abs().max(previous[j].abs()).to_degrees() > limit;
-    if q[7].abs().to_degrees() > 10. && beyond(8, 2.1) {
+    if q[7].abs().to_degrees() > 10. && beyond(8, 3.1) {
         q[7] = previous[7].clamp(-10_f64.to_radians(), 10_f64.to_radians());
         q[8] = 0.;
-    } else if q[8].abs().to_degrees() > 2. && beyond(7, 10.1) {
+    } else if q[8].abs().to_degrees() > 3. && beyond(7, 10.1) {
         q[8] = 0.;
     }
     q
@@ -153,7 +166,7 @@ mod tests {
         assert_eq!(middle, [0.; 15]);
         assert_eq!(transition(turned, tilted, middle), middle);
         let far = transition(turned, middle, middle);
-        assert!((far[8].to_degrees() + 2.).abs() < 1e-9);
+        assert!((far[8].to_degrees() + 3.).abs() < 1e-9);
         assert_eq!(transition(tilted, far, far), middle);
         assert_eq!(transition(tilted, middle, middle), tilted);
     }

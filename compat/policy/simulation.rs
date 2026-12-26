@@ -1,5 +1,7 @@
 // Lock-step MuJoCo adapter. No Board, serial device or real-time waits.
 use super::*;
+#[path = "staged.rs"]
+mod staged;
 use std::io::{stdin, stdout};
 
 #[derive(serde::Deserialize)]
@@ -12,11 +14,19 @@ struct Input {
     quat: [f64; 4],
     vx: f64,
     #[serde(default)]
+    vy: f64,
+    #[serde(default)]
+    neck: f64,
+    #[serde(default)]
+    yaw: f64,
+    #[serde(default)]
     sit_toggle: bool,
     #[serde(default)]
     seated_start: bool,
     #[serde(default)]
     recover: bool,
+    #[serde(default)]
+    staged: bool,
     #[serde(default)]
     hold: bool,
 }
@@ -28,6 +38,7 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
     let mut controller = controller!(control, policy, p);
     controller.reset();
     let mut command = Command::default();
+    let mut rise = staged::Rise::default();
     let mut last_speed = None;
     let mut last_pos = None;
     let mut start = None;
@@ -57,7 +68,9 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
         let first = *start.get_or_insert(positions);
         let prev = last_pos.unwrap_or(raw);
         let previous = decode(prev);
-        let (mut target, gain, label) = if (tick as u32) < ramp {
+        let (mut target, gain, label) = if u.staged && (tick as u32) < staged::TICKS {
+            (rise.target(tick as u32, u.gravity), p.gain, "staged")
+        } else if (tick as u32) < ramp {
             let a = tick as f64 / f64::from(ramp);
             (
                 from_fn(|j| first[j] + a * (DEFAULT_POSITION[j] - first[j])),
@@ -67,7 +80,10 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
         } else if u.hold {
             (DEFAULT_POSITION, p.gain, "held")
         } else {
-            command.twist[0] += 0.2 * (u.vx - command.twist[0]);
+            for (v, request) in command.twist.iter_mut().zip([u.vx, u.vy, u.yaw]) {
+                *v += 0.2 * (request - *v);
+            }
+            command.head[0] += 0.2 * (u.neck - command.head[0]);
             if u.recover && tick as u32 == ramp {
                 brace = positions;
                 controller.rise_on_standing()?;

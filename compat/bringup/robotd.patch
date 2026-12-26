@@ -428,3 +428,60 @@
          let call = request.as_call();
 
          // Notifications get no reply, per the spec. Continuous intents arrive this way —
+--- a/robotd/src/main.rs
++++ b/robotd/src/main.rs
+@@ -25,4 +25,5 @@
+ mod intents;
+ mod monitor;
++mod staged;
+ mod params;
+ mod soc;
+@@ -1608,4 +1609,5 @@
+     let limp_fall_pose = Duration::from_millis(params.safety.limp_fall_pose_ms);
+     let mut limp_fall = LimpFall::Idle;
++    let mut rise: Option<(u32,staged::Rise)> = None;
+     // After a hand-back: how long the robot has been upright since. While it is `Some` the
+     // twist stays at zero, so the standing network — the stand-up — keeps the robot until
+@@ -2704,4 +2706,18 @@
+         };
+
++        if !driving {
++            rise = None;
++        }
++        if monitor::SESSION.get().is_some_and(|m| m.stage_requested.swap(false, Ordering::AcqRel))
++            && driving && !rest.active() && shutdown_sit.is_none()
++            && let (Some(c), Some(s)) = (controller.as_mut(), sensors.as_ref())
++            && c.is_sitting() && s.imu.gravity[2] < -0.94
++            && duck_control::leg_distance(&s.positions, &duck_control::SIT_POSITION) < SEATED_BOOT_RAD
++        {
++            c.begin_staged_rise();
++            leg_blend = None;
++            rise = Some((0,staged::Rise::default()));
++            tracing::info!("staged rise from seated support");
++        }
+         let mut step_ms = 0.0;
+         let mut stages = [0;3];
+@@ -2740,4 +2756,15 @@
+                 LimpFall::Idle => unreachable!("in_limp_fall excludes Idle"),
+             },
++            (true, Some(sensors)) if rise.is_some() => {
++                let (tick, plan) = rise.as_mut().unwrap();
++                let target = plan.target(*tick, sensors.imu.gravity);
++                *tick += 1;
++                if *tick == staged::TICKS {
++                    rise = None;
++                    hold = DEFAULT_POSITION;
++                    leg_blend = Some((hold,0.0));
++                }
++                (target, policy_cfg.gain, true, "staged")
++            }
+             (true, Some(sensors)) => {
+                 let controller = controller.as_mut().expect("driving implies a controller");
+--- a/robotd/src/control.rs
++++ b/robotd/src/control.rs
+@@ -267,0 +268,5 @@
++    pub fn begin_staged_rise(&mut self) {
++        self.sit = Sit::Up;
++        self.reset();
++    }
++

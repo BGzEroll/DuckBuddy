@@ -312,17 +312,19 @@ impl GatewayIo {
                 if mask & !old & (1 << j) == 0 {
                     continue;
                 }
-                // Passive roll reached +24.9° / -23.6°, left knee +89°. These
-                // are capture positions only, not newly permitted targets.
+                // Unpowered poses observed on the floor. Capture only,
+                // never extend policy targets beyond the calibrated envelope.
                 let tick = std::f64::consts::TAU / 4096.;
                 let lo = if j == 11 {
-                    lo.min(-23.6_f64.to_radians())
+                    lo.min(-24.9_f64.to_radians())
                 } else {
                     lo
                 };
                 let hi = match j {
                     1 => hi.max(24.9_f64.to_radians()),
-                    3 => hi.max(89_f64.to_radians()),
+                    3 => hi.max(89.1_f64.to_radians()),
+                    6 if self.brace.is_some() => hi.max(94.7_f64.to_radians()),
+                    12 if self.brace.is_some() => hi.max(93.5_f64.to_radians()),
                     _ => hi,
                 };
                 if angle < lo - tick || angle > hi + tick {

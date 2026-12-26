@@ -29,6 +29,7 @@ struct Reader {
   direct::drive motors{hw};
   bool ground = false;
   bool just_armed = false;
+  bool gain_verified = false;
   bool synchronous = false;
   bool finish() {
     periodic.stop();
@@ -56,7 +57,7 @@ struct Reader {
       if (!hw.sample(observation, {}) || !motors.feedback(observation))
         return -EIO;
       observation.scheduled = observation.start;
-      just_armed = false;
+      just_armed = gain_verified = false;
     } else {
       if (!delivered)
         periodic.start(plan);
@@ -160,7 +161,10 @@ int live_power(Reader *r, uint16_t mask, const uint8_t *kp) {
   return 0;
 }
 int live_gain(Reader *r, const uint8_t *kp) {
-  return r->motors.gain(r->motors.active, kp) ? 0 : -EIO;
+  if (!r->motors.gain(r->motors.active, kp))
+    return -EIO;
+  r->gain_verified = true;
+  return 0;
 }
 uint16_t live_outputs(Reader *r, uint16_t *pos) {
   for (unsigned j = 0; j < direct::count; ++j)
@@ -171,8 +175,15 @@ int live_goals(Reader *r, const uint16_t *pos) {
   auto &m = r->motors;
   if (!m.active || r->just_armed)
     return 0;
-  if (direct::now() - r->observation.start > 17000000)
-    return -ETIMEDOUT;
+  if (direct::now() - r->observation.start > 17000000) {
+    // Switching to/from limp_fall includes a synchronous gain readback.
+    // Leave the last goal in place at the verified gain for this tick only.
+    // The next tick samples again. Never retry an ambiguous write.
+    if (!r->gain_verified)
+      return -ETIMEDOUT;
+    fprintf(stderr, "gain verified: deferring position until fresh sample\n");
+    return 0;
+  }
   for (unsigned j = 0; j < direct::count; ++j)
     if (m.active & (1u << j))
       m.last[j].position = pos[j];

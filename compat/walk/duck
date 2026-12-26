@@ -70,7 +70,8 @@ def standing(s):
         and not s["rest"]
         and not s["seated"]
         and not s["safety"]["fallen"]
-        and s["safety"]["gravity"][2] < -0.9
+        and s["safety"]["gravity"][2] < -0.94
+        and math.hypot(*s["gyro"]) < 0.15
         and len(s["torque_ids"]) == 14
     )
 
@@ -114,9 +115,25 @@ def stop():
     return wait(stopped, "收步")
 
 
+def seat_head(on):
+    # This unit carries a supply converter behind the original battery.
+    # Feed a neck request to the network. Never add to its joint targets.
+    profile = json.loads((walk.profile / "profile.json").read_text())
+    if profile.get("sit_neck_deg"):
+        angle = profile["sit_neck_deg"] if on else 0.0
+        command(
+            "head",
+            neck_pitch=math.radians(angle),
+            head_pitch=0.0,
+            head_roll=0.0,
+            head_yaw=0.0,
+        )
+
+
 def brace():
     s = status()
     if not s["enabled"]:
+        seat_head(True)
         walk.rpc("gateway.brace")
     s = wait(
         lambda x: x["enabled"] and not x["bracing"] and seated(x),
@@ -128,25 +145,49 @@ def brace():
     return wait(lambda x: x["policy"] == "sit" and seated(x), "坐姿接管", stable=0.45)
 
 
-def stand():
+def stand(staged=False):
     s = status()
     if (
         not s["enabled"]
         and not s["safety"]["fallen"]
-        and s["seat_distance"] < s["home_distance"]
+        and (
+            s["seat_distance"] < s["home_distance"]
+            or s["joints"][5] < math.radians(-80)
+        )
     ):
         s = brace()
+    if (
+        staged
+        and not standing(s)
+        and (s["policy"] != "sit" or not seated(s) or s["rest"])
+    ):
+        raise RuntimeError("分步起立需要先稳定坐好")
+    from_seat = s["policy"] == "sit" or bool(s["rest"])
+    if from_seat:
+        seat_head(False)
     if s["rest"]:
         command("rest", on=False)
     elif not s["enabled"]:
         command("enable", on=True)
     elif s["policy"] == "sit":
-        command("do", skill="sit_toggle")
+        if staged:
+            walk.rpc("gateway.staged")
+        else:
+            command("do", skill="sit_toggle")
     elif s["policy"] == "held":
         command("enable", on=True)
     elif s["policy"] in ("walk", "settle"):
         walk.stop()
-    return wait(standing, "站立", duration=20, stable=0.5)
+    fell = False
+
+    def stable_stand(f):
+        nonlocal fell
+        fell |= f["safety"]["fallen"] or f["policy"] == "limp_fall"
+        return standing(f)
+
+    s = wait(stable_stand, "站立", duration=20, stable=1.0)
+    s["fall_observed"] = fell
+    return s
 
 
 def sit():
@@ -154,10 +195,17 @@ def sit():
     if not s["enabled"]:
         if seated(s):
             return s
-        s = stand()
+        if not s["safety"]["fallen"] and (
+            s["seat_distance"] < s["home_distance"]
+            or s["joints"][5] < math.radians(-80)
+        ):
+            return brace()
+        raise RuntimeError("当前卸力姿态无法直接坐下，先核实支撑及倒地姿态")
     if s["policy"] != "sit" and not s["rest"]:
         if not standing(s):
             s = wait(standing, "等待起立")
+        seat_head(True)
+        wait(standing, "下坐前站稳", stable=0.55)
         command("do", skill="sit_toggle")
     return wait(lambda f: f["policy"] == "sit" and seated(f), "坐稳", stable=0.45)
 
@@ -233,14 +281,22 @@ def deploy(path, resume):
         staged = root / "robotd.new"
         shutil.copyfile(path, staged)
         staged.chmod(0o755)
+        # The board mounts ext4 with commit=600. A power interruption
+        # previously left a renamed robotd with a zeroed ELF header.
+        with staged.open("rb") as f:
+            os.fsync(f.fileno())
+            if f.read(4) != b"\x7fELF":
+                raise ValueError("robotd 文件头损坏")
         subprocess.run([staged, "--help"], stdout=subprocess.DEVNULL, check=True)
     shutdown()
     if path:
         os.replace(staged, binary)
+        subprocess.run(["sync", "-f", binary], check=True)
     s = start()
     if resume:
         s = stand()
-    s["binary_sha256"] = hashlib.file_digest(binary.open("rb"), "sha256").hexdigest()
+    with binary.open("rb") as f:
+        s["binary_sha256"] = hashlib.file_digest(f, "sha256").hexdigest()
     return s
 
 
@@ -283,6 +339,7 @@ def run(a):
         completed = walk.move(a.vx, a.yaw, a.time, a.vy, sample)
         s = wait(lambda f: stopped(f) and standing(f), "停步", stable=0.4)
         s["interrupted"] = not completed
+        evidence["displacement_verified"] = False
         s["motion"] = evidence
         if (
             completed
@@ -309,7 +366,7 @@ def run(a):
                 stable=0.35,
             )
         if action in ("stand", "wake", "recover"):
-            return stand()
+            return stand(getattr(a, "staged", False))
         if action == "sit":
             return sit()
         if action == "rest":
@@ -322,10 +379,15 @@ def run(a):
                     zip(("neck_pitch", "head_pitch", "head_yaw", "head_roll"), values)
                 ),
             )
-            return wait(
+            s = wait(
                 lambda f: max(abs(x - y) for x, y in zip(f["head"], values)) < 0.01,
                 "头部指令",
+                stable=0.3,
             )
+            s["head_feedback_deg"] = [
+                round(math.degrees(x), 1) for x in s["joints"][5:9]
+            ]
+            return s
         if action == "shutdown":
             return shutdown()
         if action in ("restart", "deploy"):
@@ -337,6 +399,13 @@ def brief(f):
         return "控制服务已停止"
     h = f["health"]
     prefix = "移动被打断 " if f.get("interrupted") else ""
+    if "motion" in f:
+        m = f["motion"]
+        prefix += f"行走采样 {m['walk_samples']} 帧，腿部最大变化 {math.degrees(m['leg_change_rad']):.1f}°，位移需看画面 "
+    if "head_feedback_deg" in f:
+        prefix += f"头颈实测 {f['head_feedback_deg']}° "
+    if f.get("fall_observed"):
+        prefix += "期间检测到倒地，需核实是否有人扶起 "
     return (
         prefix
         + f"{f['phase']} 扭矩 {len(f['torque_ids'])}/15 坐姿距离 {f['seat_distance']:.3f} "
@@ -405,6 +474,8 @@ def main():
     for name in "start status hold init brace stand sit rest wake recover move stop head relax capture camera depth restart deploy shutdown".split():
         c = commands.add_parser(name)
         c.add_argument("--json", action="store_true")
+        if name == "stand":
+            c.add_argument("--staged", action="store_true", help="分步起立实验")
         if name == "rest":
             c.add_argument("--deep", action="store_true")
         if name == "move":

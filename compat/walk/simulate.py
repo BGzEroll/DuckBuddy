@@ -47,6 +47,30 @@ ma_per_count = calibration["ma_per_count"]
 default_current = round(calibration["limit_ma"] / ma_per_count) * ma_per_count / 1000
 
 
+def rear_load(m, d, weight):
+    """Point load 65 mm behind the trunk origin, representing the external board."""
+    b = m.body("trunk_base").id
+    old = m.body_mass[b]
+    p = m.body_ipos[b].copy()
+    offset = np.array([-0.065, 0.0, 0.0]) - p
+    m.body_ipos[b] += offset * weight / (old + weight)
+    inertia = m.body_iquat[b].copy()
+    rot = np.empty(9)
+    mj.mju_quat2Mat(rot, inertia)
+    rot = rot.reshape(3, 3)
+    orig = rot @ np.diag(m.body_inertia[b]) @ rot.T
+    new = orig + old * weight / (old + weight) * (
+        np.dot(offset, offset) * np.eye(3) - np.outer(offset, offset)
+    )
+    eig, vec = np.linalg.eigh(new)
+    if np.linalg.det(vec) < 0:
+        vec[:, 2] *= -1
+    mj.mju_mat2Quat(m.body_iquat[b], vec.flatten())
+    m.body_inertia[b] = eig
+    m.body_mass[b] += weight
+    mj.mj_setConst(m, d)
+
+
 def run(
     mode="full",
     motor="m6",
@@ -58,14 +82,24 @@ def run(
     play=1.0,
     current=default_current,
     kp=0,
+    actuator_scale=1.0,
     dt=0.002,
     duration=3.0,
     hold=False,
     sit=False,
+    vy=0.0,
+    yaw=0.0,
+    rear_g=0.0,
+    speed_lag=0,
+    sit_neck=0.0,
+    rise_neck=None,
+    staged=None,
 ):
     path = src / "hardware/rev-a/mjcf-hd1910" / f"{scene}.xml"
     halves = np.radians(np.full(14, play)) if play else None
     m, d = plant.load_scene(str(path), motor == "m6", dt, backlash=halves)
+    if rear_g:
+        rear_load(m, d, rear_g / 1000)
     names = sw.POLICY_JOINTS
 
     def joint_indices(prefix="", suffix=""):
@@ -102,11 +136,34 @@ def run(
 
         act.compute_control = capped
     mj.mj_resetDataKeyframe(m, d, m.key(start).id)
+    if staged:
+        if sit or hold or mode != "full":
+            raise ValueError("staged uses the full controller from a seated snapshot")
+        ramp = 74
+        pose = json.loads(Path(staged).read_text())
+        d.qpos[qa] = np.array(pose["joints"])[active]
+        p, r = np.radians([pose["pitch"], pose["roll"]]) / 2
+        d.qpos[3:7] = [
+            np.cos(p) * np.cos(r),
+            np.cos(p) * np.sin(r),
+            np.sin(p) * np.cos(r),
+            -np.sin(p) * np.sin(r),
+        ]
+        d.qpos[2] = 0.35
+        mj.mj_forward(m, d)
+        zmin = min(
+            mj.mj_geomDistance(m, d, m.geom("floor").id, i, 1.0, None)
+            for i in range(m.ngeom)
+            if m.geom_bodyid[i] and m.geom_contype[i]
+        )
+        d.qpos[2] -= zmin - 0.001
     mj.mj_forward(m, d)
     substeps = round(0.02 / dt)
     lag = round(delay / 1000 / dt)
     queue = deque([d.qpos[qa].copy()] * (lag + 1), maxlen=lag + 1)
     states = []
+    velocities = deque([np.zeros(14)] * (speed_lag + 1), maxlen=speed_lag + 1)
+    rise_tick = 100 + round(duration * 50)
     executable = work / "release/policy-shadow"
     with subprocess.Popen(
         [executable, "simulate", mode, str(ramp)],
@@ -118,24 +175,33 @@ def run(
         try:
             for tick in range(ramp + round((6 + duration) * 50)):
                 t = (tick - ramp) / 50
-                cmd = vx if not (hold or sit) and 2 <= t < 2 + duration else 0.0
+                moving = not (hold or sit) and 2 <= t < 2 + duration
+                cmd = (vx, vy, yaw) if moving else (0.0, 0.0, 0.0)
                 mj.mj_forward(m, d)
                 gravity = -d.xmat[trunk].reshape(3, 3)[2]
                 q = d.qpos[qa] + (d.qpos[bq] if play else 0.0)
                 v = d.qvel[va] + (d.qvel[bv] if play else 0.0)
+                velocities.append(v)
                 raw = np.full(15, 2048)
                 speed = np.zeros(15, dtype=int)
                 raw[ids] = np.rint(zero + q * sign / unit)
-                speed[ids] = np.rint(v * sign / speed_unit)
+                speed[ids] = np.rint(velocities[0] * sign / speed_unit)
+                neck = sit_neck
+                if rise_neck is not None and tick - ramp >= rise_tick:
+                    neck = rise_neck
                 inputs = {
+                    "staged": bool(staged),
+                    "neck": math.radians(neck) if sit else 0.0,
                     "pos": raw.tolist(),
                     "speed": speed.tolist(),
                     "gravity": gravity.tolist(),
                     "gyro": d.sensor("imu_ang_vel").data.tolist(),
                     "quat": d.xquat[trunk].tolist(),
-                    "vx": cmd,
+                    "vx": cmd[0],
+                    "vy": cmd[1],
+                    "yaw": cmd[2],
                     "hold": hold,
-                    "sit_toggle": sit and tick-ramp in (100, 100+round(duration*50)),
+                    "sit_toggle": sit and tick - ramp in (100, rise_tick),
                 }
                 proc.stdin.write(json.dumps(inputs) + "\n")
                 proc.stdin.flush()
@@ -153,11 +219,15 @@ def run(
                 states.append(
                     dict(
                         t=t,
+                        pitch=np.degrees(np.arcsin(gravity[0])),
+                        roll=np.degrees(np.arctan2(-gravity[1], -gravity[2])),
+                        flight_ms=0.0,
+                        airborne_ms=0.0,
                         error=error,
                         qpos=d.qpos.copy(),
                         tilt=np.degrees(np.arccos(np.clip(-gravity[2], -1, 1))),
                         foot=np.array([b in contact for b in feet]),
-                        cmd=cmd,
+                        cmd=cmd[0] or cmd[1] or cmd[2],
                         goal=target,
                         **{k: feedback[k] for k in ("policy", "limited", "desired")},
                     )
@@ -165,7 +235,9 @@ def run(
                 if gravity[2] > -0.5 or d.qpos[2] < 0.05:
                     break
                 if motor == "m6":
-                    act.kp = np.array(feedback["kp"])[active] if not kp else kp
+                    act.kp = actuator_scale * (
+                        np.array(feedback["kp"])[active] if not kp else kp
+                    )
                 for _ in range(substeps):
                     queue.append(target)
                     if motor == "m6":
@@ -174,6 +246,15 @@ def run(
                     else:
                         d.ctrl[aids] = queue[0]
                     mj.mj_step(m, d)
+                    if staged and tick:
+                        support = set()
+                        for c in d.contact:
+                            if m.geom("floor").id in c.geom:
+                                support.update(m.geom_bodyid[c.geom])
+                        if not support.intersection(feet):
+                            states[-1]["flight_ms"] += dt * 1000
+                        if not support:
+                            states[-1]["airborne_ms"] += dt * 1000
         finally:
             proc.stdin.close()
     return {k: np.array([s[k] for s in states]) for k in states[0]}
@@ -192,6 +273,10 @@ def summary(log):
         "peak_tilt": round(float(log["tilt"].max()), 2),
         "limited": int(log["limited"].any(1).sum()),
     }
+    if "staged" in log["policy"]:
+        result["both_feet_off_ms"] = float(log["flight_ms"].sum())
+        result["airborne_ms"] = float(log["airborne_ms"].sum())
+        result["final_height_mm"] = round(1000 * z[-1], 1)
     if not result["fell"] and log["cmd"].any():
         i, j = np.flatnonzero(log["cmd"])[[0, -1]]
         j += 1
@@ -216,12 +301,27 @@ if __name__ == "__main__":
     p.add_argument("--ramp", default=100, type=int)
     p.add_argument("--delay", default=12, type=int)
     p.add_argument("--vx", default=0.12, type=float)
+    p.add_argument("--vy", default=0.0, type=float)
+    p.add_argument("--yaw", default=0.0, type=float)
+    p.add_argument("--rear-g", type=float, default=0.0)
+    p.add_argument("--speed-lag", type=int, default=0, help="额外速度寄存器延迟拍数")
+    p.add_argument("--sit-neck", type=float, default=0.0)
+    p.add_argument("--rise-neck", type=float)
     p.add_argument("--current", default=default_current, type=float)
     p.add_argument("--play", default=1.0, type=float)
     p.add_argument("--kp", default=0, type=int)
+    p.add_argument(
+        "--actuator-scale",
+        type=float,
+        default=1.0,
+        help="仅缩放 BAM 仿真执行器的等效响应，实机增益不变",
+    )
     p.add_argument("--duration", type=float, default=3.0)
-    p.add_argument("--sit", action="store_true", help="站立两秒后坐下，按 duration 保持后再起立")
+    p.add_argument(
+        "--sit", action="store_true", help="站立两秒后坐下，按 duration 保持后再起立"
+    )
     p.add_argument("--hold", action="store_true", help="回中后保持 Home，不启动策略")
+    p.add_argument("--staged", help="duck status --json 坐姿文件，先落脚再起身")
     p.add_argument("--save")
     a = vars(p.parse_args())
     save = a.pop("save")

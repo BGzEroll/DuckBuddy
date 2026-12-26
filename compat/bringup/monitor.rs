@@ -29,6 +29,7 @@ pub struct Monitor {
     powered: AtomicBool,
     pub hold_requested: AtomicU64,
     pub bracing: AtomicBool,
+    pub stage_requested: AtomicBool,
     pub locked: AtomicU64,
     pub info: OnceLock<Value>,
     sample: ArcSwapOption<Sample>,
@@ -62,6 +63,7 @@ impl Monitor {
                     powered: false.into(),
                     hold_requested: 0.into(),
                     bracing: false.into(),
+                    stage_requested: false.into(),
                     locked: 0.into(),
                     info: OnceLock::new(),
                     sample: ArcSwapOption::empty(),
@@ -98,6 +100,10 @@ impl Monitor {
                     1
                 };
                 self.hold_requested.store(kind, Ordering::Release);
+                Some(proto::Response::ok(id, &json!({"accepted":true})))
+            }
+            "gateway.staged" if self.live.is_some() => {
+                self.stage_requested.store(true,Ordering::Release);
                 Some(proto::Response::ok(id, &json!({"accepted":true})))
             }
             "gateway.status" => {
