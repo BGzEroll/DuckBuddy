@@ -46,16 +46,34 @@ int main() {
   accept();
   assert(simulated[42] == 1);
   control_target target{};
-  target.goals.fill({2021, 100, 500});
+  target.goals.fill({2021, 100, 250});
   for (bool short_form : {true, false}) {
     assert(f.goals(ids.data(), count, target.goals.data(), short_form));
     accept();
+    assert(allow_frame(f.bytes, f.size, true) == !short_form);
     assert(f.size == (short_form ? 54 : 114));
     assert(servo::value(simulated + 42) == 2021);
     if (!short_form)
       assert(servo::value(simulated + 44) == 100 &&
-             servo::value(simulated + 46) == 500);
+             servo::value(simulated + 46) == 250);
   }
+  auto allowed = [&]() { return allow_frame(f.bytes, f.size, true); };
+  f.bytes[15] = ids[0];
+  f.bytes[f.size - 1] = servo::checksum(f.bytes + 3, f.size - 4);
+  assert(!allowed()); // duplicate in otherwise valid frame
+  for (unsigned addr = 0; addr <= 70; ++addr) {
+    assert(f.write(10, addr, data, 1));
+    assert(allowed() == (addr == 40));
+    assert(f.write(10, addr, data, 2));
+    assert(!allowed()); // Kd nonzero
+  }
+  uint8_t gain[] = {8, 0};
+  assert(f.write(10, 50, gain, 2) && allowed());
+  assert(f.write(86, 50, gain, 2) && !allowed());
+  uint8_t goal[] = {0, 8, 100, 0, 50, 0};
+  assert(f.write(10, 42, goal, 6) && allowed());
+  goal[1] = 16;
+  assert(f.write(10, 42, goal, 6) && !allowed());
   assert(!f.action(254) && !f.ping(200));
   assert(f.sync_read(ids.data(), 15, 62, 9) && tx_allowed(f.bytes, f.size));
   ids[1] = ids[0];

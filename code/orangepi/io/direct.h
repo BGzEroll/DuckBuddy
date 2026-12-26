@@ -7,15 +7,17 @@ namespace direct {
 uint64_t now();
 
 struct serial_bus {
-  int fd = -1, mark = -1, log = -1;
+  int fd = -1, mark = -1;
   bool blocked = false;
   uint16_t sequence = 0;
   uint64_t before[8]{}, finish = 0;
-  unsigned requests = 0;
+  unsigned requests = 0, timeouts = 0, checksum_errors = 0, frame_errors = 0,
+           device_errors = 0;
   uint8_t rx[512]{};
   unsigned got = 0;
   ~serial_bus();
   bool open_port();
+  bool enable_motion();
   bool ping(uint8_t id);
   bool send(const servo::frame &request_frame);
   int device_error = 0;
@@ -31,13 +33,14 @@ struct serial_bus {
   bool stats(uint64_t *data);
 
 private:
-  friend class periodic;
   bool exchange(const uint8_t *tx, unsigned n, unsigned expected,
-                unsigned timeout);
+                unsigned timeout_ms, bool is_read);
   bool complete();
+  bool motion = false;
   bool timed_out = false, read_only = false;
   bool failure(const char *reason);
-  bool audit(char kind, const void *bytes, unsigned n);
+  bool timeout();
+  int parse_servo(const uint8_t *data, unsigned id, unsigned width);
 };
 bool healthy(const imu_sample &s);
 } // namespace direct

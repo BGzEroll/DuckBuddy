@@ -21,8 +21,6 @@ uint64_t now() {
 serial_bus::~serial_bus() {
   if (mark >= 0)
     close(mark);
-  if (log >= 0)
-    close(log);
   if (fd >= 0)
     close(fd);
 }
@@ -44,51 +42,33 @@ bool serial_bus::open_port() {
               O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
   if (mark < 0 || lseek(mark, 0, SEEK_END) != 0)
     return false;
-  char path[96];
-  snprintf(path, sizeof path, "/tmp/pdb-%llu.wire", (unsigned long long)now());
-  log = open(path, O_EXCL | O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
-  if (log < 0)
-    return false;
-  fprintf(stderr, "audit %s\n", path);
   finish = now();
-  return audit('S', before, sizeof before);
+  return true;
 }
-bool serial_bus::audit(char kind, const void *bytes, unsigned n) {
-  uint8_t b[sizeof rx + 11];
-  auto stamp = now();
-  memcpy(b, &stamp, 8);
-  b[8] = kind;
-  b[9] = n;
-  b[10] = n >> 8;
-  memcpy(b + 11, bytes, n);
-  return write(log, b, n + 11) == ssize_t(n + 11);
+bool serial_bus::timeout() {
+  timed_out = true;
+  ++timeouts;
+  return failure("timeout");
 }
 bool serial_bus::failure(const char *reason) {
   uint64_t after[8]{};
   stats(after);
-  audit('F', rx, got);
-  audit('S', after, sizeof after);
   fprintf(stderr,
           "STOP %s request=%u rx=%u OE=%llu line=%llu dropped=%llu dma=%llu\n",
           reason, requests, got, (unsigned long long)(after[2] - before[2]),
           (unsigned long long)(after[3] - before[3]),
           (unsigned long long)(after[4] - before[4]),
           (unsigned long long)(after[5] - before[5]));
-  timed_out = !strcmp(reason, "timeout");
   blocked = true;
   return false;
 }
 bool serial_bus::exchange(const uint8_t *tx, unsigned n, unsigned expected,
-                          unsigned timeout) {
-  if (blocked || !tx_allowed(tx, n))
+                          unsigned timeout_ms, bool is_read) {
+  if (blocked || !allow_frame(tx, n, motion))
     return false;
   got = 0;
   timed_out = false;
-  read_only = tx[1] == 255;
-  if (!read_only) {
-    packet pkt;
-    read_only = pkt.from_host(tx, n) == 0 && pkt.op() < pdb_enter;
-  }
+  read_only = is_read;
   while (now() - finish < 110000) {
   }
   pollfd event{fd, POLLIN, 0};
@@ -97,21 +77,23 @@ bool serial_bus::exchange(const uint8_t *tx, unsigned n, unsigned expected,
   blocked = true;
   if (poll(&event, 1, 0) != 0)
     return failure("residue");
-  if (!audit('T', tx, n))
-    return false;
   ++requests;
-  uint64_t end = now() + timeout * 1000000ull;
+  uint64_t end = now() + timeout_ms * 1000000ull;
   if (write(fd, tx, n) != ssize_t(n))
     return failure("submit");
+  if (!expected && ioctl(fd, _IO('P', 11)))
+    return failure("TX drain");
   while (got < expected) {
     int64_t left = end - now();
     if (left <= 0)
-      return failure("timeout");
+      return timeout();
     int rc = poll(&event, 1, (left + 999999) / 1000000);
     if (rc < 0 && errno == EINTR)
       continue;
-    if (rc <= 0 || event.revents != POLLIN)
-      return failure(rc ? "poll" : "timeout");
+    if (!rc)
+      return timeout();
+    if (rc < 0 || event.revents != POLLIN)
+      return failure("poll");
     auto r = ::read(fd, rx + got, sizeof rx - got);
     if (r < 0 && (errno == EAGAIN || errno == EINTR))
       continue;
@@ -120,15 +102,17 @@ bool serial_bus::exchange(const uint8_t *tx, unsigned n, unsigned expected,
     got += r;
   }
   finish = now();
-  if (got != expected)
+  if (got != expected) {
+    ++frame_errors;
     return failure("length");
+  }
   return true;
 }
 bool serial_bus::complete() {
   uint64_t after[8];
   if (!stats(after) || memcmp(before + 2, after + 2, 4 * sizeof(uint64_t)))
     return failure("driver");
-  if (!audit('R', rx, got) || ftruncate(mark, 0))
+  if (ftruncate(mark, 0))
     return false;
   blocked = false;
   return true;
@@ -146,11 +130,17 @@ bool serial_bus::call(unsigned op, void *out, unsigned n, const void *in,
   if (!exchange(tx, len + 1, 11 + n,
                 op == pdb_begin   ? 4000
                 : op >= pdb_enter ? 500
-                                  : 60))
+                                  : 60,
+                op < pdb_enter))
     return false;
-  if (pkt.decode(rx, got, reply) != int(n) || pkt.op() != op ||
-      pkt.seq() != sequence)
-    return failure("PDB CRC/sequence");
+  if (pkt.decode(rx, got, reply) != int(n)) {
+    ++checksum_errors;
+    return failure("PDB encoding/CRC");
+  }
+  if (pkt.op() != op || pkt.seq() != sequence) {
+    ++frame_errors;
+    return failure("PDB opcode/sequence");
+  }
   memcpy(out, pkt.data(), n);
   return complete();
 }
@@ -165,8 +155,6 @@ bool serial_bus::recover_read() {
       data[5] != before[5])
     return false;
   memcpy(before, data, sizeof before);
-  if (!audit('B', data, sizeof data))
-    return false;
   blocked = false;
   uint32_t info[9];
   if (!call(pdb_device, info, sizeof info) || info[0] != 1 ||
@@ -178,24 +166,38 @@ bool serial_bus::recover_read() {
   ++recoveries;
   return true;
 }
+int serial_bus::parse_servo(const uint8_t *data, unsigned id, unsigned width) {
+  device_error = servo::parse(data, width + 6, id, width);
+  if (device_error == servo::bad_frame)
+    ++frame_errors;
+  else if (device_error == servo::bad_checksum)
+    ++checksum_errors;
+  else if (device_error)
+    ++device_errors;
+  return device_error;
+}
 bool serial_bus::ping(uint8_t id) {
   servo::frame f;
-  if (!f.ping(id) || !exchange(f.bytes, f.size, 6, 60))
+  if (!f.ping(id) || !exchange(f.bytes, f.size, 6, 60, true))
     return false;
-  device_error = servo::parse(rx, got, id, 0);
-  if (device_error < 0)
-    return failure("ping status");
+  if (parse_servo(rx, id, 0) < 0)
+    return failure("ping frame/checksum");
   return complete() && !device_error;
 }
+bool serial_bus::enable_motion() {
+  motion = !blocked && ioctl(fd, _IO('P', 10)) == 0;
+  return motion;
+}
 bool serial_bus::send(const servo::frame &f) {
-  // The final physical exit rejects all actuator writes in this build.
-  if (f.size < 7 || f.bytes[5] == servo::read_op ||
-      f.bytes[5] == servo::ping_op || f.bytes[5] == servo::sync_read_op)
+  if (!motion || f.size < 7)
     return false;
-  if (!exchange(f.bytes, f.size, 6, 60))
+  if (f.bytes[5] == servo::sync_write_op)
+    return exchange(f.bytes, f.size, 0, 10, false) && complete();
+  if (f.bytes[5] != servo::write_op || !exchange(f.bytes, f.size, 6, 60, false))
     return false;
-  device_error = servo::parse(rx, got, f.bytes[3], 0);
-  return device_error >= 0 && complete() && !device_error;
+  if (parse_servo(rx, f.bytes[3], 0) < 0)
+    return failure("write frame/checksum");
+  return complete() && !device_error;
 }
 bool serial_bus::read(const uint8_t *ids, unsigned num, unsigned addr,
                       unsigned width, uint8_t *out) {
@@ -207,11 +209,10 @@ bool serial_bus::read(const uint8_t *ids, unsigned num, unsigned addr,
                  : f.sync_read(ids, num, addr, width)))
     return false;
   missing = (1u << num) - 1;
-  bool received = exchange(f.bytes, f.size, num * (width + 6), 60);
+  bool received = exchange(f.bytes, f.size, num * (width + 6), 60, true);
   for (unsigned i = 0; i < num && (i + 1) * (width + 6) <= got; i++) {
     auto r = rx + i * (width + 6);
-    device_error = servo::parse(r, width + 6, ids[i], width);
-    if (device_error) {
+    if (parse_servo(r, ids[i], width)) {
       if (received)
         return failure("servo checksum/ID/status");
       break;

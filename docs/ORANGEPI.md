@@ -33,9 +33,9 @@ cat /sys/module/pdb_uart/{refcnt,parameters/rx_dma}
 
 ## 互锁与恢复
 
-- 默认独占 /dev/pdb-uart7，绑定后 ttyS7 不存在。驱动 open 原子独占，用户态再取 flock。启动前检查 /run/duckbuddy-enable-motion 不存在、原作者 robotd-dev 停用、无另一主机，并核对 /dev/shm/duck-policy.transaction 和 /run/duck-gateway/transaction。前者在 TX 前置一字节，完整核实 RX 才清零。活动进程持有标记期间不可并行开端口。
-- 旧网关故障必须人工确认全链路断电、供电与接线，再建立新会话。仅重启主控或删标记不能证明旧授权已结束。当前直连只有主机能发起事务。普通读的 60 ms 时限远大于 15 个完整应答的实测窗口。零字节超时后，同一打开者等到 TX DMA 回调后至少 70 ms，核对 USR.BUSY、LSR.TEMT、RX FIFO、软件队列和错误计数，再同步停止并重建 RX DMA，用新的序号验证独立设备信息。原失败仍记入审计，不补发原操作、不把旧样本送入策略。遇到非空坏帧、设备冲突、维护写交接不明或扭矩非零则停查保留现场。
-- 实际设备写入点是 [allow.h](../code/orangepi/driver/allow.h) 和 serial_bus::exchange。只允许单播 PING/READ、明确 ID 的 SYNC_READ 和合法 PDB 帧。旧网关指令和所有舵机写入都被拒绝。独立 SWD 迁移工具不链接到此路径。
+- 默认独占 /dev/pdb-uart7，绑定后 ttyS7 不存在。驱动 open 原子独占，用户态再取 flock。启动前检查 /run/duckbuddy-enable-motion 不存在、原作者 robotd-dev 停用、无另一主机，并核对 /dev/shm/duck-policy.transaction 和 /run/duck-gateway/transaction。前者在 TX 前置一字节，核实 RX 或无应答同步写发送完毕后清零。活动进程持有标记期间不可并行开端口。
+- 旧网关故障必须人工确认全链路断电、供电与接线，再建立新会话。仅重启主控或删标记不能证明旧授权已结束。当前直连只有主机能发起事务。普通读的 60 ms 时限远大于 15 个完整应答的实测窗口。零字节超时后，同一打开者等到 TX DMA 回调后至少 70 ms，核对 USR.BUSY、LSR.TEMT、RX FIFO、软件队列和错误计数，再同步停止并重建 RX DMA，用新的序号验证独立设备信息。原失败仍计入诊断，不补发原操作、不把旧样本送入策略。遇到非空坏帧、设备冲突、维护写交接不明或扭矩非零则停查保留现场。
+- 实际设备写入点是 [allow.h](../code/orangepi/driver/allow.h) 和 serial_bus::exchange。每次打开默认只允许 10–24 单播 PING/READ、明确 ID 的 SYNC_READ 和合法 PDB 帧。显式 enable_motion 仅对本次独占打开生效，禁用 IAP，只允许追加 WRITE / SYNC_WRITE 到 40 扭矩、42 起六字节目标和 50 起两字节增益。单播核对状态包，广播在 DMA 回调、TEMT 置位及 BUSY 清零后结束，再留 110 µs 间隙。发送完成不能证明执行，须核对反馈。独立 SWD 迁移工具不链接到此路径。
 
 ## 驱动与 API
 
@@ -44,7 +44,7 @@ TX 使用单个连续描述符，最大 288 B，DMA 回调归还缓冲区。RX �
 |接口|语义|
 |---|---|
 |serial_bus|UART、独占、完整事务和诊断。call、snapshot、ping、read、inventory 均为同步访问|
-|servo::frame|PING、READ、WRITE、REG_WRITE、ACTION、SYNC_READ、SYNC_WRITE、按组目标组帧与校验。写类只在模拟器使用|
+|servo::frame|PING、READ、WRITE、REG_WRITE、ACTION、SYNC_READ、SYNC_WRITE、按组目标组帧与校验。延迟写、ACTION 和缺限流限速的位置写只在模拟器使用|
 |hardware|open 完成身份与锁、扭矩核查，sample 组合原生反馈和两路 IMU，finish 复核全部 15 台|
 |periodic|start 启动独立绝对时间线程，latest 尝试非阻塞读取，wait 等待更新，submit 只接受下一拍未过期目标，stop 等当前传输完成。每拍消费一次目标，未投递不重放|
 |observation|valid、updated、slow_mask、tick、skipped 和时间戳。组接收时间是 Linux 收齐时刻，慢字段独立保留最近更新时间。读失败或缺失时不得继续控制|
@@ -61,4 +61,4 @@ ssh "$BOARD" 'cd ~/pdb-direct/active && ./pdbctl verify --json'
 
 需要混合只读测试时才在开发机执行 `make -C code/lab bench CXX=aarch64-linux-gnu-g++`。将 code/lab/build/bench 复制到板端临时目录后，在该目录执行 `taskset -c 6 ./bench 500 50 15 0 15 0 >full.csv`。参数依次为周期数、频率、反馈宽度、慢读台数、分组数上限和 IMU 是否先读。工具与 robotd 互斥。
 
-审计记录为小端 u64 CLOCK_MONOTONIC 纳秒、单字节类型、u16 长度、载荷。T 是提交前的完整 DMA 字节，R 是确认的完整响应，F 是失败时已收字节，S 是驱动计数，B 是读恢复边界，C 是周期统计。维护记录包含 APP 字节，保存在私有目录。用 code/lab/tests/wire.py 单独核对 TX、帧码、设备顺序和校验和，cycles.py 统计完整周期与升级耗时。
+当前不再常驻记录原始帧。历史审计记录为小端 u64 CLOCK_MONOTONIC 纳秒、单字节类型、u16 长度、载荷。T 是提交前的完整 DMA 字节，R 是确认的完整响应，F 是失败时已收字节，S 是驱动计数，B 是读恢复边界，C 是周期统计。维护记录包含 APP 字节，保存在私有目录。用 code/lab/tests/wire.py 单独核对 TX、帧码、设备顺序和校验和，cycles.py 统计完整周期与升级耗时。

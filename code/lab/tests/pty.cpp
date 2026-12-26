@@ -8,17 +8,16 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 extern "C" int __wrap_ioctl(int, unsigned long op, void *data) {
-  if (op == _IO('P', 9))
+  if (op == _IO('P', 9) || op == _IO('P', 10) || op == _IO('P', 11))
     return 0;
   memset(data, 0, 64);
   return 0;
 }
 int main(int argc, char **argv) {
-  assert(argc == 5);
+  assert(argc == 4);
   direct::serial_bus bus;
   bus.fd = open(argv[1], O_RDWR | O_NONBLOCK);
   bus.mark = open(argv[2], O_CREAT | O_RDWR, 0600);
-  bus.log = open(argv[3], O_CREAT | O_WRONLY, 0600);
   unsigned char ids[15], regs[1065], out[36];
   for (unsigned i = 0; i < 15; i++)
     ids[i] = 10 + i;
@@ -28,13 +27,22 @@ int main(int argc, char **argv) {
     packet[8] = ~(10 + 4 + op + 40 + 1);
     assert(tx_allowed(packet, 9) == (op == 2));
   }
-  if (*argv[4] == '6') {
-    assert(!bus.ping(86) && bus.blocked);
+  if (*argv[3] == '7') {
+    direct::servo::frame f;
+    uint8_t off[2]{};
+    assert(f.write(10, 40, off, 1) && !bus.send(f));
+    assert(bus.enable_motion() && bus.send(f));
+    assert(f.sync_write(ids, 2, 40, 1, off) && bus.send(f));
+    assert(!bus.blocked && bus.requests == 2);
+    return 0;
+  }
+  if (*argv[3] == '6') {
+    assert(!bus.ping(24) && bus.blocked);
     assert(bus.recover_read() && bus.recoveries == 1);
     assert(bus.ping(10));
     return 0;
   }
-  if (*argv[4] != '0') {
+  if (*argv[3] != '0') {
     assert(!bus.call(pdb_info, out, 36) && bus.blocked);
     assert(!bus.call(pdb_info, out, 36) && bus.requests == 1);
     assert(!bus.recover_read());

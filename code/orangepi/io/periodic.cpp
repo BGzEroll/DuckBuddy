@@ -65,11 +65,6 @@ void periodic::run(cycle_plan plan) {
       hw.bus.recover_read();
     {
       std::lock_guard<std::mutex> lock(guard);
-      uint64_t record[] = {next.scheduled, next.start,    next.servo_done,
-                           next.finish,    next.tick,     next.skipped,
-                           next.updated,   next.slow_mask};
-      if (!hw.bus.audit('C', record, sizeof record))
-        next.valid = false;
       shared = next;
       if (!next.valid)
         stop_requested = true;

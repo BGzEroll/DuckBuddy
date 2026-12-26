@@ -10,7 +10,7 @@ import time
 import tty
 from pathlib import Path
 
-from wire import audit, decode, encode
+from wire import decode, encode
 
 repo = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(repo / "code/pdb/tools"))
@@ -88,7 +88,13 @@ print("mixed fleet pilot, no baud ACK, resume and final verification OK")
 def exchange(b):
     if b[1] == 255:
         if b[5] == 1:
-            return status(b[3], b"") if b[3] != 86 else b""
+            return status(b[3], b"") if b[3] != 24 else b""
+        if b[5] == 3:
+            assert b[3] == 10 and b[6:8] == bytes([40,0])
+            return status(10, b"")
+        if b[5] == 0x83:
+            assert b[6:-1] == bytes([40,1,10,0,11,0])
+            return b""
         ids = b[3:4] if b[5] == 2 else b[8:-1]
         return b"".join(status(i, regs[i][b[6] : b[6] + b[7]]) for i in ids)
     op, seq, _data = decode(b, False)
@@ -105,13 +111,13 @@ def exchange(b):
     return encode(op, seq, bytes(36 if op == 113 else 1))
 
 
-for case in range(7):
+for case in range(8):
     master, slave = pty.openpty()
     tty.setraw(slave)
     with tempfile.TemporaryDirectory() as folder:
-        log, mark = Path(folder) / "wire", Path(folder) / "mark"
-        proc = subprocess.Popen(["./pty", os.ttyname(slave), mark, log, str(case)])
-        for _ in range(36 if not case else 3 if case == 6 else 1):
+        mark = Path(folder) / "mark"
+        proc = subprocess.Popen(["./pty", os.ttyname(slave), mark, str(case)])
+        for _ in range(36 if not case else {6:3, 7:2}.get(case, 1)):
             b = os.read(master, 512)
             reply = exchange(b)
             if case == 1:
@@ -130,7 +136,6 @@ for case in range(7):
                 os.write(master, reply[3:])
         assert proc.wait(timeout=2) == 0
         assert mark.stat().st_size == int(0 < case < 6)
-        assert audit(log)["fault"] == int(bool(case))
     os.close(slave)
     os.close(master)
 print("PTY fragments, truncated, CRC, replay, insertion, silent and interlock OK")

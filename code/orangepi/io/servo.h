@@ -149,10 +149,13 @@ struct feedback {
     return !(value(r + 4) & ~2047) && slow(r + 6, stamp);
   }
 };
+constexpr int bad_frame = -1, bad_checksum = -2;
 inline int parse(const uint8_t *r, unsigned n, unsigned id, unsigned width) {
   if (n != 6 + width || r[0] != 255 || r[1] != 255 || r[2] != id ||
-      r[3] != width + 2 || r[n - 1] != checksum(r + 2, n - 3))
-    return -1;
+      r[3] != width + 2)
+    return bad_frame;
+  if (r[n - 1] != checksum(r + 2, n - 3))
+    return bad_checksum;
   return r[4];
 }
 } // namespace servo
