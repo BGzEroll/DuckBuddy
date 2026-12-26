@@ -1,5 +1,5 @@
 #pragma once
-#include "../protocol/imu.h"
+#include "../../protocol/imu.h"
 
 namespace imu {
 // SYSCLK/APB 已设为 64 MHz。初始化一次，返回 WHO_AM_I 是否匹配。

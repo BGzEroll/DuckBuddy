@@ -12,9 +12,9 @@ mkdir -p "$RO_LIB"
 cp build.rs "$src/robotd/"
 cp monitor.rs ../policy/gateway.rs "$src/robotd/src/"
 cd "$RO_LIB"
-"${cross}g++" -std=c++17 -O2 -Wall -Werror -c "$root"/compat/policy/bridge.cpp "$root"/code/orangepi/io/direct.cpp
+"${cross}g++" -std=c++17 -O2 -Wall -Werror -c "$root"/compat/policy/bridge.cpp "$root"/code/orangepi/io/{direct,hardware,periodic}.cpp
 rm -f libreadonly.a
-"${cross}ar" rcs libreadonly.a bridge.o direct.o
+"${cross}ar" rcs libreadonly.a bridge.o direct.o hardware.o periodic.o
 cd "$src"
 cargo build --locked --release --target "$target" -p robotd
 cp "target/$target/release/robotd" "$RO_LIB/robotd"

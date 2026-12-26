@@ -65,26 +65,52 @@ def audit(path):
                 servo = tx[1:3] == b"\xff\xff"
                 if servo:
                     assert sum(b[3:]) % 256 == 255 and b[4] + 5 == n
-                    op, addr, width = b[5:8]
-                    if op == 2:
+                    op = b[5]
+                    if op == 1:
+                        assert n == 7
+                        ids = b[3:4]
+                        addr, width = 0, 0
+                    elif op == 2:
+                        addr, width = b[6:8]
                         ids = b[3:4]
                         assert n == 9 and 0 < width <= 71 - addr
                     else:
+                        addr, width = b[6:8]
                         ids = b[8:-1]
                         assert (
                             b[3] == 254
                             and op == 130
-                            and addr == 56
-                            and width in [4, 15]
+                            and (
+                                (addr == 56 and width in [4, 15])
+                                or (addr == 62 and width == 9)
+                            )
                         )
                     assert (
                         len(ids) == len(set(ids))
                         and 1 <= len(ids) <= 15
-                        and set(ids) <= set(range(10, 25))
+                        and (
+                            set(ids) <= set(range(10, 25))
+                            or (op == 1 and ids == bytes([86]))
+                        )
                     )
                 else:
                     op, seq, data = decode(b, False)
-                    assert op in [33, 34, 35, 36, 112, 113, 114, 115, 116, 117]
+                    assert op in [
+                        1,
+                        2,
+                        16,
+                        17,
+                        33,
+                        34,
+                        35,
+                        36,
+                        112,
+                        113,
+                        114,
+                        115,
+                        116,
+                        117,
+                    ]
                     assert len(data) == {114: 16, 115: 260}.get(op, 0)
                 ops = results["operations"]
                 ops[op] = ops.get(op, 0) + 1

@@ -5,10 +5,10 @@
 
 namespace direct {
 enum Op : uint8_t {
-  Device = 0x21,
-  Health = 0x22,
-  Snapshot = 0x23,
-  Config = 0x24,
+  Device = 0x01,
+  Health = 0x02,
+  Snapshot = 0x10,
+  Config = 0x11,
   Enter = 0x70,
   Info,
   Begin,

@@ -7,7 +7,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path.home() / "r16-ro"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "r16-ro"))
 from status import rpc
 
 
@@ -32,6 +32,15 @@ def profile(pid):
     )
     return {
         "t": time.monotonic(),
+        "idle": [
+            int(state.read_text())
+            for state in sorted(
+                Path("/sys/devices/system/cpu/cpu6/cpuidle").glob("state*/time")
+            )
+        ],
+        "audio": Path("/proc/asound/card1/pcm0c/sub0/status")
+        .read_text()
+        .startswith("state: RUNNING"),
         "cpu": (int(stat[13]) + int(stat[14])) / os.sysconf("SC_CLK_TCK"),
         "irq": sum(sum(map(int, x[1:9])) for x in irq),
         "khz": [int(x.read_text()) for x in freq],
@@ -44,6 +53,7 @@ def profile(pid):
 
 def main():
     camera = None
+    duration = int(sys.argv[1]) if len(sys.argv) > 1 else 1801
     system("start")
     try:
         time.sleep(3)
@@ -68,15 +78,16 @@ def main():
             row.update(
                 age=status["age_us"],
                 seq=previous,
+                tick=s["tick"],
                 health=health["healthy"],
                 loop=health.get("control_loop"),
                 voltage=min(s["voltage"]),
                 camera=camera is not None,
             )
             print(json.dumps(row), flush=True)
-            if previous >= 90050 and row["t"] - start >= 1801:
+            if previous >= duration * 50 and row["t"] - start >= duration:
                 break
-            if row["t"] - start > 60 and not camera:
+            if row["t"] - start > min(duration / 4, 60) and not camera:
                 camera = subprocess.Popen(
                     [Path.home() / "visiond/duckcam", "--nv12"],
                     stdout=subprocess.DEVNULL,

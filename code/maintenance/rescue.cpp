@@ -1,5 +1,5 @@
 // SRAM-only, SWD mailbox. No serial commands, no periodic traffic.
-#include "../pdb/common.h"
+#include "../pdb/common/common.h"
 namespace {
 struct Mail {
   uint32_t state, rate, frame[2], status, size;

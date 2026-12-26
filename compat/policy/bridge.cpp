@@ -1,5 +1,6 @@
-#include "../../code/orangepi/io/direct.h"
+#include "../../code/orangepi/io/periodic.h"
 #include <cerrno>
+#include <cstdlib>
 #include <memory>
 namespace shadow {
 constexpr unsigned maximum = direct::count;
@@ -19,36 +20,39 @@ struct Sample {
   bool direct;
 };
 
-int sign(unsigned v, unsigned bit = 32768) {
-  return (v & bit) ? -int(v & (bit - 1)) : int(v & (bit - 1));
-}
 struct Reader {
-  direct::Bus bus;
-  uint8_t ids[maximum];
-  unsigned tick = 0;
+  direct::Hardware hw;
+  direct::Periodic periodic{hw};
+  direct::Observation observation{};
+  unsigned delivered = 0;
+  unsigned stride = 1;
   int start(const uint8_t *list, uint8_t *regs) {
-    memcpy(ids, list, maximum);
-    uint32_t info[9];
-    if (!bus.open_port() || !bus.call(direct::Info, info, sizeof info) ||
-        info[0] != 1 || !bus.inventory(ids, regs))
-      return -EIO;
-    return 0;
+    direct::Ids ids;
+    memcpy(ids.data(), list, maximum);
+    const char *hz = getenv("DUCK_IO_HZ");
+    if (hz && !strcmp(hz, "100"))
+      stride = 2;
+    return hw.open(ids, regs) ? 0 : -EIO;
   }
   int next(Sample &v) {
-    uint8_t data[maximum * 15];
-    direct::Sample s;
+    if (!delivered)
+      periodic.start(stride == 1 ? direct::Plan{} : direct::Plan{100, 4, 2});
+    if (!periodic.wait(observation, stride))
+      return -EIO;
+    auto &o = observation;
+    auto &s = o.imu;
+    if (o.transmitted || direct::now() - o.finish > 20000000)
+      return -EIO;
     v = {};
-    v.start_ns = direct::now();
-    if (!bus.read(ids, maximum, 56, 15, data))
-      return -EIO;
-    uint32_t received = direct::now() / 1000;
-    if (!bus.snapshot(s))
-      return -EIO;
-    v.finish_ns = direct::now();
-    v.tick = v.seq = ++tick;
-    v.request = bus.sequence;
+    v.start_ns = o.start;
+    v.finish_ns = o.finish;
+    v.tick = o.tick;
+    v.seq = ++delivered;
+    v.request = o.sequence;
+    v.late_ns = o.start - o.scheduled;
     v.granted = s.snapshot_us;
-    v.updated = v.slow_mask = 0x7fff;
+    v.updated = o.updated;
+    v.slow_mask = o.slow_mask;
     v.tick_us = s.tick_us;
     auto &a = s.a;
     auto &f = s.f;
@@ -67,23 +71,19 @@ struct Reader {
     memcpy(v.bias, &f.bias, 12);
 
     for (unsigned i = 0; i < maximum; i++) {
-      auto r = data + i * 15;
-      auto word = [&](int j) { return r[j] | (r[j + 1] << 8); };
-      v.fast[i] = v.slow[i] =
-          received; // Linux group completion, not sample times
-      v.pos[i] = sign(word(0));
-      v.speed[i] = sign(word(2));
-      v.load[i] = sign(word(4), 1024);
-      v.voltage[i] = r[6];
-      v.temp[i] = r[7];
-      v.queued[i] = r[8];
-      v.status[i] = r[9];
-      v.moving[i] = r[10];
-      v.target[i] = sign(word(11));
-      v.current[i] = sign(word(13));
-      if (v.pos[i] < 0 || v.pos[i] > 4095 || (word(4) & ~2047) || v.status[i] ||
-          v.queued[i])
-        return -EPROTO;
+      auto &r = o.joints[i];
+      v.fast[i] = r.fast_us;
+      v.slow[i] = r.slow_us;
+      v.pos[i] = r.position;
+      v.speed[i] = r.speed;
+      v.load[i] = r.load;
+      v.voltage[i] = r.voltage;
+      v.temp[i] = r.temperature;
+      v.queued[i] = r.queued;
+      v.status[i] = r.status;
+      v.moving[i] = r.moving;
+      v.target[i] = r.target;
+      v.current[i] = r.current;
     }
     v.direct = true;
     return 0;
@@ -106,8 +106,8 @@ int ro_open_v1(Reader **out, const uint8_t *ids, uint8_t *regs, unsigned size) {
 int ro_seed_v1(Reader *r, Sample *v) { return r->next(*v); }
 int ro_next_v1(Reader *r, Sample *v, int) { return r->next(*v); }
 int ro_finish_v1(Reader *r) {
-  uint8_t regs[direct::count * 71];
-  return r->bus.inventory(r->ids, regs) ? 0 : -EIO;
+  r->periodic.stop();
+  return r->hw.finish() ? 0 : -EIO;
 }
 void ro_close_v1(Reader *r) { delete r; }
 }

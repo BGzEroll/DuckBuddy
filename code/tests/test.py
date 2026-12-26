@@ -38,7 +38,7 @@ golden = struct.pack(
     0,
     *range(10, 17),
 )
-assert encode(35, 65535, golden) == Path("golden.bin").read_bytes()
+assert encode(16, 65535, golden) == Path("golden.bin").read_bytes()
 app = (repo / "code/pdb/build/pdb.bin").read_bytes()
 for data in [
     (repo / "code/pdb/build" / p).read_bytes()
@@ -86,24 +86,31 @@ print("mixed fleet pilot, no baud ACK, resume and final verification OK")
 
 def exchange(b):
     if b[1] == 255:
+        if b[5] == 1:
+            return status(b[3], b"") if b[3] != 86 else b""
         ids = b[3:4] if b[5] == 2 else b[8:-1]
         return b"".join(status(i, regs[i][b[6] : b[6] + b[7]]) for i in ids)
     op, seq, _data = decode(b, False)
-    if op == 35:
+    if op == 1:
+        return encode(
+            op, seq, struct.pack("<9I", 1, 1, 0, 0, 0, 0, image.tag, image.app, 0)
+        )
+    if op == 16:
         b = bytearray(golden)
+        b[8] = 3
         for off in [4, 20, 64]:
             struct.pack_into("<I", b, off, 3000)
         return encode(op, seq, b)
     return encode(op, seq, bytes(36 if op == 113 else 1))
 
 
-for case in range(6):
+for case in range(7):
     master, slave = pty.openpty()
     tty.setraw(slave)
     with tempfile.TemporaryDirectory() as folder:
         log, mark = Path(folder) / "wire", Path(folder) / "mark"
         proc = subprocess.Popen(["./pty", os.ttyname(slave), mark, log, str(case)])
-        for _ in range(36 if not case else 1):
+        for _ in range(36 if not case else 3 if case == 6 else 1):
             b = os.read(master, 512)
             reply = exchange(b)
             if case == 1:
@@ -121,7 +128,7 @@ for case in range(6):
                 time.sleep(0.0003)
                 os.write(master, reply[3:])
         assert proc.wait(timeout=2) == 0
-        assert mark.stat().st_size == int(bool(case))
+        assert mark.stat().st_size == int(0 < case < 6)
         assert audit(log)["fault"] == int(bool(case))
     os.close(slave)
     os.close(master)

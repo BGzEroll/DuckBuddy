@@ -1,5 +1,5 @@
 #pragma once
-#include "../protocol/direct.h"
+#include "../../protocol/direct.h"
 #include "stm32g031xx.h"
 extern "C" {
 extern uint32_t _load, _data, _edata, _bss, _ebss, _stack, _mail[];

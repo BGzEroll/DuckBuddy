@@ -111,7 +111,7 @@ bool init() {
   DMA1_Channel1->CPAR = DMA1_Channel2->CPAR = uint32_t(&SPI1->DR);
 
   SPI1->CR2 |= SPI_CR2_RXDMAEN | SPI_CR2_TXDMAEN;
-  // 两个短 ISR 同级，避免彼此打断对 SPI 的操作。USART2 与 TIM3 使用优先级 2。
+  // 两个短 ISR 同级，避免彼此打断对 SPI 的操作。USART2 与 TIM3 使用优先级 0。
   NVIC_SetPriority(TIM2_IRQn, 1);
   NVIC_SetPriority(DMA1_Channel1_IRQn, 1);
   NVIC_EnableIRQ(DMA1_Channel1_IRQn);

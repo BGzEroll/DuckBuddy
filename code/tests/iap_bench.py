@@ -27,7 +27,7 @@ if not c.info()["app"]:
     raise RuntimeError("expected APP")
 c.call(0x70)
 time.sleep(0.2)
-if c.info()["app"]:
+if c.info(boot=True)["app"]:
     raise RuntimeError("expected Boot")
 c.call(
     0x72,

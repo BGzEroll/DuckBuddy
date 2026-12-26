@@ -1,4 +1,4 @@
-#include "../pdb/update.h"
+#include "../pdb/boot/update.h"
 #include "../protocol/snapshot.h"
 #include <algorithm>
 #include <cassert>
@@ -6,6 +6,7 @@
 #include <random>
 using namespace direct;
 struct Model {
+  uint32_t checksum(const void *data,unsigned n){return crc32(data,n);}
   alignas(8) uint8_t flash[65536];
   unsigned count, cut;
   bool ecc;

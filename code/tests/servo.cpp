@@ -1,0 +1,77 @@
+#include "../orangepi/driver/allow.h"
+#include "../orangepi/io/periodic.h"
+#include <cassert>
+#include <cstdio>
+using namespace direct;
+int main() {
+  Ids ids;
+  for (unsigned i = 0; i < count; i++)
+    ids[i] = 10 + i;
+  servo::Frame f;
+  uint8_t simulated[71]{}, pending[71]{};
+  auto accept = [&]() {
+    auto p = f.bytes;
+    assert(!tx_allowed(p, f.size));
+    assert(f.size == p[4] + 5u &&
+           servo::checksum(p + 3, f.size - 4) == p[f.size - 1]);
+    switch (p[5]) {
+    case 3:
+    case 4:
+      memcpy((p[5] == 3 ? simulated : pending) + p[6], p + 7, p[4] - 3);
+      break;
+    case 5:
+      memcpy(simulated, pending, sizeof pending);
+      break;
+    case 0x83:
+      for (unsigned i = 0; i < count; ++i) {
+        auto row = p + 8 + i * (p[7] + 1);
+        assert(row[0] == ids[i]);
+        if (!i)
+          memcpy(simulated + p[6], row + 1, p[7]);
+      }
+      break;
+    default:
+      assert(false);
+    }
+  };
+  uint8_t data[] = {0x34, 0x02};
+  assert(f.write(10, 42, data, 2));
+  accept();
+  assert(servo::value(simulated + 42) == 564);
+  data[0] = 1;
+  assert(f.write(10, 42, data, 2, true));
+  accept();
+  assert(simulated[42] == 52);
+  assert(f.action(10));
+  accept();
+  assert(simulated[42] == 1);
+  Target target{};
+  target.goals.fill({2021, 100, 500});
+  for (bool short_form : {true, false}) {
+    assert(f.goals(ids.data(), count, target.goals.data(), short_form));
+    accept();
+    assert(f.size == (short_form ? 54 : 114));
+    assert(servo::value(simulated + 42) == 2021);
+    if (!short_form)
+      assert(servo::value(simulated + 44) == 100 &&
+             servo::value(simulated + 46) == 500);
+  }
+  assert(!f.action(254) && !f.ping(200));
+  assert(f.sync_read(ids.data(), 15, 62, 9) && tx_allowed(f.bytes, f.size));
+  ids[1] = ids[0];
+  assert(!f.sync_read(ids.data(), 15, 56, 4));
+  assert(servo::magnitude(0x8012) == -18 &&
+         servo::magnitude(0x417, 1024) == -23);
+  uint8_t error[] = {255, 255, 10, 2, 4, 239};
+  assert(servo::parse(error, 6, 10, 0) == 4);
+  Hardware hw;
+  Periodic worker(hw);
+  target.tick = 1;
+  assert(!worker.submit(target));
+  target.until_ns = now() + 10000000;
+  assert(worker.submit(target));
+  Observation o{};
+  assert(!worker.latest(o));
+  puts("offline WRITE, deferred ACTION, both SYNC_WRITE widths, status, "
+       "deadlines OK");
+}

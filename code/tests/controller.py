@@ -40,14 +40,14 @@ class Model(Controller):
             raise module["InventoryError"]("torque")
         return []
 
-    def info(self):
+    def info(self, boot=False):
         return {**self.active, "app": self.mode, "valid": self.mode}
 
     def health(self):
-        return [0] * 6 + [self.index * 10000, self.index * 64000, 480]
+        return [3] + [0] * 5 + [self.index * 10000, self.index * 64000, 480]
 
     def call(self, op, data=b"", length=1):
-        if op == 0x23:
+        if op == 0x10:
             self.index += 1
             i = self.index
             stamp = (2**32 - 30000 + i * 10000) % 2**32
@@ -55,7 +55,7 @@ class Model(Controller):
                 "<fIIQI7fIQI11fI",
                 21.7,
                 stamp,
-                0,
+                3,
                 i * 460,
                 stamp,
                 0.001,

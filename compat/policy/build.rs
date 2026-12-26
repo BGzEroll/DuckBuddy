@@ -11,6 +11,6 @@ fn main() {
         .cpp(true)
         .std("c++17")
         .file("bridge.cpp")
-        .files(["direct"].map(|name| format!("{io}/{name}.cpp")))
+        .files(["direct","hardware","periodic"].map(|name| format!("{io}/{name}.cpp")))
         .compile("read_only");
 }

@@ -75,11 +75,12 @@ def rows(path):
                     qz=s["q"][3],
                     seq=s["seq"],
                     request=s["request"],
+                    tick=s["tick"],
                     inference=sh["stage_ns"][1] if sh else None,
                     invalid=(
                         s["written"] != 0
                         or s["updated"] != 32767
-                        or s["slow_mask"] != 32767
+                        or s["slow_mask"] == 0
                         or any(s["queued"])
                         or any(s["status"])
                         or (
@@ -118,7 +119,7 @@ def measure(path, hz):
         margin = (r.get("scheduled", r["start"]) + period - finished) / 1000
         timing["margin_us"].append(margin)
         errors["overdue"] += int(margin < 0)
-        errors["invalid"] += int(r["invalid"] or r.get("status", 0))
+        errors["invalid"] += int(r["invalid"] or r.get("status", 0) not in (0, 3))
         if "scheduled" in r:
             timing["wake_us"].append((r["start"] - r["scheduled"]) / 1000)
             timing["servo_us"].append((r["servo"] - r["start"]) / 1000)
@@ -133,7 +134,8 @@ def measure(path, hz):
             if "seq" in r:
                 errors["missing_seq"] += (r["seq"] - previous["seq"] - 1) % 2**32
                 errors["request_gap"] += int(
-                    (r["request"] - previous["request"]) % 65536 != 1
+                    (r["request"] - previous["request"]) % 65536
+                    != (r["tick"] - previous["tick"]) % 65536
                 )
             else:
                 errors["skipped_slots"] += (

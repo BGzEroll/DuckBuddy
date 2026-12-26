@@ -1,8 +1,8 @@
-#include "../protocol/snapshot.h"
-#include "common.h"
+#include "../../protocol/record.h"
+#include "../../protocol/snapshot.h"
+#include "../common/common.h"
 #include "imu.h"
 #include "timebase.h"
-#include "update.h"
 namespace imu {
 void timer_irq();
 void dma_irq();
@@ -126,10 +126,10 @@ unsigned status(unsigned now) {
   const auto *a = imu::get_axes();
   const auto *f = imu::get_fusion();
   unsigned s = state;
-  if (!a || !f)
-    s |= NotReady;
-  else if (now - a->published_us > 3000 || now - f->published_us > 6000)
-    s |= Stale;
+  if (a)
+    s |= now - a->published_us > 3000 ? AxesStale : AxesValid;
+  if (f)
+    s |= now - f->published_us > 6000 ? FusionStale : FusionValid;
   if (imu::spi_errors)
     s |= SpiError;
   if (imu::overflows)
@@ -144,8 +144,7 @@ unsigned response() {
   auto p = pkt.data();
   unsigned now = clock64::now();
   switch (pkt.op()) {
-  case Device:
-  case Info: {
+  case Device: {
     const auto &r = *reinterpret_cast<const Record *>(PDB_INFO);
     unsigned data[] = {
         1,
@@ -188,7 +187,7 @@ unsigned response() {
     if (auto f = imu::get_fusion())
       s.f = *f;
     s.fields<true>(p);
-    return 116;
+    return snapshot_size;
   }
   case Enter:
     *p = 0;

@@ -1,5 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #pragma once
+#ifdef __cplusplus
+#include <cstring>
+#else
+#include <linux/string.h>
+#endif
 /* The physical DMA exit. No servo write opcode, including in maintenance. */
 static inline bool servo_id(unsigned int id)
 {
@@ -23,7 +28,7 @@ static inline bool tx_allowed(const unsigned char *p, unsigned int size)
 			return (p[4] == 1 && n == 6) ||
 			       (p[4] == 2 && n == 8 && p[6] && p[5] + p[6] <= 71);
 		if (p[2] != 254 || p[4] != 0x82 || n < 9 || n > 23 ||
-		    p[5] != 56 || (p[6] != 4 && p[6] != 15))
+		    !((p[5] == 56 && (p[6] == 4 || p[6] == 15)) || (p[5] == 62 && p[6] == 9)))
 			return false;
 		for (i = 7; i < n - 1; i++)
 			if (!servo_id(p[i]) || memchr(p + 7, p[i], i - 7))
@@ -58,6 +63,6 @@ static inline bool tx_allowed(const unsigned char *p, unsigned int size)
 		return used == 22;
 	if (op == 0x73)
 		return used == 266;
-	return used == 6 && ((op >= 0x21 && op <= 0x24) || op == 0x70 ||
+	return used == 6 && (op == 1 || op == 2 || op == 0x10 || op == 0x11 || op == 0x70 ||
 			     op == 0x71 || op == 0x74 || op == 0x75);
 }

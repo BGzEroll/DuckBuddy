@@ -30,7 +30,7 @@ module_param(measure, bool, 0644);
 
 struct port {
 	struct hrtimer trace;
-	u64 issued;
+	u64 issued, completed;
 	struct miscdevice dev;
 	void __iomem *base;
 	struct dma_chan *tx;
@@ -105,6 +105,7 @@ static irqreturn_t receive(int irq, void *arg)
 static void tx_done(void *arg)
 {
 	struct port *p = arg;
+	WRITE_ONCE(p->completed, ktime_get_ns());
 	atomic_set(&p->active, 0);
 }
 
@@ -213,11 +214,51 @@ static int release(struct inode *i, struct file *f)
 	return 0;
 }
 
+/* No other bus master after migration. Bound comes from a completed TX DMA
+ * plus the full maximum read response window. Never used for IAP. */
+static int rearm_read(struct port *p)
+{
+	unsigned int lsr;
+	int ret;
+
+	if (atomic_read(&p->active) ||
+	    ktime_get_ns() - READ_ONCE(p->completed) < 70000000)
+		return -EAGAIN;
+	if (readl(p->base + USR) & 1 || readl(p->base + RX_COUNT))
+		return -EBUSY;
+	if (rx_dma)
+		hrtimer_cancel(&p->rx_timer);
+	else {
+		writel(0, p->base + 4 * UART_IER);
+		synchronize_irq(p->irq);
+	}
+	lsr = readl(p->base + 4 * UART_LSR);
+	if (!(lsr & UART_LSR_TEMT) ||
+	    (lsr & (UART_LSR_DR | UART_LSR_PE | UART_LSR_FE | UART_LSR_BI)))
+		return -EIO;
+	if (!kfifo_is_empty(&p->rx))
+		return -EBUSY;
+	if (rx_dma) {
+		dmaengine_terminate_sync(p->in);
+		writel(0x37, p->base + 4 * UART_FCR);
+		ret = start_rx_dma(p);
+		if (ret)
+			return ret;
+		hrtimer_start(&p->rx_timer, ns_to_ktime(100000), HRTIMER_MODE_REL);
+	} else {
+		writel(0x77, p->base + 4 * UART_FCR);
+		writel(UART_IER_RDI | UART_IER_RLSI, p->base + 4 * UART_IER);
+	}
+	return 0;
+}
+
 static long stats(struct file *f, unsigned int cmd, unsigned long arg)
 {
 	struct port *p = f->private_data;
 	u64 data[] = { p->sent, p->interrupts, p->overruns, p->errors,
 		       p->dropped, p->dma_errors, p->rx_bytes, rx_dma };
+	if (cmd == _IO('P', 9))
+		return rearm_read(p);
 	if (cmd == _IOR('P', 8, u64[8]))
 		return copy_to_user((void __user *)arg, data, sizeof(data)) ? -EFAULT : 0;
 	if (cmd != _IOR('P', 7, u64[4]))

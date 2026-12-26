@@ -1,13 +1,9 @@
 #pragma once
-#include "../protocol/direct.h"
+#include "../../protocol/direct.h"
+#include "../../protocol/record.h"
 
 namespace direct {
 constexpr unsigned capacity = PDB_INFO - PDB_APP, minimum = PDB_TAG_OFFSET + 12;
-struct Record {
-  uint32_t magic, size, crc, check;
-  uint64_t commit;
-};
-static_assert(sizeof(Record) == 24);
 inline bool target(const uint8_t *p, unsigned size) {
   uint32_t sp = word(p), pc = word(p + 4);
   return size >= minimum && size <= capacity && sp > PDB_SRAM &&
@@ -23,8 +19,8 @@ template <class Flash> struct Update {
   bool valid() {
     auto &r = mem.record();
     if (r.commit != PDB_COMMIT || r.magic != PDB_MARK ||
-        crc32(&r, 12) != r.check || !target(mem.app(), r.size) ||
-        crc32(mem.app(), r.size) != r.crc || mem.error())
+        mem.checksum(&r, 12) != r.check || !target(mem.app(), r.size) ||
+        mem.checksum(mem.app(), r.size) != r.crc || mem.error())
       return false;
     return true;
   }
@@ -66,11 +62,11 @@ template <class Flash> struct Update {
     if (!active || done < size)
       return false;
     active = false;
-    if (!target(mem.app(), size) || crc32(mem.app(), size) != crc ||
+    if (!target(mem.app(), size) || mem.checksum(mem.app(), size) != crc ||
         mem.error())
       return false;
     Record r{PDB_MARK, size, crc, 0, PDB_COMMIT};
-    r.check = crc32(&r, 12);
+    r.check = mem.checksum(&r, 12);
     auto p = reinterpret_cast<uint8_t *>(&r);
     return mem.program(PDB_INFO, p, 16) &&
            mem.program(PDB_INFO + 16, p + 16, 8) && valid();

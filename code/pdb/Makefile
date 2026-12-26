@@ -1,4 +1,4 @@
-SRC := main.cpp imu.cpp stream.cpp units.cpp
+SRC := $(addprefix app/,main.cpp imu.cpp stream.cpp units.cpp)
 CORE := mpu_armv7.h core_cm0plus.h cmsis_compiler.h cmsis_gcc.h cmsis_version.h
 DEVICE := stm32g031xx.h system_stm32g0xx.h
 INCLUDE := build/include
@@ -7,7 +7,7 @@ FLAGS := -mcpu=cortex-m0plus -mthumb -std=c++17 -O3 -flto -g -Wall -Wextra \
 
 .PHONY: all clean swd-factory swd-rescue
 BUILD_ID := 0
-DEPS = $(wildcard *.h ../protocol/*.h) Makefile flash.ld $(addprefix $(INCLUDE)/,$(CORE) $(DEVICE))
+DEPS = $(wildcard app/*.h common/*.h boot/*.h ../protocol/*.h) Makefile flash.ld $(addprefix $(INCLUDE)/,$(CORE) $(DEVICE))
 all: build/factory.bin build/factory.elf
 
 build/%.bin: build/%.elf
@@ -35,7 +35,7 @@ build/experiments/test%.elf: $(SRC) $(DEPS)
 	    -T$@.ld -Wl,--gc-sections,-Map=$(@:.elf=.map) -lm -o $@
 
 build/boot.elf: FLAGS += -Os -DBOOT
-build/boot.elf: boot.cpp $(DEPS)
+build/boot.elf: boot/main.cpp $(DEPS)
 build/pdb.elf: $(SRC) $(DEPS)
 build/boot.elf build/pdb.elf:
 	arm-none-eabi-g++ -E -P -x c++ $(FLAGS) -DBUILD_ID=$(BUILD_ID) flash.ld -o $@.ld
@@ -70,3 +70,8 @@ build/rescue.elf: ../maintenance/rescue.cpp ../maintenance/ram.ld $(DEPS)
 	arm-none-eabi-g++ $(FLAGS) -I$(INCLUDE) $< --specs=nano.specs -nostartfiles \
 	    -T../maintenance/ram.ld -Wl,--gc-sections,-Map=build/rescue.map -o $@
 	arm-none-eabi-size $@
+
+.PHONY: deploy flash-factory
+flash-factory: swd-factory
+deploy:
+	../maintenance/upgrade.sh "$(BOARD)"

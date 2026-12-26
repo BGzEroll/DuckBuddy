@@ -3,15 +3,21 @@
 #include <string.h>
 namespace direct {
 enum Status : uint32_t {
-  NotReady = 1,
-  Stale = 2,
-  Overflow = 4,
-  SpiError = 8,
-  TimeError = 16,
-  Recovering = 32,
-  Fault = 64,
-  EchoError = 128
+  AxesValid = 1,
+  FusionValid = 2,
+  AxesStale = 4,
+  FusionStale = 8,
+  Overflow = 16,
+  SpiError = 32,
+  TimeError = 64,
+  Recovering = 128,
+  Fault = 256,
+  EchoError = 512
 };
+constexpr unsigned Good = AxesValid | FusionValid;
+constexpr unsigned snapshot_size = 116;
+static_assert(sizeof(imu::Quaternion) == 16 &&
+              12 + imu::axes_size + imu::fusion_size == snapshot_size);
 struct Sample {
   float tick_us;
   uint32_t snapshot_us, status;

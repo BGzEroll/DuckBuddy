@@ -6,7 +6,7 @@ root=$(realpath ../..)
 tmp=$(mktemp -d "$root/build/pty.XXXXXXXX")
 trap 'rm -r -- "$tmp"' EXIT
 git -C "$root" archive fcc349034959690be8b7df40f2d4dc25fd7da5e3 compat/r16 | tar xf - -C "$tmp"
-ln -s "$root/compat/legacy" "$tmp/code"
+git -C "$root" archive 53b70a8 code/orangepi/io code/protocol code/orangepi/e902/shared.h | tar xf - -C "$tmp"
 ln -s "$root/资料" "$tmp/资料"
 cd "$tmp/compat/r16"
 ./prepare.sh "$tmp/src"

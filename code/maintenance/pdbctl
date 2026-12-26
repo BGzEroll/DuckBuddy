@@ -58,6 +58,18 @@ class Controller:
     def record(self, phase, **kw):
         self.state.update(phase=phase, time_ns=time.time_ns(), **kw)
         save("state.json", json.dumps(self.state, indent=2).encode())
+        keep = {
+            self.state[k]["sha256"]
+            for k in ("current", "previous", "staging")
+            if self.state.get(k)
+        }
+        for f in store.iterdir():
+            if (
+                len(f.name) == 64
+                and set(f.name) <= set("0123456789abcdef")
+                and f.name not in keep
+            ):
+                f.unlink()
 
     def call(self, op, data=b"", length=1):
         out = ctypes.create_string_buffer(length)
@@ -69,8 +81,8 @@ class Controller:
             require(out.raw == b"\0", f"NAK {op:#x}")
         return out.raw
 
-    def info(self):
-        values = struct.unpack("<9I", self.call(INFO, length=36))
+    def info(self, boot=False):
+        values = struct.unpack("<9I", self.call(INFO if boot else 1, length=36))
         info = dict(
             zip(
                 [
@@ -100,7 +112,42 @@ class Controller:
         return [buf.raw[i : i + 71].hex() for i in range(0, 71 * 15, 71)]
 
     def health(self):
-        return struct.unpack("<9I", self.call(0x22, length=36))
+        return struct.unpack("<9I", self.call(2, length=36))
+
+    def bootloader(self):
+        self.inventory()
+        if self.info()["app"]:
+            self.call(ENTER)
+            time.sleep(0.2)
+        return self.info(boot=True)
+
+    def sample(self):
+        b = self.call(0x10, length=116)
+        tick, stamp, status = struct.unpack_from("<fII", b)
+        a = struct.unpack_from("<QI7fI", b, 12)
+        f = struct.unpack_from("<QI11fI", b, 56)
+        return {
+            "tick_us": tick,
+            "snapshot_us": stamp,
+            "status": status,
+            "axes": {
+                "ticks": a[0],
+                "published_us": a[1],
+                "dt_s": a[2],
+                "accel": a[3:6],
+                "gyro": a[6:9],
+                "sequence": a[9],
+            },
+            "fusion": {
+                "ticks": f[0],
+                "published_us": f[1],
+                "dt_s": f[2],
+                "q": f[3:7],
+                "gravity": f[7:10],
+                "bias": f[10:13],
+                "sequence": f[13],
+            },
+        }
 
     def verify(self, meta):
         info = self.info()
@@ -115,12 +162,12 @@ class Controller:
         start = self.health()
         prev = None
         for i in range(31):
-            b = self.call(0x23, length=116)
+            b = self.call(0x10, length=116)
             tick, stamp, status = struct.unpack_from("<fII", b)
             a = struct.unpack_from("<QI7fI", b, 12)
             f = struct.unpack_from("<QI11fI", b, 56)
             require(
-                not status
+                status == 3
                 and 20 < tick < 24
                 and all(map(math.isfinite, a + f))
                 and abs(sum(q * q for q in f[3:7]) - 1) < 0.001
@@ -143,7 +190,7 @@ class Controller:
             prev = a, f
             time.sleep(0.012)
         h = self.health()
-        require(not any(h[:6]), f"health {h}")
+        require(h[0] == 3 and not any(h[1:6]), f"health {h}")
         elapsed = (stamp - first[0]) % 2**32
         hz = [
             (x[-1] - y[-1]) % 2**32 * 1e6 / elapsed for x, y in zip((a, f), first[1:])
@@ -173,7 +220,7 @@ class Controller:
         if prior["app"]:
             self.call(ENTER)
             time.sleep(0.2)
-        require(not self.info()["app"], "not in boot")
+        require(not self.info(boot=True)["app"], "not in boot")
         self.call(
             BEGIN, struct.pack("<4I", image.tag, image.app, len(data), meta["crc"])
         )
@@ -242,7 +289,20 @@ class Controller:
 def main():
     p = argparse.ArgumentParser()
     p.add_argument(
-        "action", choices=["info", "verify", "adopt", "flash", "rollback", "recover"]
+        "action",
+        choices=[
+            "health",
+            "imu",
+            "config",
+            "bootloader",
+            "run",
+            "info",
+            "verify",
+            "adopt",
+            "flash",
+            "rollback",
+            "recover",
+        ],
     )
     p.add_argument("path", nargs="?", type=Path)
     p.add_argument("--json", action="store_true")
@@ -253,7 +313,40 @@ def main():
         p.error("APP required")
     os.umask(0o077)
     c = Controller()
-    if args.action == "info":
+    if args.action == "bootloader":
+        result = c.bootloader()
+    elif args.action == "run":
+        c.inventory()
+        info = c.info()
+        require(not info["app"] and info["valid"], "valid APP in maintenance required")
+        c.call(RUN)
+        time.sleep(3.5)
+        result = c.info()
+        require(result["app"], "APP did not start")
+    elif args.action in ("health", "imu", "config"):
+        require(c.info()["app"], "Boot mode")
+        if args.action == "imu":
+            result = c.sample()
+        elif args.action == "config":
+            result = struct.unpack("<7f", c.call(0x11, length=28))
+        else:
+            result = dict(
+                zip(
+                    [
+                        "status",
+                        "spi",
+                        "fifo",
+                        "time",
+                        "echo",
+                        "line",
+                        "us",
+                        "cycles",
+                        "stack",
+                    ],
+                    c.health(),
+                )
+            )
+    elif args.action == "info":
         info = c.info()
         result = {
             "info": info,

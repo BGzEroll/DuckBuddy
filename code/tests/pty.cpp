@@ -5,8 +5,11 @@
 #include <cassert>
 #include <cstdio>
 #include <fcntl.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
-extern "C" int __wrap_ioctl(int, unsigned long, void *data) {
+extern "C" int __wrap_ioctl(int, unsigned long op, void *data) {
+  if (op == _IO('P', 9))
+    return 0;
   memset(data, 0, 64);
   return 0;
 }
@@ -25,9 +28,16 @@ int main(int argc, char **argv) {
     packet[8] = ~(10 + 4 + op + 40 + 1);
     assert(tx_allowed(packet, 9) == (op == 2));
   }
+  if (*argv[4] == '6') {
+    assert(!bus.ping(86) && bus.blocked);
+    assert(bus.recover_read() && bus.recoveries == 1);
+    assert(bus.ping(10));
+    return 0;
+  }
   if (*argv[4] != '0') {
     assert(!bus.call(direct::Info, out, 36) && bus.blocked);
     assert(!bus.call(direct::Info, out, 36) && bus.requests == 1);
+    assert(!bus.recover_read());
     return 0;
   }
   assert(bus.inventory(ids, regs));

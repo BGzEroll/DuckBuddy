@@ -74,6 +74,7 @@ bool Bus::failure(const char *reason) {
           (unsigned long long)(after[3] - before[3]),
           (unsigned long long)(after[4] - before[4]),
           (unsigned long long)(after[5] - before[5]));
+  timed_out = !strcmp(reason, "timeout");
   blocked = true;
   return false;
 }
@@ -82,6 +83,12 @@ bool Bus::exchange(const uint8_t *tx, unsigned n, unsigned expected,
   if (blocked || !tx_allowed(tx, n))
     return false;
   got = 0;
+  timed_out = false;
+  read_only = tx[1] == 255;
+  if (!read_only) {
+    Packet pkt;
+    read_only = pkt.from_host(tx, n) == 0 && pkt.op() < Enter;
+  }
   while (now() - finish < 110000) {
   }
   pollfd event{fd, POLLIN, 0};
@@ -147,40 +154,71 @@ bool Bus::call(unsigned op, void *out, unsigned n, const void *in,
   memcpy(out, pkt.data(), n);
   return complete();
 }
+bool Bus::recover_read() {
+  if (!blocked || !read_only || !timed_out || got)
+    return false;
+  // Only the sole owner can request recovery. New TX restricted to the
+  // independent, sequenced device check until that reply has been verified.
+  usleep(20000);
+  uint64_t data[8];
+  if (ioctl(fd, _IO('P', 9)) || !stats(data) || data[3] != before[3] ||
+      data[5] != before[5])
+    return false;
+  memcpy(before, data, sizeof before);
+  if (!audit('B', data, sizeof data))
+    return false;
+  blocked = false;
+  uint32_t info[9];
+  if (!call(Device, info, sizeof info) || info[0] != 1 || info[6] != PDB_MARK) {
+    (void)ftruncate(mark, 1);
+    blocked = true;
+    return false;
+  }
+  ++recoveries;
+  return true;
+}
+bool Bus::ping(uint8_t id) {
+  servo::Frame f;
+  if (!f.ping(id) || !exchange(f.bytes, f.size, 6, 60))
+    return false;
+  device_error = servo::parse(rx, got, id, 0);
+  if (device_error < 0)
+    return failure("ping status");
+  return complete() && !device_error;
+}
+bool Bus::send(const servo::Frame &f) {
+  // The final physical exit rejects all actuator writes in this build.
+  if (f.size < 7 || f.bytes[5] == servo::Read || f.bytes[5] == servo::Ping ||
+      f.bytes[5] == servo::SyncRead)
+    return false;
+  if (!exchange(f.bytes, f.size, 6, 60))
+    return false;
+  device_error = servo::parse(rx, got, f.bytes[3], 0);
+  return device_error >= 0 && complete() && !device_error;
+}
 bool Bus::read(const uint8_t *ids, unsigned num, unsigned addr, unsigned width,
                uint8_t *out) {
-  if (!num || num > count || (num > 1 && (width != 4 && width != 15)) ||
-      addr + width > 71 || !width)
+  if (!num || num > count || addr > 70 || width > 71 - addr || !width ||
+      num * (width + 6) > sizeof rx)
     return false;
-  uint8_t tx[24] = {0, 255, 255};
-  auto p = tx + 3;
-  p[0] = num == 1 ? *ids : 254;
-  p[1] = num == 1 ? 4 : num + 4;
-  p[2] = num == 1 ? 2 : 0x82;
-  p[3] = addr;
-  p[4] = width;
-  if (num > 1)
-    memcpy(p + 5, ids, num);
-  uint8_t sum = 0;
-  for (int i = 0; i <= p[1]; ++i)
-    sum += p[i];
-  p[p[1] + 1] = ~sum;
-  if (!exchange(tx, p[1] + 5, num * (width + 6), 60))
+  servo::Frame f;
+  if (!(num == 1 ? f.read(*ids, addr, width)
+                 : f.sync_read(ids, num, addr, width)))
     return false;
-  for (unsigned i = 0; i < num; ++i) {
+  missing = (1u << num) - 1;
+  bool received = exchange(f.bytes, f.size, num * (width + 6), 60);
+  for (unsigned i = 0; i < num && (i + 1) * (width + 6) <= got; i++) {
     auto r = rx + i * (width + 6);
-    sum = 0;
-    for (unsigned j = 2; j < width + 6; ++j)
-      sum += r[j];
-    if (sum != 255 || r[0] != 255 || r[1] != 255 || r[2] != ids[i] ||
-        r[3] != width + 2 || r[4]) {
-      fprintf(stderr, "id=%u offset=%u error=%u\n", ids[i], i * (width + 6),
-              r[4]);
-      return failure("servo checksum/ID/status");
+    device_error = servo::parse(r, width + 6, ids[i], width);
+    if (device_error) {
+      if (received)
+        return failure("servo checksum/ID/status");
+      break;
     }
+    missing &= ~(1u << i);
     memcpy(out + i * width, r + 5, width);
   }
-  return complete();
+  return received && !missing && complete();
 }
 bool Bus::inventory(const uint8_t *ids, uint8_t *regs) {
   for (unsigned i = 0; i < count; ++i) {
@@ -198,7 +236,7 @@ bool Bus::inventory(const uint8_t *ids, uint8_t *regs) {
   return true;
 }
 bool healthy(const Sample &s) {
-  if (s.status || !(s.tick_us > 20 && s.tick_us < 24) ||
+  if (s.status != Good || !(s.tick_us > 20 && s.tick_us < 24) ||
       s.snapshot_us - s.a.published_us > 3000 ||
       s.snapshot_us - s.f.published_us > 6000 ||
       !(s.a.dt_s > 0 && s.a.dt_s < .01 && s.f.dt_s > 0 && s.f.dt_s < .01))

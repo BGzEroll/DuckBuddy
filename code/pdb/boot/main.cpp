@@ -1,4 +1,4 @@
-#include "common.h"
+#include "../common/common.h"
 #include "update.h"
 using namespace direct;
 
@@ -18,6 +18,13 @@ void fault() {
 __attribute__((section(".vectors"), used)) const Handler vectors[] = {
     reinterpret_cast<Handler>(&_stack), reset, nmi, fault};
 struct Flash {
+  uint32_t checksum(const void *data, unsigned n) {
+    CRC->CR = CRC_CR_RESET | CRC_CR_REV_IN_0 | CRC_CR_REV_OUT;
+    auto p = static_cast<const uint8_t *>(data);
+    while (n--)
+      *reinterpret_cast<volatile uint8_t *>(&CRC->DR) = *p++;
+    return ~CRC->DR;
+  }
   const uint8_t *app() { return reinterpret_cast<const uint8_t *>(PDB_APP); }
   const Record &record() { return *reinterpret_cast<const Record *>(PDB_INFO); }
   bool error() { return ecc; }
@@ -92,16 +99,9 @@ void reset() {
                _mail[1] == ~enter_key;
   _mail[0] = _mail[1] = 0;
   _mail[2] = reason;
+  RCC->AHBENR |= RCC_AHBENR_CRCEN;
   bool valid = image.valid();
-  if (valid && !enter && !(reason & RCC_CSR_IWDGRSTF)) {
-    SCB->VTOR = PDB_APP;
-    __DSB();
-    __ISB();
-    asm volatile("msr msp,%0\n bx %1" ::"r"(word(image.mem.app())),
-                 "r"(word(image.mem.app() + 4))
-                 : "memory");
-    __builtin_unreachable();
-  }
+  bool launch = valid && !enter && !(reason & RCC_CSR_IWDGRSTF);
   RCC->APBENR1 |= RCC_APBENR1_TIM2EN;
   TIM2->ARR = ~0u;
   TIM2->CR1 = 1;
@@ -111,6 +111,20 @@ void reset() {
   unsigned armed = 65536;
   for (;;) {
     feed();
+    if (launch && TIM2->CNT >= 1920000 && !used) {
+      release_bus();
+      RCC->APBRSTR1 = RCC_APBRSTR1_TIM2RST | RCC_APBRSTR1_USART2RST;
+      RCC->APBRSTR1 = 0;
+      RCC->APBENR1 &= ~(RCC_APBENR1_TIM2EN | RCC_APBENR1_USART2EN);
+      RCC->AHBENR &= ~RCC_AHBENR_CRCEN;
+      SCB->VTOR = PDB_APP;
+      __DSB();
+      __ISB();
+      asm volatile("msr msp,%0\n bx %1" ::"r"(word(image.mem.app())),
+                   "r"(word(image.mem.app() + 4))
+                   : "memory");
+      __builtin_unreachable();
+    }
     unsigned s = USART2->ISR;
     if (s & rx_errors) {
       bad = true;
@@ -139,6 +153,7 @@ void reset() {
     unsigned len = 1, expect = armed;
     armed = 65536;
     switch (pkt.op()) {
+    case Device:
     case Info: {
       auto &r = image.mem.record();
       uint32_t info[] = {0,
@@ -151,7 +166,10 @@ void reset() {
                          PDB_APP,
                          0};
       memcpy(p, info, len = sizeof info);
-      armed = uint16_t(pkt.seq() + 1);
+      if (pkt.op() == Info) {
+        launch = false;
+        armed = uint16_t(pkt.seq() + 1);
+      }
       break;
     }
     case Begin:
