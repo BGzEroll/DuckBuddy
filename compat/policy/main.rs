@@ -166,8 +166,17 @@ fn temp() -> Option<i32> {
         })
         .max()
 }
+
+mod simulation;
+
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
+    if args.len() == 4
+        && args[1] == "simulate"
+        && matches!(args[2].as_str(), "reference" | "travel" | "full")
+    {
+        return simulation::run(&args[2], args[3].parse()?);
+    }
     if args.len() < 5 {
         return Err("policy-shadow synthetic|paced|sync|replay N zero|sweep|skills|handoff OUT [samples.jsonl]".into());
     }

@@ -155,26 +155,37 @@ int live_power(Reader *r, uint16_t mask, const uint8_t *kp) {
 int live_gain(Reader *r, const uint8_t *kp) {
   return r->motors.gain(r->motors.active, kp) ? 0 : -EIO;
 }
+void slew_counts(uint16_t *pos, const uint16_t *previous, uint16_t mask) {
+  // Interpolate along the line between two admissible poses of a chain.
+  // Independent per-axis slew limits can violate the coupled constraints.
+  for (unsigned first = 0; first < direct::count; first += 5) {
+    int span = 80;
+    for (unsigned j = first; j < first + 5; ++j)
+      if (mask & (1u << j))
+        span = std::max(span, std::abs(int(pos[j]) - previous[j]));
+    for (unsigned j = first; j < first + 5; ++j) {
+      if (!(mask & (1u << j)))
+        continue;
+      auto prev = previous[j];
+      pos[j] = prev + std::lround((int(pos[j]) - prev) * 80.0 / span);
+    }
+  }
+}
 int live_goals(Reader *r, const uint16_t *pos) {
   auto &m = r->motors;
   if (!m.active || r->just_armed)
     return 0;
   if (direct::now() - r->observation.start > 17000000)
     return -ETIMEDOUT;
-  // Interpolate along the line between two admissible poses of a chain.
-  // Independent per-axis slew limits can violate the coupled constraints.
-  for (unsigned first = 0; first < direct::count; first += 5) {
-    int span = 80;
-    for (unsigned j = first; j < first + 5; ++j)
-      if (m.active & (1u << j))
-        span = std::max(span, std::abs(int(pos[j]) - m.last[j].position));
-    for (unsigned j = first; j < first + 5; ++j) {
-      if (!(m.active & (1u << j)))
-        continue;
-      auto &prev = m.last[j].position;
-      prev += std::lround((int(pos[j]) - prev) * 80.0 / span);
-    }
+  uint16_t next[direct::count], previous[direct::count];
+  for (unsigned j = 0; j < direct::count; ++j) {
+    next[j] = pos[j];
+    previous[j] = m.last[j].position;
   }
+  slew_counts(next, previous, m.active);
+  for (unsigned j = 0; j < direct::count; ++j)
+    if (m.active & (1u << j))
+      m.last[j].position = next[j];
   return m.goals(m.active) ? 0 : -EIO;
 }
 void ro_close_v1(Reader *r) { delete r; }

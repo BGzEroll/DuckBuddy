@@ -52,6 +52,32 @@ python3 compat/walk/calibrate.py --listen "$LAN_IP" ssh "$BOARD" ./r16-walk/capt
 
 2026-12-26 检查架上零位、Home 与 8000 个随机、边界及镜像组合。176 对简化碰撞几何的抽样最小间隙约 1.53 mm。排除相邻刚体及 Home 已重叠的凸包，另外用原始三角网格检查俯仰架与头底壳的 873 个角度组合，最小间隙约 0.75 mm。张嘴 21° 时另扫 885 个姿态，下喙到选定颈部和头架零件的最小间隙约 3.01 mm。这是有限静态筛查，未覆盖全部零件、实际装配公差及带载变形。坐起、翻滚等大动作不在当前标定范围。
 
+## r16 原作者模型闭环仿真
+
+从仓库根目录执行。仅在开发机使用，仿真子命令通过标准输入输出逐拍交换数据，不连接机器人。使用项目固定的 r16 源码、HD-1910 2S 的 806 g 完整碰撞场景和五份校验过的权重。复测使用 Python 3.13、MuJoCo 4.2.0、ONNX Runtime 1.32.0、NumPy、colorama 及 [BAM](https://github.com/Rhoban/bam/tree/a3d02daa3d97c0af5736bc9f47b3209537db7141)。Python 环境需要可供 Rust 加载的 libonnxruntime。
+
+```bash
+compat/policy/prepare.sh
+(cd compat/policy && source env.sh && cargo build --locked --release)
+git clone https://github.com/Rhoban/bam.git build/walk/simulation/bam
+git -C build/walk/simulation/bam checkout a3d02daa3d97c0af5736bc9f47b3209537db7141
+export ORT_DYLIB_PATH=$(python3 -c 'import pathlib,onnxruntime as o;print(next((pathlib.Path(o.__file__).parent/"capi").glob("libonnxruntime.so.*")))')
+python3 compat/walk/simulate.py --vx 0.12 --save low
+python3 compat/walk/simulate.py --vx 0.20 --save walk
+```
+
+[仿真入口](simulate.py)通过实测 ID、方向和零位生成位置/速度寄存器读数，采用理想机身姿态和角速度。Rust 端沿用 r16 控制器、速度滞后一拍、指令平滑、0.8 秒策略接管、组合限位和 C++ 每拍 80 计数限速。只模拟上电后的回中与策略运行部分。嘴未参与原版 14 轴策略。用原作者 BAM 场景加载函数和 HD-1910 M6 参数，7.4 V、实配 Kp、±1° 齿隙、12 ms 目标延迟、目标速度码 250，默认假设限流 1.3 A。积分步长 2 ms，控制 50 Hz。从 STAND 关键帧保持 2 秒回中期，接管后站立 2 秒，前进 3 秒，清零指令观察 4 秒。
+
+|前进指令 m/s|前向位移 m|侧向位移 m|前进时左右落脚次数|最大倾角|跟踪误差峰值计数|
+|---|---:|---:|---|---:|---:|
+|0.12|0.0034|0.0020|0 / 0|4.34°|68|
+|0.16|0.3801|0.0038|6 / 5|4.48°|274|
+|0.20|0.4556|0.0469|5 / 4|5.37°|260|
+
+- 当前 walk.py 上限 0.12 m/s。该组没有触发新增限位或限速，`--mode reference` 仅保留作者限位也未迈步。较高指令仅作仿真对照。0.20 组归零后再前移 0.0484 m，最终回到 stand。起步和偏航对延迟、齿隙敏感。
+- `--start INIT` 从无支撑机械零位起步，约 0.4 秒跌倒。不能将从 STAND 成功启动外推到无支撑回中。
+- `--current 0.13 --vx 0.20` 用另一种 200 计数换算，前进指令后约 0.52 秒超过 320 计数跟踪误差。脚本标记保护触发时刻并继续积分到跌倒判据，实机控制应在触发时停机。实际电流比例、IMU 和装配误差未由仿真验证，measured 配置仍禁止上力。
+
 ## 控制入口
 
 从根目录执行 `compat/policy/prepare.sh`、`compat/bringup/prepare.sh`、`compat/bringup/build.sh`、`compat/walk/build.sh`。按 [UART7 安装说明](../../docs/ORANGEPI.md) 使用本分支的模块。板端独立目录放入以下文件。

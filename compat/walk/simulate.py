@@ -1,0 +1,225 @@
+"""Drive the author's HD-1910 MuJoCo scene from the r16 Rust policy at 50 Hz."""
+
+import argparse
+import csv
+import json
+import math
+import subprocess
+import sys
+import tomllib
+from collections import deque
+from pathlib import Path
+
+import mujoco as mj
+import numpy as np
+
+root = Path(__file__).resolve().parents[2]
+src = root / "build/policy-r16"
+work = root / "compat/policy/build"
+out = root / "build/walk/simulation"
+sys.path[:0] = [str(src / "training/bam"), str(out / "bam")]
+import sim_hl2915 as plant
+import sim_walk as sw
+
+speed_unit = 0.732 * math.tau / 60
+unit = math.tau / 4096
+with (root / "docs/measurements/direct/joints.csv").open() as f:
+    records = {r["joint"]: r for r in csv.DictReader(f)}
+rows = [records[n] for n in sw.POLICY_JOINTS]
+ids = np.array([int(r["id"]) - 10 for r in rows])
+zero = np.array([int(r["zero"]) for r in rows])
+sign = np.array([int(r["sign"]) for r in rows])
+bounds = np.array([sorted([int(r["positive"]), int(r["negative"])]) for r in rows]).T
+active = np.arange(15) != 9
+calibration = tomllib.loads((work / "mapping.toml").read_text())
+for i, name in enumerate(calibration["joint"]):
+    row = records[name]
+    if (int(row["id"]), int(row["sign"]), int(row["zero"])) != (
+        calibration["id"][i],
+        calibration["sign"][i],
+        2048 + calibration["offset"][i],
+    ):
+        raise ValueError(f"mapping.toml differs from measured {name}")
+
+
+def run(
+    mode="full",
+    motor="m6",
+    vx=0.12,
+    delay=12,
+    start="STAND",
+    ramp=100,
+    scene="scene",
+    play=1.0,
+    current=1.3,
+    kp=0,
+    dt=0.002,
+    duration=3.0,
+):
+    path = src / "hardware/rev-a/mjcf-hd1910" / f"{scene}.xml"
+    halves = np.radians(np.full(14, play)) if play else None
+    m, d = plant.load_scene(str(path), motor == "m6", dt, backlash=halves)
+    names = sw.POLICY_JOINTS
+
+    def joint_indices(prefix="", suffix=""):
+        joints = [m.joint(prefix + n + suffix).id for n in names]
+        return m.jnt_qposadr[joints], m.jnt_dofadr[joints]
+
+    qa, va = joint_indices()
+    if play:
+        bq, bv = joint_indices("passive_", "_backlash")
+    aids = [m.actuator(n).id for n in names]
+    trunk = m.site("imu").bodyid[0]
+    feet = [m.site(s + "_foot").bodyid[0] for s in ("left", "right")]
+    if motor == "m6":
+        from bam.model import load_model
+        from bam.mujoco import MujocoController
+
+        bam = load_model(str(src / "training/bam/params/hd1910/1910_m6.json"))
+        act = bam.actuator
+        act.vin = 7.4
+        # r16 writes GOAL_SPEED=250. Use its speed scale for the internal target.
+        bam.max_velocity.value = 250 * speed_unit
+        ctrl = MujocoController(bam, names, m, d)
+        control = act.compute_control
+
+        def capped(target, q, dq, step):
+            v = control(target, q + d.qpos[bq] if play else q, dq, step)
+            emf = bam.kt.value * dq
+            span = bam.R.value * current
+            return np.clip(
+                np.clip(v, emf - span, emf + span),
+                -act.vin * act.max_pwm,
+                act.vin * act.max_pwm,
+            )
+
+        act.compute_control = capped
+    mj.mj_resetDataKeyframe(m, d, m.key(start).id)
+    mj.mj_forward(m, d)
+    substeps = round(0.02 / dt)
+    lag = round(delay / 1000 / dt)
+    queue = deque([d.qpos[qa].copy()] * (lag + 1), maxlen=lag + 1)
+    states = []
+    executable = work / "release/policy-shadow"
+    with subprocess.Popen(
+        [executable, "simulate", mode, str(ramp)],
+        cwd=work,
+        text=True,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as proc:
+        try:
+            for tick in range(ramp + round((6 + duration) * 50)):
+                t = (tick - ramp) / 50
+                cmd = vx if 2 <= t < 2 + duration else 0.0
+                mj.mj_forward(m, d)
+                gravity = -d.xmat[trunk].reshape(3, 3)[2]
+                q = d.qpos[qa] + (d.qpos[bq] if play else 0.0)
+                v = d.qvel[va] + (d.qvel[bv] if play else 0.0)
+                raw = np.full(15, 2048)
+                speed = np.zeros(15, dtype=int)
+                raw[ids] = np.rint(zero + q * sign / unit)
+                speed[ids] = np.rint(v * sign / speed_unit)
+                inputs = {
+                    "pos": raw.tolist(),
+                    "speed": speed.tolist(),
+                    "gravity": gravity.tolist(),
+                    "gyro": d.sensor("imu_ang_vel").data.tolist(),
+                    "quat": d.xquat[trunk].tolist(),
+                    "vx": cmd,
+                }
+                proc.stdin.write(json.dumps(inputs) + "\n")
+                proc.stdin.flush()
+                feedback = json.loads(proc.stdout.readline())
+                goal = np.array(feedback["goal"])[ids]
+                last = states[-1]["goal"] if states else q
+                error = np.max(np.abs(raw[ids] - np.rint(zero + last * sign / unit)))
+                if mode == "full" and np.any((goal < bounds[0]) | (goal > bounds[1])):
+                    raise ValueError("outside measured envelope")
+                target = (goal - zero) * unit * sign
+                contact = set()
+                for c in d.contact:
+                    if m.geom("floor").id in c.geom:
+                        contact.update(m.geom_bodyid[c.geom])
+                states.append(
+                    dict(
+                        t=t,
+                        error=error,
+                        qpos=d.qpos.copy(),
+                        tilt=np.degrees(np.arccos(np.clip(-gravity[2], -1, 1))),
+                        foot=np.array([b in contact for b in feet]),
+                        cmd=cmd,
+                        goal=target,
+                        **{k: feedback[k] for k in ("policy", "limited", "slew")},
+                    )
+                )
+                if gravity[2] > -0.5 or d.qpos[2] < 0.05:
+                    break
+                if motor == "m6":
+                    act.kp = np.array(feedback["kp"])[active] if not kp else kp
+                for _ in range(substeps):
+                    queue.append(target)
+                    if motor == "m6":
+                        ctrl.q_target[:] = queue[0]
+                        ctrl.update()
+                    else:
+                        d.ctrl[aids] = queue[0]
+                    mj.mj_step(m, d)
+        finally:
+            proc.stdin.close()
+    return {k: np.array([s[k] for s in states]) for k in states[0]}
+
+
+def summary(log):
+    x, y, z = log["qpos"][:, :3].T
+    t = log["t"]
+    switches = np.r_[0, np.flatnonzero(log["policy"][1:] != log["policy"][:-1]) + 1]
+    # Track the bench watchdog threshold without masking the rest of a fall.
+    trips = np.flatnonzero(log["error"] > 320)
+    result = {
+        "elapsed_s": round(float(t[-1] - t[0] + 0.02), 3),
+        "fell": bool(log["tilt"][-1] > 60 or z[-1] < 0.05),
+        "policies": log["policy"][switches].tolist(),
+        "max_error_counts": int(log["error"].max()),
+        "tracking_trip_s": round(float(t[trips[0]] - t[0]), 3) if trips.size else None,
+        "min_z": round(float(z.min()), 4),
+        "peak_tilt": round(float(log["tilt"].max()), 2),
+        "limited": int(log["limited"].any(1).sum()),
+        "slew": int(log["slew"].any(1).sum()),
+    }
+    if not result["fell"] and log["cmd"].any():
+        i, j = np.flatnonzero(log["cmd"])[[0, -1]]
+        j += 1
+        result.update(
+            dx_m=round(float(x[j] - x[i]), 4),
+            dy_m=round(float(y[j] - y[i]), 4),
+            touchdowns=np.sum(
+                np.diff(log["foot"][i:j].astype(int), axis=0) > 0, axis=0
+            ).tolist(),
+            final_1s_span_m=round(float(np.hypot(np.ptp(x[-50:]), np.ptp(y[-50:]))), 4),
+            after_stop_dx_m=round(float(x[-1] - x[j]), 4),
+        )
+    return result
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--mode", choices=["full", "travel", "reference"], default="full")
+    p.add_argument("--motor", choices=["m6", "position"], default="m6")
+    p.add_argument("--scene", choices=["scene", "scene_walk"], default="scene")
+    p.add_argument("--start", choices=["STAND", "INIT"], default="STAND")
+    p.add_argument("--ramp", default=100, type=int)
+    p.add_argument("--delay", default=12, type=int)
+    p.add_argument("--vx", default=0.12, type=float)
+    p.add_argument("--current", default=1.3, type=float)
+    p.add_argument("--play", default=1.0, type=float)
+    p.add_argument("--kp", default=0, type=int)
+    p.add_argument("--duration", type=float, default=3.0)
+    p.add_argument("--save")
+    a = vars(p.parse_args())
+    save = a.pop("save")
+    log = run(**a)
+    print(json.dumps({"setup": a, "result": summary(log)}, indent=2))
+    if save:
+        out.mkdir(parents=True, exist_ok=True)
+        np.savez(out / (save + ".npz"), **log)
