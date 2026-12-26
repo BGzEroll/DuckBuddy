@@ -373,3 +373,20 @@ fn six_face_compensation_is_opt_in_and_precedes_the_mount() {
     let next = tilt.correct(10000, [20.; 3], [0.; 3], s.q).unwrap();
     assert!(q.iter().zip(next).all(|(a, b)| (a - b).abs() < 1e-5));
 }
+
+#[test]
+fn reversing_knee_waits_for_measurement() {
+    let mut stance = Stance::default();
+    let mut measured = DEFAULT_POSITION;
+    let mut goal = DEFAULT_POSITION;
+    measured[3] = counts_to_rad(1929, -1, 0);
+    for _ in 0..10 {
+        goal[3] = counts_to_rad(2251, -1, 0);
+        stance.limit(&mut goal, &measured, true);
+    }
+    assert_eq!(rad_to_counts(goal[3], -1, 0), 2129);
+    measured[3] = counts_to_rad(2010, -1, 0);
+    goal[3] = counts_to_rad(2251, -1, 0);
+    stance.limit(&mut goal, &measured, true);
+    assert_eq!(rad_to_counts(goal[3], -1, 0), 2164);
+}

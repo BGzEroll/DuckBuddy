@@ -183,17 +183,15 @@ int live_goals(Reader *r, const uint16_t *pos) {
   }
   slew_counts(next, previous, m.active);
   bool changed = false;
-  // Don't latch a target that already fails the next feedback check.
   for (unsigned j = 0; j < direct::count; ++j) {
     if (!(m.active & (1u << j)))
       continue;
     changed |= next[j] != previous[j];
     const auto measured = r->observation.joints[j].position;
-    if (std::abs(int(next[j]) - measured) > direct::drive::max_error) {
-      fprintf(stderr, "reject id=%u pos=%d next=%u before write\n",
-              r->hw.ids[j], measured, next[j]);
-      return -ERANGE;
-    }
+    // A proposed pose can wait. Only feedback against an already issued
+    // command is a tracking fault. Keep the whole previous pose together.
+    if (std::abs(int(next[j]) - measured) > direct::drive::max_error)
+      return 0;
   }
   // feedback() already confirmed the goal register for each powered ID.
   if (!changed)

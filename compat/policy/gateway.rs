@@ -528,7 +528,7 @@ impl Stance {
         self.down = Some(down);
     }
 
-    pub fn limit(&mut self, target: &mut [f64; N], walking: bool) {
+    pub fn limit(&mut self, target: &mut [f64; N], measured: &[f64; N], walking: bool) {
         let tick = std::f64::consts::TAU / 4096.;
         let last = self.last.unwrap_or(duck_control::DEFAULT_POSITION);
         for (i, ((v, home), prev)) in target
@@ -539,7 +539,11 @@ impl Stance {
         {
             let leg = walking && !(5..10).contains(&i);
             let band = if leg { 200. } else { 80. } * tick;
-            let step = if leg { 50. } else { 12. } * tick;
+            let step = if leg { 35. } else { 12. } * tick;
+            // Keep a reversing command from running ahead of the loaded knee.
+            if leg {
+                *v = v.clamp(measured[i] - band, measured[i] + band);
+            }
             *v = v
                 .clamp(home - band, home + band)
                 .clamp(prev - step, prev + step);

@@ -269,7 +269,7 @@
 +                if snapshot.enabled && was_driving && !safety.fallen() && now < until
 +                    && fresh.as_ref().is_some_and(|s| s.imu.gravity[2] < -0.97)
 +                {
-+                    snapshot.command.twist = [0.20, 0., 0.];
++                    snapshot.command.twist = [0.16, 0., 0.];
 +                    snapshot.twist_age = Duration::ZERO;
 +                } else {
 +                    m.step_until.store(0, Ordering::Release);
@@ -348,7 +348,7 @@
 +                                    tracing::error!("unexpected policy in supported balance");
 +                                    return;
 +                                }
-+                                stance.limit(&mut step.targets, walking);
++                                stance.limit(&mut step.targets, &input.positions, walking);
 +                            }
                              step.targets
                          },

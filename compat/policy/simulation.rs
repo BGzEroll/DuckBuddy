@@ -79,7 +79,11 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
             )
         };
         if (u.balance || u.steps) && label != "homing" {
-            stance.limit(&mut target, u.steps && matches!(label, "walk" | "settle"));
+            stance.limit(
+                &mut target,
+                &positions,
+                u.steps && matches!(label, "walk" | "settle"),
+            );
         }
         target[9] = 0.;
         safety.observe(&sensors, PERIOD);
