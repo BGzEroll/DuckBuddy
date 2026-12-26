@@ -2,7 +2,7 @@
 
 [当前硬件](../../docs/ORANGEPI.md) · [测量](../../docs/measurements/direct/README.md) · [Rust 适配](gateway.rs) · [关节映射](mapping.toml)
 
-独立 policy-shadow 使用 [直连 hardware 和独立 I/O 线程](bridge.cpp)，不能启用写入。Rust 保留 GatewayIo 作为上层类型名，旧记录默认 direct=false。直连快照从原始角速度扣除板载零偏，再做机身旋转。只有[整机实验入口](../walk/README.md)使用显式控制模式。
+独立 policy-shadow 使用 [直连 hardware 和独立 I/O 线程](bridge.cpp)，不能启用写入。Rust 保留 GatewayIo 作为上层类型名，旧记录默认 direct=false。直连数据只扣除同一帧 SFLP 提供的陀螺零偏，再转到机身坐标。r16 由板载四元数投影重力。运行不需要手动采集 IMU 数据，不加载六面拟合或历史偏移。只有[整机实验入口](../walk/README.md)使用显式控制模式。
 
 ## 从源码构建
 

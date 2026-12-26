@@ -303,11 +303,23 @@ fn direct_gyro_bias_before_mount_and_fault_status() {
     s.bias = [0.01, -0.02, 0.015];
     s.granted += 4_000;
     io.accept(s).unwrap();
-    let gyro = io.read().unwrap().imu.gyro;
-    for (v, expected) in gyro.into_iter().zip([0., 0., -0.015]) {
+    let imu = io.read().unwrap().imu;
+    for (v, expected) in imu.gyro.into_iter().zip([0., 0., -0.015]) {
         assert!((v - expected).abs() < 1e-6);
     }
-    let mut bad = synthetic(2, &io.config);
+    let mut next = synthetic(2, &io.config);
+    next.direct = true;
+    next.granted += 4_000;
+    next.accel = [0.6, 0.8, -3.5];
+    next.bias = [0.0, -0.01, 0.02];
+    io.accept(next).unwrap();
+    let updated = io.read().unwrap().imu;
+    assert_eq!(updated.quat, imu.quat);
+    assert_eq!(updated.gravity, imu.gravity);
+    for (v, expected) in updated.gyro.into_iter().zip([-0.01, 0.01, -0.01]) {
+        assert!((v - expected).abs() < 1e-6);
+    }
+    let mut bad = synthetic(3, &io.config);
     bad.status[14] = 8;
     assert!(io.accept(bad).is_err());
 }
