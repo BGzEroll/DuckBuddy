@@ -38,6 +38,8 @@ struct Input {
     #[serde(default)]
     rejoin: bool,
     #[serde(default)]
+    park: bool,
+    #[serde(default)]
     hold: bool,
 }
 
@@ -88,6 +90,9 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
             }
             brace = positions;
             resume_tick = tick as u32;
+        }
+        if u.park && !action.parking() {
+            action.lower(previous, travel::park_pose());
         }
         if tick == 0 && u.staged {
             action.start();
@@ -165,7 +170,7 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
         writeln!(
             out,
             "{}",
-            json!({"goal":by_id,"desired":desired,"limited":limited,"policy":label,"action":action.progress,
+            json!({"goal":by_id,"desired":desired,"limited":limited,"policy":label,"action":action.progress,"head_low":travel::head_low(positions, u.gravity, u.gyro, sensors.velocities),
              "kp":c.position_kp.map(|v|kp_for_gain(gain,v))})
         )?;
     }

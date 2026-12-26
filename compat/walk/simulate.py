@@ -96,6 +96,7 @@ def run(
     speed_lag=0,
     sit_neck=0.0,
     landing=False,
+    park=False,
     rise_neck=None,
     staged=None,
     rise_from=None,
@@ -260,7 +261,9 @@ def run(
                     "vy": cmd[1],
                     "yaw": cmd[2],
                     "hold": hold,
-                    "sit_toggle": sit and tick - ramp in (100, rise_tick),
+                    "sit_toggle": sit
+                    and (tick - ramp == 100 or (not park and tick - ramp == rise_tick)),
+                    "park": park and sit and tick - ramp == rise_tick,
                 }
                 if rise_from:
                     inputs.update(
@@ -309,6 +312,7 @@ def run(
                         ),
                         pitch=np.degrees(np.arcsin(gravity[0])),
                         roll=np.degrees(np.arctan2(-gravity[1], -gravity[2])),
+                        head_low=feedback["head_low"],
                         flight_ms=0.0,
                         load_n=np.zeros(4),
                         airborne_ms=0.0,
@@ -410,6 +414,11 @@ if __name__ == "__main__":
     p.add_argument("--speed-lag", type=int, default=0, help="额外速度寄存器延迟拍数")
     p.add_argument(
         "--landing", action="store_true", help="与 --sit 一起复用实机下坐头颈时序"
+    )
+    p.add_argument(
+        "--park",
+        action="store_true",
+        help="与 --sit 一起在坐稳后带力低头，仿真保持供力",
     )
     p.add_argument("--sit-neck", type=float, default=0.0)
     p.add_argument("--rise-neck", type=float)

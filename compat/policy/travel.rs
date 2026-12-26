@@ -24,6 +24,49 @@ pub fn brace_pose() -> [f64; 15] {
     .map(f64::to_radians)
 }
 
+// With the toes folded back, straight interpolation sweeps the foot shell
+// through the hip yoke. Open the ankle before closing the knee. Keep both
+// endpoints and the existing pickup duration, including for a sagging neck.
+pub fn pickup(from: [f64; 15], to: [f64; 15], t: f64) -> [f64; 15] {
+    let mut q = std::array::from_fn(|j| from[j] + (to[j] - from[j]) * t);
+    for (knee, sign) in [(3, 1.), (13, -1.)] {
+        let ankle = knee + 1;
+        if sign * from[ankle] < 0. && sign * (to[knee] - from[knee]) > 0. {
+            q[knee] = from[knee] + (to[knee] - from[knee]) * t * t;
+            q[ankle] = from[ankle] + (to[ankle] - from[ankle]) * t * (2. - t);
+        }
+    }
+    q
+}
+
+// Lower the head while both legs still support the trunk. From the
+// seated M6 contact sweep, with this build's rear converter and battery.
+pub fn park_pose() -> [f64; 15] {
+    [
+        0., 7., -22., 66., 7., -54., 40., 0., 0., 0., 0., -7., 22., -66., -7.,
+    ]
+    .map(f64::to_radians)
+}
+
+pub fn head_low(
+    positions: [f64; 15],
+    gravity: [f64; 3],
+    gyro: [f64; 3],
+    velocities: [f64; 15],
+) -> bool {
+    // Low releases measured on this unit: -1.3° trunk / -59.7° neck
+    // and +9° / -58°. Include half a degree for the resting IMU variation.
+    // A folded neck on a rear-leaning trunk can still be high.
+    let q = positions.map(f64::to_degrees);
+    let pitch = gravity[0].clamp(-1., 1.).asin().to_degrees();
+    pitch - q[5] >= 57.5
+        && (14. ..=60.).contains(&q[6])
+        && gravity[2] < -0.60
+        && q[3] - q[13] > 110.
+        && gyro.iter().map(|w| w * w).sum::<f64>() < 0.15 * 0.15
+        && velocities[5..9].iter().all(|v| v.abs() < 0.15)
+}
+
 pub fn constrain(target: [f64; 15]) -> [f64; 15] {
     let mut q = target.map(f64::to_degrees);
     // The stand-up network splits the legs fore/aft to roll off a side.
@@ -115,6 +158,51 @@ pub fn transition(target: [f64; 15], measured: [f64; 15], previous: [f64; 15]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn park_and_pickup() {
+        let mut from = brace_pose();
+        from[3] = 50_f64.to_radians();
+        from[4] = (-37_f64).to_radians();
+        let to = brace_pose();
+        assert_eq!(pickup(from, to, 0.), from);
+        assert!(
+            pickup(from, to, 1.)
+                .iter()
+                .zip(to)
+                .all(|(a, b)| (a - b).abs() < 1e-12)
+        );
+        let mid = pickup(from, to, 0.5);
+        assert!(mid[4] > (from[4] + to[4]) * 0.5);
+        assert!(mid[3] < (from[3] + to[3]) * 0.5);
+        let park = park_pose();
+        for (a, b) in constrain(park).iter().zip(park) {
+            assert!((a - b).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn support_uses_world_pitch_and_motion() {
+        let mut q = brace_pose();
+        let level = [0., 0., -1.];
+        let still = [0.; 15];
+        assert!(!head_low(q, level, [0.; 3], still));
+        q[5] = (-59.7_f64).to_radians();
+        q[6] = 42.1_f64.to_radians();
+        assert!(head_low(q, [-0.023, 0., -0.999], [0.; 3], still));
+        let mut moving = still;
+        moving[5] = 0.6;
+        assert!(!head_low(q, level, [0.; 3], moving));
+        q[5] = (-58.4_f64).to_radians();
+        q[6] = 46.8_f64.to_radians();
+        let up = [0.16, 0., -0.987];
+        assert!(head_low(q, up, [0.; 3], still));
+        assert!(!head_low(q, [-0.4, 0., -0.91], [0.; 3], still));
+        assert!(!head_low(q, up, [0., 1., 0.], still));
+        q[5] = (-21.7_f64).to_radians();
+        q[6] = 15.5_f64.to_radians();
+        assert!(head_low(q, [0.725, 0., -0.689], [0.; 3], still));
+    }
+
     #[test]
     fn zero_home_and_leg_mirror() {
         for q in [[0.; 15], duck_control::DEFAULT_POSITION] {

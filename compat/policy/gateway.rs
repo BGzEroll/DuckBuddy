@@ -527,7 +527,7 @@ impl RobotIo for GatewayIo {
                 self.brace = None;
                 bounded
             } else {
-                from_fn(|j| from[j] + (bounded[j] - from[j]) * progress)
+                travel::pickup(from, bounded, progress)
             }
         } else {
             bounded

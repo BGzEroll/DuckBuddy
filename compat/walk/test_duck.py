@@ -173,6 +173,48 @@ class Commands(unittest.TestCase):
         with patch.object(duck.subprocess, "check_output", return_value="tmpfs\n"):
             duck.walk.require_ram(Path.cwd())
 
+    def test_deep_waits_for_a_measured_low_head(self):
+        self.stop.return_value = pose("sit")
+        self.final = pose("sit", phase="resting", rest={"deep": True}, torque_ids=[])
+
+        def advance(test, label, **_):
+            if label == "坐稳":
+                return self.stop.return_value
+            if label.startswith("带力低头"):
+                self.command.assert_not_called()
+                self.rpc.assert_called_once_with("gateway.park")
+                pending = pose(
+                    "sit", action={"phase": "park", "fraction": 1.0}, head_low=False
+                )
+                self.assertFalse(test(pending))
+                pending["head_low"] = True
+                self.assertTrue(test(pending))
+            return self.final
+
+        self.wait.side_effect = advance
+        duck.rest(True)
+        self.command.assert_called_once_with("rest", on=True, deep=True)
+
+    def test_relax_will_not_drop_a_high_head(self):
+        self.status.return_value = pose("stand", head_low=False)
+        with patch.object(duck.walk, "stop"), self.assertRaises(RuntimeError):
+            duck.run(duck.argparse.Namespace(action="relax"))
+        self.command.assert_not_called()
+
+    def test_update_validates_client_before_replacement(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "stage").mkdir()
+            (folder / "stage/duck").write_text("broken python(")
+            (folder / "stage/walk.py").write_text("valid = True")
+            (folder / "walk.py").write_text("old = True")
+            with patch.object(duck, "root", folder), self.assertRaises(SyntaxError):
+                duck.update_client()
+            self.assertEqual((folder / "walk.py").read_text(), "old = True")
+            self.command.assert_not_called()
+
     def test_rest_masks(self):
         for deep, n in [(True, 0), (False, 4)]:
             self.final = pose(

@@ -258,12 +258,14 @@ impl Rise {
 #[derive(Default)]
 pub struct Action {
     rise: Option<Rise>,
+    park: Option<([f64; 15], [f64; 15], u32)>,
     held: Option<[f64; 15]>,
     pub progress: Option<Progress>,
 }
 
 impl Action {
     pub fn start(&mut self) {
+        self.park = None;
         self.rise = Some(Rise::default());
     }
 
@@ -284,6 +286,13 @@ impl Action {
         Some(seated)
     }
 
+    pub fn lower(&mut self, from: [f64; 15], to: [f64; 15]) {
+        self.park.get_or_insert((from, to, 0));
+    }
+    pub fn parking(&self) -> bool {
+        self.park.is_some()
+    }
+
     pub fn paused(&self) -> bool {
         self.held.is_some()
     }
@@ -300,7 +309,14 @@ impl Action {
             return Some((q, "paused", false));
         }
         let mut result = None;
-        let mut progress = if let Some(plan) = self.rise.as_mut() {
+        let mut progress = if let Some((from, to, tick)) = &mut self.park {
+            let phase = f64::from(*tick) / 150.;
+            let mix = smooth(phase);
+            *tick = (*tick + 1).min(150);
+            let q = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * mix);
+            result = Some((q, "sit", false));
+            Progress::running("park", phase)
+        } else if let Some(plan) = self.rise.as_mut() {
             let step = plan.target(s);
             let p = plan.progress;
             if step.2 {
@@ -320,6 +336,7 @@ impl Action {
         };
         if abort || progress.idle_ticks >= 50 {
             self.held = Some(s.positions);
+            self.park = None;
             self.rise = None;
             progress.stopped = Some(if abort { "abort" } else { "stalled" });
             result = Some((s.positions, "paused", false));

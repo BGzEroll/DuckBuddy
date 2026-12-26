@@ -45,7 +45,19 @@ def status():
     rest = f.get("rest") or {}
     o = g["outputs"]
     mask = o["mask"] if o else 0
+    frame = g.get("frame") or {}
+    tracking = None
+    if frame.get("tracking"):
+        counts, index = frame["tracking"]
+        tracking = {
+            "axis": meta["ids"][index],
+            "error_deg": counts * 180 / 2048,
+            "seq": frame["seq"],
+        }
     f.update(
+        tracking=tracking,
+        controller_pid=g.get("pid"),
+        head_low=g.get("head_low", False),
         bracing=g.get("bracing", False),
         enabled=g["powered"],
         torque_ids=[v for i, v in enumerate(meta["ids"]) if mask & (1 << i)],
@@ -59,7 +71,7 @@ def status():
         rest=rest,
         output=o,
         trace=g["frame"],
-        action=(g["frame"] or {}).get("action"),
+        action=frame.get("action"),
         health=h,
         feedback_ms=g["feedback_age_ms"],
         phase=rest.get("phase") or f["policy"],
@@ -93,6 +105,10 @@ def wait(test, label, duration=12, stable=0, allow_paused=False):
     while True:
         s = status()
         now = time.monotonic()
+        if not allow_paused and s["policy"] == "limp_fall":
+            raise RuntimeError(
+                f"{label} 检测到跌倒，已停止动作。先支撑，再卸力。{brief(s)}"
+            )
         if not allow_paused and s["policy"] == "paused":
             raise RuntimeError(f"{label} 已中断，保持扭矩，{brief(s)}")
         if test(s):
@@ -146,6 +162,8 @@ def seat_head(on, *, lowering=False, landed=False):
 def brace():
     s = status()
     if not s["enabled"]:
+        if s["pitch"] > 40 and s["joints"][2] < math.radians(-80):
+            raise RuntimeError("机身前伏，头壳承重，不能直接拉回坐姿")
         seat_head(True)
         walk.rpc("gateway.brace")
     s = wait(
@@ -160,6 +178,8 @@ def brace():
 
 def stand(staged=True):
     s = status()
+    if (s.get("action") or {}).get("phase") == "park" and not s["rest"]:
+        s = rest(True)
     if staged and s["rest"]:
         # The stock wake automatically launches SitStand rise. Reuse the
         # measured-pose pickup instead, without restarting the controller.
@@ -234,7 +254,7 @@ def sit():
         ):
             return brace()
         raise RuntimeError("当前卸力姿态无法直接坐下，先核实支撑及倒地姿态")
-    if s["rest"]:
+    if s["rest"] or (s.get("action") or {}).get("phase") == "park":
         return s
 
     def landed(f):
@@ -270,8 +290,20 @@ def rest(deep):
     s = sit()
     if not s["enabled"]:
         return s
-    if not s["rest"] or (deep and not s["rest"].get("deep")):
+    if not s["rest"]:
+        walk.rpc("gateway.park")
+        wait(
+            lambda f: (
+                f["head_low"]
+                and (f.get("action") or {}).get("phase") == "park"
+                and f["action"]["fraction"] == 1.0
+            ),
+            "带力低头，未释放扭矩",
+        )
         command("rest", on=True, deep=deep)
+    elif deep and not s["rest"].get("deep"):
+        wait(lambda f: f["head_low"], "低位停稳")
+        command("rest", on=True, deep=True)
     return wait(
         lambda f: (
             f["phase"] == "resting"
@@ -342,10 +374,34 @@ def shutdown():
     return dict(s, phase="shutdown")
 
 
+def update_client():
+    """Replace the next CLI invocation without touching the running controller."""
+    folder = root / "stage"
+    files = [folder / "walk.py", folder / "duck"]
+    for path in files:
+        compile(path.read_bytes(), str(path), "exec")
+    subprocess.run(
+        [sys.executable, "-B", folder / "duck", "--help"],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    files[1].chmod(0o755)
+    for path in files:
+        os.replace(path, root / path.name)
+    # Query through the new client, not the modules already imported here.
+    return json.loads(
+        subprocess.check_output(
+            [sys.executable, "-B", root / "duck", "status", "--json"], text=True
+        )
+    )
+
+
 def deploy(path, resume):
     binary = root / "robotd"
     if path:
         staged = root / "robotd.new"
+        if binary.is_file() and path.read_bytes() == binary.read_bytes():
+            raise RuntimeError("核心未变化，跳过换版。仅改上层请用 update")
         shutil.copyfile(path, staged)
         staged.chmod(0o755)
         with staged.open("rb") as f:
@@ -383,6 +439,11 @@ def run(a):
         )
     if action == "relax":
         walk.stop()
+        s = status()
+        if s["torque_ids"] and not s["head_low"]:
+            if s["policy"] != "sit" and not s["rest"]:
+                raise RuntimeError("头部仍悬空，请先坐稳并带力低头")
+            rest(True)
         command("relax")
         return wait(
             lambda s: not s["enabled"] and not s["torque_ids"],
@@ -503,6 +564,8 @@ def run(a):
                 round(math.degrees(x), 1) for x in s["joints"][5:9]
             ]
             return s
+        if action == "update":
+            return update_client()
         if action == "shutdown":
             return shutdown()
         if action in ("restart", "deploy"):
@@ -521,6 +584,8 @@ def brief(f):
             prefix += f"等待 {reason} 差 {progress['gap']:.1f}{unit_name} 未改善 {progress['idle_ticks']} 拍 "
         if progress["stopped"]:
             prefix += f"{progress['stopped']} 保持实测姿态 "
+    if t := f.get("tracking"):
+        prefix += f"最大跟踪差 ID {t['axis']} {t['error_deg']:.1f}° "
     if "motion" in f:
         m = f["motion"]
         prefix += f"行走采样 {m['walk_samples']} 帧，腿部最大变化 {math.degrees(m['leg_change_rad']):.1f}°，位移需看画面 "
@@ -540,7 +605,11 @@ def brief(f):
 def depth():
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(2)
-        client.connect("/tmp/tofd.sock")
+        client.connect(
+            str(root / "tofd.sock")
+            if (root / "tofd.sock").is_socket()
+            else "/tmp/tofd.sock"
+        )
         client.sendall(b'{"jsonrpc":"2.0","id":1,"method":"tof.stream","params":{}}\n')
         f = client.makefile()
         stream = json.loads(f.readline())["result"]
@@ -615,6 +684,7 @@ def main():
         "depth",
         "restart",
         "deploy",
+        "update",
         "shutdown",
     ]:
         c = commands.add_parser(name)
@@ -650,7 +720,7 @@ def main():
         if a.action in ("capture", "camera"):
             if str(a.out) != "-":
                 walk.require_ram(a.out.resolve().parent)
-        elif a.action in ("start", "restart", "deploy"):
+        elif a.action in ("start", "restart", "deploy", "update"):
             walk.require_ram(root)
         if a.action == "depth":
             print(json.dumps(depth()))

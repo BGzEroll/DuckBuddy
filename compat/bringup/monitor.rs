@@ -29,6 +29,7 @@ pub struct Monitor {
     powered: AtomicBool,
     pub hold_requested: AtomicU64,
     pub bracing: AtomicBool,
+    head_low_ticks: AtomicU64,
     pub action_request: ArcSwapOption<String>,
     record_until: AtomicU64,
     pub locked: AtomicU64,
@@ -64,6 +65,7 @@ impl Monitor {
                     powered: false.into(),
                     hold_requested: 0.into(),
                     bracing: false.into(),
+                    head_low_ticks: 0.into(),
                     action_request: ArcSwapOption::empty(),
                     record_until: 0.into(),
                     locked: 0.into(),
@@ -75,6 +77,12 @@ impl Monitor {
                 .is_ok()
         );
     }
+    fn head_low(&self) -> bool {
+        self.head_low_ticks.load(Ordering::Acquire) >= 15
+    }
+    pub fn last_target(&self) -> Option<[f64; 15]> {
+        self.outputs.load().as_ref().map(|o| o.bounded)
+    }
     pub fn rpc(&self, request: &proto::Request) -> Option<proto::Response> {
         let id = request.id.clone();
         let err = |message: &str| {
@@ -83,6 +91,21 @@ impl Monitor {
                 proto::Error::new(proto::code::INVALID_REQUEST, message),
             ))
         };
+        let head_low = self.head_low();
+        let powered = self.powered.load(Ordering::Acquire);
+        let params = request.params.as_ref();
+        let rest = request.method == "robot.rest" && params.is_some_and(|p| p["on"] == true);
+        if self.live.is_some()
+            && powered
+            && !head_low
+            && (request.method == "robot.relax"
+                || rest
+                || (request.method == "robot.do"
+                    && params.is_some_and(|p| p["skill"] == "rest_toggle")))
+            && self.outputs.load().as_ref().is_none_or(|o| o.mask != 0)
+        {
+            return err("head still raised or moving; use duck rest to lower first");
+        }
         match request.method.as_str() {
             "robot.health"
             | "robot.subscribe"
@@ -104,7 +127,9 @@ impl Monitor {
                 self.hold_requested.store(kind, Ordering::Release);
                 Some(proto::Response::ok(id, &json!({"accepted":true})))
             }
-            "gateway.staged" | "gateway.abort" | "gateway.rejoin" if self.live.is_some() => {
+            "gateway.staged" | "gateway.abort" | "gateway.rejoin" | "gateway.park"
+                if self.live.is_some() =>
+            {
                 // Abort supersedes a queued start/rejoin, never the reverse.
                 let pending = Some(Arc::new(request.method.clone()));
                 if request.method == "gateway.abort" {
@@ -148,7 +173,7 @@ impl Monitor {
                     .map(|t| now().saturating_sub(t) / 1000);
                 Some(proto::Response::ok(
                     id,
-                    &json!({"backend":if self.live.is_some(){"direct-live"}else if self.replay.is_some(){"recording-replay"}else{"gateway-read-only"},"shadow":self.shadow,
+                    &json!({"head_low":head_low,"pid":std::process::id(),"backend":if self.live.is_some(){"direct-live"}else if self.replay.is_some(){"recording-replay"}else{"gateway-read-only"},"shadow":self.shadow,
                     "feedback_age_ms":feedback_age,"powered":self.powered.load(Ordering::Relaxed),
                     "recording":self.record_until.load(Ordering::Acquire)!=0,"bracing":self.bracing.load(Ordering::Acquire),"motion_allowed":self.live.is_some(),"six_face":self.six_face,"writes_blocked":self.locked.load(Ordering::Relaxed),
                     "startup":self.info.get(),"outputs":self.outputs.load().as_deref(),"age_us":age,"frame":last.as_deref()}),
@@ -358,6 +383,14 @@ impl RobotIo for Reader {
             .unwrap()
             .sample
             .store(Some(Arc::new(self.io.sample.unwrap())));
+        if live() {
+            let m = SESSION.get().unwrap();
+            if gateway::travel::head_low(s.positions, s.imu.gravity, s.imu.gyro, s.velocities) {
+                m.head_low_ticks.fetch_add(1, Ordering::Release);
+            } else {
+                m.head_low_ticks.store(0, Ordering::Release);
+            }
+        }
         self.good = true;
         Ok(s)
     }
@@ -394,6 +427,20 @@ impl RobotIo for Reader {
             .inspect_err(|_| SESSION.get().unwrap().failed.store(true, Ordering::Relaxed))
     }
     fn set_limp(&mut self, l: [bool; 15]) -> IoResult<()> {
+        // The rest machine can wait for stillness after the RPC. Recheck
+        // the actual neck release here, at the mask transition.
+        let m = SESSION.get().unwrap();
+        if l[5]
+            && !m.head_low()
+            && m.outputs
+                .load()
+                .as_ref()
+                .is_some_and(|o| o.mask & (1 << 5) != 0)
+        {
+            return Err(IoError::Bus(
+                "head moved during rest; keeping torque".into(),
+            ));
+        }
         self.io
             .set_limp(l)
             .inspect_err(|_| SESSION.get().unwrap().failed.store(true, Ordering::Relaxed))
@@ -472,17 +519,21 @@ impl Trace {
         };
         let s = m.sample.load_full().unwrap();
         let end = now();
+        // Align the sent setpoint with the encoder read from this cycle.
+        let mut tracking = None;
         for j in 0..15 {
             if o.mask & (1 << j) == 0 {
                 continue;
             }
+            let gap = i32::from(o.sent[j]).abs_diff(i32::from(s.pos[j]));
+            tracking = tracking.max(Some((gap, j)));
             let delta = (o.safe[j] - o.bounded[j]).abs();
             self.clipped[j] += u64::from(delta > 1e-8);
             self.peak[j] = self.peak[j].max(delta);
             self.upstream_clipped[j] += u64::from((targets[j] - o.safe[j]).abs() > 1e-8);
         }
         m.last.store(Some(Arc::new(
-            json!({"seq":s.seq,"end_ns":end,"policy":policy,"action":action,
+            json!({"seq":s.seq,"end_ns":end,"policy":policy,"action":action,"tracking":tracking,
             "raw":raw,"author":targets,"clipped":self.clipped,"peak_rad":self.peak,
             "r16_clipped":self.upstream_clipped,"elapsed_us":(end-s.start_ns)/1000}),
         )));
@@ -515,7 +566,7 @@ impl Trace {
             "corrected_accel":gateway::tilt::corrected_accel(s.accel),
             "start":s.start_ns,"servo":s.servo_done_ns,"imu":s.finish_ns,
             "age_us":s.published.map(|v|s.granted.wrapping_sub(v)), "stage":stage,
-            "write":write,"end":end,"policy":policy,"action":action,"raw":raw,"author":targets,"output":&*o,"pos":s.pos,"current":s.current,"target":s.target})
+            "write":write,"end":end,"policy":policy,"action":action,"tracking":tracking,"raw":raw,"author":targets,"output":&*o,"pos":s.pos,"current":s.current,"target":s.target})
         );
         if let Err(e) = result {
             self.log = None;
