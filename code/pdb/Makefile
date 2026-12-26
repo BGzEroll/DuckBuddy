@@ -35,7 +35,11 @@ $(INCLUDE)/%:
 swd-factory swd-rescue: build/factory.bin
 	python3 ../maintenance/image.py build --verify
 	openocd -f interface/cmsis-dap.cfg -f target/stm32g0x.cfg \
-	    -c "adapter speed 1000; init; if {[mrh 0x1fff75e0] != 64 || ([mrw 0x40015800] & 0xfff) != 0x466} {error target}; reset halt; flash write_image erase build/factory.bin 0x08000000 bin; verify_image build/factory.bin 0x08000000 bin; reset run; shutdown"
+	    -c "tcl_port disabled; telnet_port disabled; gdb_port disabled; adapter speed 2000; init; if {[mrh 0x1fff75e0] != 64 || ([mrw 0x40015800] & 0xfff) != 0x466} {error target}; reset halt; flash probe 0; dump_image build/readback.bin 0x08000000 65536; shutdown"
+
+	python3 ../maintenance/factory.py build >build/program.cfg
+	openocd -f interface/cmsis-dap.cfg -f target/stm32g0x.cfg \
+	    -c "tcl_port disabled; telnet_port disabled; gdb_port disabled; adapter speed 2000; init; if {[mrh 0x1fff75e0] != 64 || ([mrw 0x40015800] & 0xfff) != 0x466} {error target}; reset halt; flash probe 0; source build/program.cfg; reset run; shutdown"
 
 clean:
 	test ! -d build || rm -r build

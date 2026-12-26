@@ -120,6 +120,7 @@ class Fleet:
                         for x in self.history), 'baud write already attempted, reconcile')
         def put(rate, reg, val):
             self.access(rate, target, reg, val, write=True, absent=(reg == 6 or r[8] == 0))
+        require(self.read(0, target) == r, "target precheck")
         put(0, 55, 0)
         require(self.read(0, target, 0) == r[:-1]+b'\0', 'unlock')
         put(0, 6, 1)

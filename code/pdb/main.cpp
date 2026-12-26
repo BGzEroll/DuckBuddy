@@ -15,6 +15,7 @@ void fault() {
     __WFI();
 }
 void serial();
+void idle();
 void wake() {}
 __attribute__((section(".vectors"), used))
 const Handler vectors[48] = {reinterpret_cast<Handler>(&_stack),
@@ -49,7 +50,7 @@ const Handler vectors[48] = {reinterpret_cast<Handler>(&_stack),
                              nullptr,
                              nullptr,
                              imu::timer_irq,
-                             nullptr,
+                             idle,
                              nullptr,
                              nullptr,
                              nullptr,
@@ -82,10 +83,15 @@ void serial() {
       if (echo >= length || tx[echo] != b)
         invalid = true;
       ++echo;
-    } else if (used == sizeof rx || ready)
-      invalid = true;
-    else
-      rx[used++] = b;
+    } else {
+      if (used == sizeof rx || ready)
+        invalid = true;
+      else
+        rx[used++] = b;
+      TIM3->CNT = 0;
+      TIM3->SR = 0;
+      TIM3->CR1 = TIM_CR1_OPM | TIM_CR1_CEN;
+    }
   }
   if (length && flags & USART_ISR_TC) {
     USART2->CR1 &= ~USART_CR1_TCIE;
@@ -102,8 +108,10 @@ void serial() {
     invalid = false;
     enter = false;
   }
-  if (flags & USART_ISR_RTOF) {
-    USART2->ICR = USART_ICR_RTOCF;
+}
+void idle() {
+  if (TIM3->SR & TIM_SR_UIF) {
+    TIM3->SR = 0;
     if (!length && !ready) {
       if (!invalid && used >= 12 && (rx[0] == 0 || rx[0] == 128) &&
           rx[1] == 0xd5)
@@ -231,10 +239,16 @@ void reset() {
   DMA1_Channel4->CPAR = uint32_t(&USART2->TDR);
   DMA1_Channel4->CMAR = uint32_t(tx);
   USART2->CR3 |= USART_CR3_DMAT;
-  USART2->RTOR = 32;
-  USART2->CR2 = USART_CR2_RTOEN;
-  USART2->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_UE |
-                USART_CR1_RXNEIE_RXFNEIE | USART_CR1_RTOIE;
+  // USART2 on this G031 reads RTOEN/RTOR back as zero.
+  RCC->APBENR1 |= RCC_APBENR1_TIM3EN;
+  TIM3->PSC = 63;
+  TIM3->ARR = 63;
+  TIM3->EGR = TIM_EGR_UG;
+  TIM3->SR = 0;
+  TIM3->DIER = TIM_DIER_UIE;
+  NVIC_EnableIRQ(TIM3_IRQn);
+  USART2->CR1 =
+      USART_CR1_TE | USART_CR1_RE | USART_CR1_UE | USART_CR1_RXNEIE_RXFNEIE;
   NVIC_EnableIRQ(USART2_IRQn);
   while (TIM2->CNT < 3200000)
     if (ready)
