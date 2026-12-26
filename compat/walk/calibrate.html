@@ -1,73 +1,122 @@
 <!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DuckBuddy 手动标定</title>
 <style>
-body{background:#111923;color:#edf4fb;max-width:700px;margin:20px auto;padding:0 16px;font:16px/1.55 system-ui}
-header,section{display:flex;justify-content:space-between;gap:8px;align-items:center}
+*{box-sizing:border-box}
+body{background:#101822;color:#edf4fb;max-width:730px;margin:20px auto;padding:0 16px;font:16px/1.55 system-ui}
+header,section,nav{display:flex;justify-content:space-between;gap:8px;align-items:center}
+nav{margin:18px 0 10px}
+nav button{flex:1;font-size:14px;padding:10px 0}
 select,button{font:inherit;color:inherit;background:#223246;border:0;border-radius:9px;padding:12px}
-button{cursor:pointer}button:disabled{opacity:.45}
-select{flex:1;min-width:0}b{color:#76ddbc}h2{margin:16px 0 5px}
-figure{margin:0;text-align:center;width:49%}img{border-radius:10px;width:100%;display:block}
+button{cursor:pointer}button:disabled{opacity:.45;cursor:default}
+button[aria-current=true]{background:#284d53;color:#8ef2cb}
+select{flex:1;min-width:0}b{color:#76ddbc}h2{margin:14px 0 5px;font-size:21px}
+figure{margin:8px 0 0;text-align:center;width:49%;color:#b5c5d4;font-size:14px}img{border-radius:10px;width:100%;display:block;margin-bottom:4px}
 #mark{background:#ffcb52;color:#1c2732;font-weight:700;flex:1}
-#result{color:#ffc761;min-height:1.6em}small{color:#aec1d4}
+#result{color:#ffc761;min-height:1.6em;margin:10px 0}small,#progress{font-size:14px;color:#aec1d4}
+#grid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:14px 0}
+#grid div{text-align:center;background:#192839;border-radius:8px;padding:6px 0}
+#grid small{display:block;font-size:12px}
+[hidden]{display:none!important}
 </style>
-<header><strong>DuckBuddy · 手动标定</strong><b>全程卸力只读</b></header>
-<p><small>扶稳机身，左右以鸭子自身为准。避开夹点和线束，遇阻即停。只记录舒适行程，勿推到硬限位。</small></p>
-<section><select id="joint"></select><button id="next">下一项 →</button></section>
+<header><strong>DuckBuddy · 手动标定</strong><b>卸力只读</b></header>
+<nav><button>1 零位架</button><button>2 方向</button><button>3 行程</button><button>4 姿态</button></nav>
+<p id="progress"></p>
+<section id="picker"><select id="joint" aria-label="选择关节或姿态"></select><button id="next">下一项 →</button></section>
 <h2 id="title"></h2><div id="prompt"></div>
-<section id="views"><figure><img id="zero">机械零位</figure><figure><img id="plus">正向示意 +18°</figure></section>
-<p id="result" role="status"></p>
+<div id="grid"></div>
+<section id="views"><figure><img id="zero" alt="原作者机械零位">零位参考</figure><figure><img id="plus" alt="原作者正方向">正方向示意，无需摆到图中角度</figure></section>
+<div id="result" role="status"></div>
 <section><button id="redo">重测</button><button id="mark">记录</button></section>
-<p><small id="progress"></small></p>
+<p><small id="note"></small></p>
 <script>
 const el=id=>document.getElementById(id)
-let list,j,step,busy=false
-function refresh(){
-  const done=Object.keys(list.done).length
-  el('progress').textContent='已记录 '+done+' / 21 · 仅保存测量数据，未应用标定。完成后请回到会话告知。'
-  list.names.forEach((name,i)=>el('joint').options[i].text=(list.done[i]?'✓ ':'')+(i+1)+' · '+name)
+const tabs=[...document.querySelectorAll('nav button')]
+let data,mode=0,j=0,step=0,busy=false
+const done=(m,i)=>m===2?data.done[i]?.span:data.done[i]
+const items=m=>data.names.map((_,i)=>i).filter(i=>m===3?i>=15:i<15)
+function select(m,i){
+  mode=m
+  j=i??items(m).find(k=>!done(m,k))??items(m)[0]
+  step=0
+  el('result').textContent=''
+  render()
 }
-function show(){
-  const imu=j>=15
-  el('views').style.display=imu||j===9?'none':'flex'
-  if(!imu && j!==9){
+function render(){
+  const jig=data.jig, r=data.done[j], rack=mode===0, direction=mode===1, range=mode===2, imu=mode===3
+  const complete=!!done(mode,j)&&step===0
+  tabs.forEach((b,i)=>{b.disabled=busy||(!jig&&i!==0);b.setAttribute('aria-current',i===mode)})
+  el('picker').hidden=rack
+  el('joint').replaceChildren(...items(mode).map(i=>new Option((done(mode,i)?'✓ ':'')+data.names[i],i)))
+  el('joint').value=j
+  el('joint').disabled=el('next').disabled=busy
+  const count=m=>items(m).filter(i=>done(m,i)).length
+  el('progress').textContent=(jig?'已记零位 15/15':'尚未记录零位')+' · 方向 '+count(1)+'/15 · 行程 '+count(2)+'/15 · 姿态 '+count(3)+'/6'
+  el('grid').hidden=!rack||!jig
+  el('views').hidden=rack||imu||j===9
+  if(!el('views').hidden){
     el('zero').src='/'+j+'-0.jpg'
     el('plus').src='/'+j+'-18.jpg'
   }
-  el('title').textContent=imu?list.names[j]:['① 摆正这一轴','② '+list.moves[j],'③ 向相反方向移动'][step]
-  el('prompt').textContent=imu?(j===15?'机身保持直立静止 5 秒。':'从直立开始，点击后用 1 秒缓慢动作约 15°，保持 2 秒，再缓慢回正。仅转动机身，保持牢靠支撑。'):
-    (step===0?(j===9?'轻轻合上嘴。':'对照左图，只需摆正所选关节。'):'请扶住相邻关节，'+(step===1?'沿提示方向':'越过零位向另一侧')+'移动到无干涉的安全位置。')+'保持静止约 1 秒再点记录。'
-  el('mark').textContent=imu?'开始测量 5 秒':['记录零位','记录正向','记录反向'][step]
+  el('redo').hidden=rack||imu||(!step&&!complete)
+  el('redo').disabled=busy
+  el('mark').disabled=busy||(range&&!r)
+  let title,prompt,label,note='左右按鸭子自身方向。托稳躯干，避开夹点和线束，遇阻即停。'
+  if(rack){
+    title=jig?'全身零位已记录':'把鸭子放入零位架'
+    prompt=jig?'架上读数按舵机 ID 保存。托住躯干取下鸭子，让待测关节活动自如，再进入方向确认。':'确认头、躯干和双脚全部就位，嘴闭合。静止后一次读取 15 台舵机。'
+    if(jig)el('grid').innerHTML=jig.ids.map((id,k)=>'<div><small>ID '+id+'</small>'+jig.pos[k]+'</div>').join('')
+    label=jig?'已取下，开始确认方向':'记录全身零位'
+    note=(jig?'记录时间 '+jig.time.replace('T',' ')+'。':'')+'本页只读，不会写 EEPROM、上力或更新控制配置。'
+  }else if(imu){
+    title=data.names[j];prompt=j===15?'保持机身直立静止 5 秒。':'从直立开始，点击后用 1 秒缓慢动作约 15°，保持 2 秒，再缓慢回正。'
+    label=complete?'重新采集 5 秒':'开始采集 5 秒'
+  }else if(complete){
+    title=data.names[j]+' · '+(direction?'方向已确认':'行程已记录')
+    prompt='ID '+r.id+' · 方向 '+(r.sign>0?'+1':'−1')+' · 架上零位 '+(2048+r.offset)+(r.span?' · 行程 '+r.span.join(' – '):'')+(r.wrap?' · 需要检查跨圈':'')
+    label=items(mode).every(i=>done(mode,i))?(direction?'进入行程确认':'进入姿态采集'):'下一个未完成关节'
+  }else if(direction){
+    title=data.names[j]+' · '+data.moves[j]
+    prompt=step===1?'只动这一轴，按上方方向缓慢移动 5～10°，停稳后点确认。无需反向移动。':'先扶住相邻关节，保持当前姿势，点开始识别。等提示后再移动。无需重新摆零位。'
+    label=step===1?'确认方向':'开始识别'
+  }else{
+    title=data.names[j]+' · '+(step===2?'反向行程':data.moves[j])
+    prompt=!r?'请先完成该关节方向确认。':step===2?'缓慢越过零位，到反向可安全到达的位置，停稳后记录。':'沿上方方向移动到安全位置，停稳后记录。不要硬顶。'+(j===9?'闭嘴端使用架上零位。':'')
+    label=step===2?'记录反向行程':'记录正向行程'
+  }
+  el('title').textContent=title;el('prompt').textContent=prompt
+  el('mark').textContent=label;el('note').textContent=note
 }
-function select(i){
-  step=0;j=i;el('joint').selectedIndex=i
-  const r=list.done[j]
-  el('result').textContent=r?.id?'已记录 ID '+r.id+'，方向 '+r.sign+(r.wrap?'，需检查跨圈':''):r?'姿态已采集':''
-  show()
-}
-el('joint').onchange=()=>select(el('joint').selectedIndex)
-el('next').onclick=()=>select((j+1)%list.names.length)
-el('redo').onclick=()=>select(j)
+tabs.forEach((b,i)=>b.onclick=()=>select(i))
+el('joint').onchange=()=>select(mode,Number(el('joint').value))
+el('next').onclick=()=>{const ids=items(mode);select(mode,ids[(ids.indexOf(j)+1)%ids.length])}
+el('redo').onclick=()=>{step=mode===1?-1:1;el('result').textContent='';render()}
 el('mark').onclick=async()=>{
-  if(busy)return
-  busy=true
-  document.querySelectorAll('button,select').forEach(x=>x.disabled=true)
-  el('result').textContent=j>=15?'采集中，请按提示操作…':'正在读取…'
+  if(busy||!data)return
+  if(mode===0&&data.jig)return select(1)
+  if((mode===1||mode===2)&&!step&&done(mode,j))
+    return select(items(mode).every(i=>done(mode,i))?mode+1:mode)
+  const action=['jig',step===1?'direction':'start',step===2?'negative':'positive','imu'][mode]
+  busy=true;render()
+  el('result').textContent=mode===3?'正在采集，请按提示操作…':'正在读取，请保持静止…'
   try{
-    const r=await (await fetch('/mark',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([j,step])})).json()
+    const r=await (await fetch('/mark',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([j,action])})).json()
     if(r.error)el('result').textContent=r.error
-    else if(r.zero||r.positive){step++;show();el('result').textContent='已记录，请继续'}
+    else if(mode===0){data.jig=r;el('result').textContent='已一次采集 15 台，取下后再测方向。'}
+    else if(r.ready){step=1;el('result').textContent='起点已读取，现在可以移动。'}
     else{
-      list.done[j]=r;refresh()
-      select(j)
-      el('result').textContent+='。完成，请点下一项。'
+      data.done[j]=r
+      step=mode===2&&action==='positive'&&j!==9?2:0
+      el('result').textContent=step?'已记录正向。':mode===3?'已采集，请点下一项。':'已保存。'
     }
   }catch{el('result').textContent='读取失败，请停止操作并告知。'}
-  finally{busy=false;document.querySelectorAll('button,select').forEach(x=>x.disabled=false)}
+  finally{busy=false;render()}
 }
+document.querySelectorAll('button,select').forEach(x=>x.disabled=true)
 fetch('/list').then(r=>r.json()).then(x=>{
-  list=x
-  list.names.forEach(()=>el('joint').add(new Option()))
-  refresh();select(Math.max(0,list.names.findIndex((_,i)=>!list.done[i])))
-})
+  data=x
+  select(Object.keys(x.done).length?1:0)
+}).catch(()=>el('result').textContent='无法读取标定状态，请刷新页面。')
 </script></html>

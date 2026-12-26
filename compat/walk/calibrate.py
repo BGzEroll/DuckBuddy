@@ -4,6 +4,7 @@ import argparse
 import json
 import subprocess
 import sys
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
@@ -55,25 +56,91 @@ def references():
             (folder / f"{i}-{deg}.jpg").write_bytes(data)
 
 
-def measure(j, samples):
-    zero, positive = samples[:2]
-    delta = [b - a for a, b in zip(zero, positive)]
+def measure(start, end, jig):
+    # A loose joint can sag when the robot leaves the jig. Identify the
+    # movement relative to its starting pose, but keep the jig's ID zero.
+    delta = [b - a for a, b in zip(start, end, strict=True)]
     order = sorted(range(15), key=lambda k: abs(delta[k]), reverse=True)
     k = order[0]
+    if abs(delta[k]) > 2048:
+        raise ValueError("读数跨过单圈边界，请停止并检查该轴，不要继续掰")
     if abs(delta[k]) < 45 or abs(delta[k]) < 2 * abs(delta[order[1]]):
         raise ValueError("变化太小或多个关节一起动，请扶住相邻关节再试")
-    sign = 1 if delta[k] > 0 else -1
-    low = samples[-1][k] if j != 9 else zero[k]
-    if j != 9 and (low - zero[k]) * sign > -30:
-        raise ValueError("反向位移不够，请越过零位再记录")
-    span = sorted([low, positive[k]])
     return {
         "id": k + 10,
-        "sign": sign,
-        "offset": zero[k] - 2048,
-        "span": span,
-        "wrap": span[0] < 0 or span[1] > 4095 or span[1] - span[0] > 2048,
+        "sign": 1 if delta[k] > 0 else -1,
+        "offset": jig[k] - 2048,
+        "delta": delta[k],
+        "wrap": min(start[k], end[k]) < 0 or max(start[k], end[k]) > 4095,
     }
+
+
+def stationary():
+    window = sample("j", 6)
+    pos = [round(sum(v) / len(v)) for v in zip(*(s["pos"] for s in window))]
+    if any(abs(x - y) > 5 for s in window for x, y in zip(s["pos"], pos)):
+        raise ValueError("请保持静止再记录")
+    return pos
+
+
+def record_zero():
+    pos = stationary()
+    if not all(0 <= p <= 4095 for p in pos):
+        raise ValueError("架上存在超出单圈的位置，请先检查")
+    jig = {
+        "ids": list(range(10, 25)),
+        "pos": pos,
+        "time": datetime.now().isoformat(timespec="seconds"),
+    }
+    jig_path.write_text(json.dumps(jig, indent=2))
+    pending.clear()
+    return jig
+
+
+def record(j, step):
+    if not jig_path.exists():
+        raise ValueError("请先在架上记录全身零位")
+    key = str(j)
+    if j >= 15:
+        frames = sample("i", 250)
+        (folder / f"imu-{j}.json").write_text(json.dumps(frames))
+        result = {"samples": len(frames)}
+    elif step == "start":
+        pending[j] = stationary()
+        return {"ready": True}
+    elif step == "direction":
+        if j not in pending:
+            raise ValueError("请先点开始识别")
+        result = measure(
+            pending[j], stationary(), json.loads(jig_path.read_text())["pos"]
+        )
+        for i, other in records.items():
+            if other.get("id") == result["id"] and key != i:
+                raise ValueError(
+                    f"ID {result['id']} 已记录在第 {int(i) + 1} 项，请检查关节"
+                )
+        del pending[j]
+    elif step in ("positive", "negative") and key in records:
+        result = records[key].copy()
+        value = stationary()[result["id"] - 10]
+        delta = (value - 2048 - result["offset"]) * result["sign"]
+        if not 0 <= value <= 4095 or abs(delta) > 2048:
+            raise ValueError("超出单圈，请停止并检查，不要继续掰")
+        if (step == "positive" and delta <= 0) or (step == "negative" and delta >= 0):
+            raise ValueError("方向与记录不符，请检查是否已越过机械零位")
+        if step == "positive":
+            result.pop("negative", None)
+            result.pop("span", None)
+        result[step] = value
+        if j == 9:
+            result["negative"] = result["offset"] + 2048
+        if "positive" in result and "negative" in result:
+            result["span"] = sorted([result["positive"], result["negative"]])
+    else:
+        raise ValueError("请先完成方向识别")
+    records[key] = result
+    output.write_text(json.dumps(records, indent=2))
+    return result
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -100,6 +167,9 @@ class Handler(BaseHTTPRequestHandler):
                     "names": [align.JOINT_CN[n] for n in align.JOINT_NAMES] + poses,
                     "moves": moves,
                     "done": records,
+                    "jig": json.loads(jig_path.read_text())
+                    if jig_path.exists()
+                    else None,
                 }
             )
         if self.path in images:
@@ -118,33 +188,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(400)
         j, step = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         try:
-            if j < 15:
-                window = sample("j", 6)
-                pos = [round(sum(v) / len(v)) for v in zip(*(s["pos"] for s in window))]
-                if any(abs(x - y) > 5 for s in window for x, y in zip(s["pos"], pos)):
-                    raise ValueError("请保持静止再记录")
-                if step == 0:
-                    pending[j] = [pos]
-                    return self.reply({"zero": pos})
-                points = pending[j][:step] + [pos]
-                if j != 9 and step == 1:
-                    measure(9, points)
-                    pending[j] = points
-                    return self.reply({"positive": pos})
-                result = measure(j, points)
-                if any(
-                    r.get("id") == result["id"] and int(i) != j
-                    for i, r in records.items()
-                ):
-                    raise ValueError(f"ID {result['id']} 已记录，请检查关节")
-                result["points"] = points
-            else:
-                frames = sample("i", 250)
-                (folder / f"imu-{j}.json").write_text(json.dumps(frames))
-                result = {"samples": len(frames)}
-            records[str(j)] = result
-            output.write_text(json.dumps(records, indent=2))
-            self.reply(result)
+            if step == "jig":
+                if records:
+                    raise ValueError("已有测量，不能覆盖全身零位")
+                return self.reply(record_zero())
+            if not isinstance(j, int) or not 0 <= j < 21:
+                raise ValueError("请选择关节或姿态")
+            self.reply(record(j, step))
         except ValueError as exc:
             self.reply({"error": str(exc)})
 
@@ -165,6 +215,7 @@ if __name__ == "__main__":
     if args.render:
         references()
         sys.exit()
+    jig_path = folder / "jig.json"
     output = folder / "manual.json"
     records = json.loads(output.read_text()) if output.exists() else {}
     images = {"/" + f.name for f in folder.glob("*-*.jpg")}
