@@ -2,11 +2,11 @@
 
 [台架报告与准入结论](../../docs/measurements/bringup/README.md) · [资格 JSON](../../docs/measurements/bringup/qualification.json) · [上一阶段协议和策略审计](../../docs/measurements/policy/README.md)
 
-**当前交接未知，保留互锁。仅可做离线和隔离回放。** 机器人需保持固定。不要清空事务文件、启动旧装机程序、重试发送、只重启 Linux 或用其他程序打开 UART。停止进程不会使已上力的舵机卸力。
+**当前使用 [500 kbps 直连](../../docs/ORANGEPI.md)，仅限只读。** 上轮未知交接经现场断电检查后已另建会话。 机器人需保持固定。不要清空事务文件、启动旧装机程序、重试发送、只重启 Linux 或用其他程序打开 UART。停止进程不会使已上力的舵机卸力。
 
 ## 部署的组成
 
-开发机运行原版 tools/bringup 与 tools/joint_align 的适配版，使用 SSH 连接板端。板端程序位于 `~/r16-ro`，与原版 `~/robot` 分开。保留现有 1 Mbps UART7 和 STM32 PDB，沿用 r16 板载 ORT 1.28.3。系统没有新的开机自启项。原作者的装机工具、直接串口后端、运动服务和 `duck-services on` 不适用于本阶段。
+开发机运行原版 tools/bringup 与 tools/joint_align 的适配版，使用 SSH 连接板端。板端程序位于 `~/r16-ro`，与原版 `~/robot` 分开。通过 500 kbps UART7 独立访问舵机和 PDB，沿用 r16 板载 ORT 1.28.3。系统没有新的开机自启项。原作者的装机工具、直接串口后端、运动服务和 `duck-services on` 不适用于本阶段。
 
 |模式|如何选择|设备与程序行为|
 |---|---|---|
@@ -65,10 +65,12 @@ python3 build/bring/src/tools/bringup/app.py --host "$DUCK_HOST" --replay
 
 在另一个终端执行 `python3 compat/bringup/workbench_test.py` 会在回放模式写独立草稿、核对运动入口拒绝、渲染三种姿态，并使用板上真实 ToF 与摄像头做独立检测。不会写舵机。完成后在板上执行 `~/r16-ro/apps.sh stop`，再用工作台停止回放服务或运行 `systemctl --user stop duck-r16-replay`。
 
-## 后续获准的只读装机流程
+## 直连只读装机流程
 
-1. **先处理故障。** 确认供电、HAT 接触、PDB、线束、支撑和没有其他控制者。对未知交接须完整切断 PDB、主控及舵机电源再重新上电。标记存在时禁止继续，临时标记因重启消失也不代表实物已断电。不要直接重复本次失败长测，应先独立验证接收修复。
-2. **启动。** 查看 `systemctl --user is-active robotd-dev`、`cat /sys/module/pdb_uart/refcnt`、原作者服务禁运动条件与设备所有权。板上不应有 ttyS7、其他 robotd 或总线客户端。工作台去掉 --replay，点「启动 robotd」或板上 `systemctl --user start duck-r16-ro`，只选其一。先全地址读取 40，确认 15 台都卸力，再读取各台 0–70，拒绝异常。默认单次运行上限 12 分钟，不自动重启。观察 `journalctl --user -fu duck-r16-ro`。失败立即查标记与日志，不能循环拉起。
+默认独立 I/O 线程以 50 Hz 读取完整 15 B。可用单元临时环境变量 DUCK_IO_HZ=100 选择位置速度和分组慢读，策略仍按 50 Hz 取样。每次调用使用更新的观测，跳过的采集拍由底层 tick 与 wire 中的 C 记录核对。IPC 名称 gateway.status 保留兼容工作台，direct 字段标识直连。禁止启动其他访问 UART 的工具。
+
+1. **先处理故障。** 确认供电、HAT 接触、PDB、线束、支撑和没有其他控制者。对未知交接须完整切断 PDB、主控及舵机电源再重新上电。标记非空时禁止继续，临时标记因重启消失也不代表实物已断电。不要直接重复本次失败长测，应先独立验证接收修复。
+2. **启动。** 查看 `systemctl --user is-active robotd-dev`、`cat /sys/module/pdb_uart/refcnt`、原作者服务禁运动条件与设备所有权。板上不应有 ttyS7、其他 robotd 或总线客户端。工作台去掉 --replay，点「启动 robotd」或板上 `systemctl --user start duck-r16-ro`，只选其一。先按已核实 ID 列表读取 40，确认 15 台都卸力，再读取各台 0–70，拒绝异常。默认单次运行上限 40 分钟，不自动重启。观察 `journalctl --user -fu duck-r16-ro`。失败立即查标记与日志，不能循环拉起。
 3. **体检。** 总览核对后端、版本及 RAM 差异。舵机页显示本次实际发现的 ID 快照，0–55 是本次启动时读取，56–70 是最近一次周期反馈。电流显示使用候选系数。总线体检统计 IPC 可见的不同样本，丢帧和时序以 robotd 全量日志为准。IMU 体检必须报告静态偏差。整机测试的麦克风及扬声器使用原版音频工具，后者会发声。拍摄、ToF 和音频须避免与其他服务争用。板端 `python3 status.py` 采集进程资源；开发机 `python3 compat/bringup/live_view.py` 只读取工作台及渲染结果。
 4. **应用。** 只读 daemon 正常后才可执行 `~/r16-ro/apps.sh live console` 覆盖原网页的只读显示，或 `~/r16-ro/apps.sh live` 联调原作者全组应用。原端口 8088，网页禁止 POST。临时单元用原版程序，关闭主动语音、远程大脑和真实运动。检查真实服务名用 `systemctl --user list-units 'duck-ro-*'`。原版服务页仍可能按旧单元名统计，优先看 inspect_board.py 输出。出现任何停测条件执行 apps.sh stop 撤掉临时服务和覆盖层。
 5. **标定预览。** 先看原始计数和映射图，不把当前台架姿态设为 Home。后续人工标定集中进行，逐轴小幅辨认 ID、正方向和参考位。总览可对调 ID 槽并另存映射草稿，不改硬件 ID。零位页点击「载入草稿」，把对应关节摆到作者零位后才记单轴或全身粗零位。反向、±0.5° 和滑杆只更新预览，Home 只能作参考。标定模型来自作者 joint_align/model，嘴不在参考网格内，仍需独立核对读数和闭合止挡。若位置跨圈或超范围，停下检查，禁止取模后直接放行。

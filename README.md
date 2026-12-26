@@ -5,7 +5,7 @@ Orange Pi Zero 3W 经 HAT 和 UART7 独占一根 **500000 bps、8N1 半双工**�
 **本分支仅供有机械支撑的只读台架。** 已实测的关节 ID 是 10–24，全部在 500 kbps。加速度计存在明显静态偏差，机械零位、限位和电流比例未获运动准入。禁止运行作者原版自检、标定、回中、上力及运动服务。即使写当前位置也有上力风险。
 
 - [本轮实测、原始数据和遗留问题](docs/measurements/direct/README.md)
-- [PDB 固件与构建](docs/PDB.md) · [协议与寄存器](docs/GATEWAY.md) · [在线升级及 SWD 救援](docs/IAP.md)
+- [PDB 固件与构建](docs/PDB.md) · [协议与寄存器](docs/PROTOCOL.md) · [在线升级及 SWD 救援](docs/IAP.md)
 - [一次性双速迁移](docs/MIGRATION.md) · [香橙派驱动、时钟、互锁](docs/ORANGEPI.md)
 - [r16 只读 robotd 和装机工作台](compat/bringup/README.md) · [模型和 15 关节动力学](model/README.md)
 
@@ -27,4 +27,28 @@ ssh "$BOARD" 'cd ~/pdb-direct/active && ./pdbctl rollback --json'
 
 ## 历史数据
 
-[原网关协议](docs/GATEWAY-legacy.md)、[上轮实机故障](docs/measurements/bringup/README.md)、[PDB 历史测量](docs/measurements/pdb/README.md)、[A733 实验报告](docs/ORANGEPI_CAPABILITIES.md)属于此前的时钟、驱动或协议。可在 53b70a8 查看当时的完整代码。当前正式硬件路径只有 code/orangepi/io/direct.cpp，旧网关保留离线夹具。
+[原网关协议](docs/GATEWAY.md)、[上轮实机故障](docs/measurements/bringup/README.md)、[PDB 历史测量](docs/measurements/pdb/README.md)、[A733 实验报告](docs/ORANGEPI_CAPABILITIES.md)属于此前的时钟、驱动或协议。可在 53b70a8 查看当时的完整代码。当前正式通信栈在 code/orangepi/io，历史 PTY 测试从 Git 提取旧代码。
+
+## 架构
+
+```mermaid
+flowchart TD
+    IPC["工作台、订阅者"] <-->|只读 IPC| R["r16 robotd 50 Hz"]
+    R --> S["Shadow · 原作者 ONNX / FakeIo"]
+    R <-->|观测| P["C++ Hardware / Periodic"]
+    P --> D["UART7 独占驱动 · TX DMA + BMODE RX DMA"]
+    D <-->|PL2 / PL3| B["HAT · 500 kbps 半双工总线"]
+    B <-->|原生飞特| F["HD-1910 × 15"]
+    B <-->|D5 51 / D5 52| U["PDB 200 · APP 或 Boot"]
+    U <-->|仅 APP 用 SPI DMA| I["LSM6DSV16X"]
+    C["pdbctl · 与 robotd 互斥"] --> D
+```
+
+|目录|用途|
+|---|---|
+|code/pdb/app、boot、common|采集与快照、引导程序、启动和硬件复用|
+|code/protocol|分区、AppInfo、codec、IMU 字段与线格式|
+|code/orangepi/driver、io、tools|BSP 模块、C++ 访问和调度、性能工具|
+|code/maintenance|打包、SSH 部署、pdbctl、SRAM 双速救援|
+|code/tests|离线协议和 Flash 模型、台架采集、独立审计和统计|
+|compat/policy、compat/bringup|r16 适配、回放、工作台与 Shadow|
