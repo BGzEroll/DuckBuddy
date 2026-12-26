@@ -14,7 +14,15 @@ from websockets.exceptions import ConnectionClosed
 
 import walk
 
-SPEED = {"forward": 0.16, "reverse": -0.22}
+# r16 body frame: +x forward, +y left. Translation only.
+SPEED = 0.16
+VELOCITY = {
+    "forward": (SPEED, 0.0),
+    "reverse": (-SPEED, 0.0),
+    "left": (0.0, SPEED),
+    "right": (0.0, -SPEED),
+}
+SPEEDS = {name: vx or vy for name, (vx, vy) in VELOCITY.items()}
 PAGE = Path(__file__).with_name("remote.html")
 LEASE = 0.24
 
@@ -52,7 +60,7 @@ class Remote:
             return
         action, direction, stamp = message.split()
         now = time.monotonic()
-        if (direction not in SPEED or not self.state["ready"]
+        if (direction not in VELOCITY or not self.state["ready"]
                 or not 0 <= now - float(stamp) < LEASE
                 or now - self.updated >= LEASE):
             if self.owner is ws:
@@ -69,7 +77,8 @@ class Remote:
             return
         self.expires = now + LEASE
         try:
-            walk.rpc("robot.move", vx=SPEED[direction], vy=0.0, vyaw=0.0)
+            vx, vy = VELOCITY[direction]
+            walk.rpc("robot.move", vx=vx, vy=vy, vyaw=0.0)
         except (OSError, ValueError, RuntimeError):
             self.stop()
 
@@ -117,7 +126,8 @@ class Remote:
                         "battery": h.get("battery") or {}, "hz": frame["loop"]["hz"],
                         "pitch": math.degrees(math.atan2(g[0], -g[2])),
                         "roll": math.degrees(math.atan2(-g[1], -g[2])),
-                        "temp": h["motors"]["max_c"], "speeds": SPEED,
+                        "temp": h["motors"]["max_c"], "speeds": SPEEDS,
+                        "vy": frame["move"]["applied"][1],
                         "vx": frame["move"]["applied"][0], "powered": state["powered"],
                     }
             except (OSError, ValueError, RuntimeError, KeyError, TypeError):
@@ -146,8 +156,10 @@ class Remote:
             await asyncio.sleep(0.05)
 
 
-async def main(host, port):
-    token = secrets.token_urlsafe(18)
+async def main(host, port, token_file=None):
+    token = token_file.read_text().strip() if token_file else secrets.token_urlsafe(18)
+    if not token:
+        raise ValueError("Empty remote key")
     app = Remote(token)
     base = f"http://{host}:{port}"
     page = PAGE.read_text()
@@ -183,5 +195,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8784)
+    parser.add_argument("--token-file", type=Path, help="Reuse a private session key during a UI update")
     args = parser.parse_args()
-    asyncio.run(main(args.host, args.port))
+    asyncio.run(main(args.host, args.port, args.token_file))

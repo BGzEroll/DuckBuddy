@@ -43,6 +43,13 @@ button:focus-visible{outline:3px solid #416aee;outline-offset:4px}
 footer{gap:16px;font-size:13px;line-height:1.65;color:#68716d;padding:21px 4px}
 #hint{font-weight:600;color:var(--ink)}
 @media(max-width:790px){main{max-width:550px}.layout{grid-template-columns:1fr;gap:14px}.stage{min-height:220px;height:30vh;max-height:300px}.stage .row{inset:20px 21px auto}.speed{bottom:14px;left:20px}.tag{font-size:11px}.brand{font-size:21px}.brand svg{width:34px}.status{padding:8px 11px;font-size:12px}h1,h2{font-size:21px}article{padding:20px;gap:12px}.key{padding:11px 14px;gap:10px}.text{font-size:17px}.metrics{grid-template-columns:repeat(2,1fr);row-gap:17px;margin-top:14px;padding:18px 0}.metric:nth-child(3){border:0}.metric{padding:0 16px}.metric b{font-size:21px;margin-top:5px}footer{align-items:flex-start;flex-direction:column;gap:4px}kbd{min-width:32px;font-size:16px}#robot{width:86%;left:12%}}
+.sides{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:1}
+.sides .key{gap:7px;padding:12px 13px;justify-content:space-between}
+.sides .cap{margin:0}.sides svg{width:23px}
+.key .text{white-space:nowrap}
+@media(max-width:1100px){.sides .key{padding:12px 9px}.sides .cap{gap:4px}.sides kbd{min-width:27px;height:29px;padding:0 5px}.sides .text{font-size:16px}.sides small{display:none}.sides svg{width:19px}}
+@media(max-width:920px) and (min-width:791px),(max-width:380px){.sides svg{display:none}.sides{gap:8px}.sides .key{padding:11px 7px;gap:4px}}
+@media(max-width:360px){article{padding:14px}article p{font-size:13px}.metric b{font-size:18px}}
 </style>
 <main>
 <header>
@@ -93,11 +100,17 @@ footer{gap:16px;font-size:13px;line-height:1.65;color:#68716d;padding:21px 4px}
 </section>
 <article>
 <h2>行走控制</h2>
-<p>按住方向键移动，松开后自动收步。</p>
+<p>按住 WASD 或方向键移动，松开后自动收步。</p>
 <button class="key" id="forward" disabled>
-<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M16 27V5M6 15 16 5 26 15"/></svg><span class="text">前进<small id="fwd">—</small></span><span class="cap"><kbd>W</kbd><kbd>↑</kbd></span></button>
+<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M16 27V5M6 15 16 5 26 15"/></svg><span class="text">前进<small>—</small></span><span class="cap"><kbd>W</kbd><kbd>↑</kbd></span></button>
+<div class="sides">
+<button class="key" id="left" disabled>
+<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M27 16H5M15 6 5 16 15 26"/></svg><span class="text">左移<small>—</small></span><span class="cap"><kbd>A</kbd><kbd>←</kbd></span></button>
+<button class="key" id="right" disabled>
+<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 16H27M17 6 27 16 17 26"/></svg><span class="text">右移<small>—</small></span><span class="cap"><kbd>D</kbd><kbd>→</kbd></span></button>
+</div>
 <button class="key" id="reverse" disabled>
-<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M16 5V27M6 17 16 27 26 17"/></svg><span class="text">后退<small id="rev">—</small></span><span class="cap"><kbd>S</kbd><kbd>↓</kbd></span></button>
+<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M16 5V27M6 17 16 27 26 17"/></svg><span class="text">后退<small>—</small></span><span class="cap"><kbd>S</kbd><kbd>↓</kbd></span></button>
 <button class="stop" id="stop"><i></i>停止移动 <kbd>Space</kbd></button>
 </article>
 </div>
@@ -107,21 +120,23 @@ footer{gap:16px;font-size:13px;line-height:1.65;color:#68716d;padding:21px 4px}
 <div class="metric"><div class="label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0Z"/><path d="M13 11v7"/></svg>舵机最高温</div><b id="temp">—</b> <small>°C</small></div>
 <div class="metric"><div class="label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 17h20M4 17 21 8M15 17a10 10 0 0 0-1-5"/></svg>俯仰 / 横滚</div><b id="pose">—</b></div>
 </div>
-<footer><span id="hint">正在获取机器人状态…</span><span>首次后退请在旁保护，确保后方和电源线有余量。</span></footer>
+<footer><span id="hint">正在获取机器人状态…</span><span>左右以鸭子自身为准，请在旁防跌并留足线缆余量。</span></footer>
 </main>
 <script>
-const el=id=>document.getElementById(id), keys={KeyW:'forward',ArrowUp:'forward',KeyS:'reverse',ArrowDown:'reverse'};
+const el=id=>document.getElementById(id), keys={KeyW:'forward',ArrowUp:'forward',KeyS:'reverse',ArrowDown:'reverse',
+  KeyA:'left',ArrowLeft:'left',KeyD:'right',ArrowRight:'right'};
+const directions=['forward','reverse','left','right'];
 let ws, stamp, last=0, ready=false, active=null, source, busy=false;
 function write(id,value){if(el(id).textContent!==value)el(id).textContent=value}
 function display(status,connected=false){
   write('conn',status);el('status').classList.toggle('online',connected);
-  for(const id of ['forward','reverse'])el(id).disabled=!ready||busy;
+  for(const id of directions)el(id).disabled=!ready||busy;
 }
 function send(msg){if(ws?.readyState===1)ws.send(msg)}
 function stop(force=false){
   if(active||force)send('stop');
   active=null;source=null;
-  for(const id of ['forward','reverse'])el(id).classList.remove('active');
+  for(const id of directions)el(id).classList.remove('active');
 }
 function offline(label){
   stop();ready=false;display(label);
@@ -150,13 +165,18 @@ function connect(){
     ready=s.ready;busy=s.busy;
     if(!ready||busy)stop();
     display(busy?'其他页面控制中':ready?'已连接':'只读',ready&&!busy);
-    const state={stand:'站立',walk:s.vx<0?'后退':'前进',settle:'收步中',held:'保持姿态',homing:'正在回中'};
+    const lateral=Math.abs(s.vy)>Math.abs(s.vx);
+    const motion=lateral?(s.vy>0?'左移':'右移'):(s.vx<0?'后退':'前进');
+    const state={stand:'站立',walk:motion,settle:'收步中',held:'保持姿态',homing:'正在回中'};
     write('mode',!s.powered?'已卸力':state[s.policy]||s.policy);
     write('volts',s.battery.volts?.toFixed(2)??'—');
     write('hz',s.hz.toFixed(1));write('temp',s.temp.toFixed(0));
-    write('vx',(Math.abs(s.vx)<.005?0:s.vx).toFixed(2));
-    write('fwd',s.speeds.forward.toFixed(2)+' m/s');
-    write('rev',Math.abs(s.speeds.reverse).toFixed(2)+' m/s');
+    write('vx',Math.hypot(s.vx,s.vy).toFixed(2));
+    for(const dir of directions){
+      const btn=el(dir).querySelector('small');
+      const label=Math.abs(s.speeds[dir]).toFixed(2)+' m/s';
+      if(btn.textContent!==label)btn.textContent=label;
+    }
     write('pose',s.pitch.toFixed(1)+'° / '+s.roll.toFixed(1)+'°');
     write('hint',busy?'其他页面正在操控，按空格可停止。':ready?'空格或 Esc 停步，保持站立。':'等待站立策略就绪，当前无法移动。');
   };
@@ -168,7 +188,7 @@ window.addEventListener('keydown',e=>{
   if(!e.repeat)press(keys[e.code],e.code);
 });
 window.addEventListener('keyup',e=>{if(e.code===source)stop()});
-for(const id of ['forward','reverse']){
+for(const id of directions){
   const btn=el(id);
   btn.onpointerdown=e=>{
     if(e.button!==0)return;

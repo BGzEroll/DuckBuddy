@@ -23,7 +23,7 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
         self.client = object()
 
     def rpc(self, method, **params):
-        self.calls.append((method, params.get("vx")))
+        self.calls.append((method, params))
 
     def send(self, action, direction="forward", client=None):
         self.app.command(client or self.client, f"{action} {direction} {time.monotonic()}")
@@ -37,9 +37,17 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
         self.stop_file.touch()
         self.send("hold", "reverse")
         self.assertEqual(self.calls, [
-            ("robot.move", 0.16), ("robot.stop", None),
-            ("robot.move", -0.22), ("robot.stop", None),
+            ("robot.move", dict(vx=0.16, vy=0.0, vyaw=0.0)), ("robot.stop", {}),
+            ("robot.move", dict(vx=-0.16, vy=0.0, vyaw=0.0)), ("robot.stop", {}),
         ])
+
+    def test_strafe_without_yaw(self):
+        for direction, vy in (("left", 0.16), ("right", -0.16)):
+            self.send("press", direction)
+            self.send("hold", direction)
+            self.app.command(self.client, "stop")
+            move = ("robot.move", dict(vx=0.0, vy=vy, vyaw=0.0))
+            self.assertEqual(self.calls[-3:], [move, move, ("robot.stop", {})])
 
     def test_stale_and_unpowered(self):
         self.app.command(self.client, "press forward 0")
@@ -52,7 +60,7 @@ class RemoteTest(unittest.IsolatedAsyncioTestCase):
         watchdog = asyncio.create_task(self.app.watch())
         try:
             await asyncio.sleep(remote.LEASE + 0.12)
-            self.assertEqual(self.calls[-1], ("robot.stop", None))
+            self.assertEqual(self.calls[-1], ("robot.stop", {}))
             self.app.updated = time.monotonic()
             self.send("hold")
             self.assertIsNone(self.app.owner)
