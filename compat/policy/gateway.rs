@@ -528,15 +528,18 @@ impl Stance {
         self.down = Some(down);
     }
 
-    pub fn limit(&mut self, target: &mut [f64; N]) {
-        let band = 80. * std::f64::consts::TAU / 4096.;
-        let step = 12. * std::f64::consts::TAU / 4096.;
+    pub fn limit(&mut self, target: &mut [f64; N], walking: bool) {
+        let tick = std::f64::consts::TAU / 4096.;
         let last = self.last.unwrap_or(duck_control::DEFAULT_POSITION);
-        for ((v, home), prev) in target
+        for (i, ((v, home), prev)) in target
             .iter_mut()
             .zip(duck_control::DEFAULT_POSITION)
             .zip(last)
+            .enumerate()
         {
+            let leg = walking && !(5..10).contains(&i);
+            let band = if leg { 200. } else { 80. } * tick;
+            let step = if leg { 50. } else { 12. } * tick;
             *v = v
                 .clamp(home - band, home + band)
                 .clamp(prev - step, prev + step);

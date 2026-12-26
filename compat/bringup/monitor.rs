@@ -24,6 +24,9 @@ pub struct Monitor {
     pub replay: Option<PathBuf>,
     pub shadow: bool,
     pub balance: bool,
+    pub steps: bool,
+    pub step_until: AtomicU64,
+    pub standing_ticks: AtomicU64,
     pub six_face: bool,
     pub failed: AtomicBool,
     powered: AtomicBool,
@@ -70,7 +73,7 @@ impl Monitor {
     pub fn install(
         trace: Option<PathBuf>,
         shadow: bool,
-        balance: bool,
+        mode: &str,
         six_face: bool,
         replay: Option<PathBuf>,
         live: Option<(Profile, bool)>,
@@ -82,7 +85,10 @@ impl Monitor {
                     trace,
                     replay,
                     shadow,
-                    balance,
+                    balance: matches!(mode, "balance" | "steps"),
+                    steps: mode == "steps",
+                    step_until: 0.into(),
+                    standing_ticks: 0.into(),
                     six_face,
                     failed: false.into(),
                     powered: false.into(),
@@ -104,7 +110,16 @@ impl Monitor {
                 proto::Error::new(proto::code::INVALID_REQUEST, message),
             ))
         };
+        if matches!(request.method.as_str(), "robot.stop" | "robot.relax" | "robot.enable" | "robot.init") {
+            self.step_until.store(0, Ordering::Release);
+        }
         match request.method.as_str() {
+            "gateway.steps" if self.steps => {
+                let accepted = self.standing_ticks.load(Ordering::Acquire) >= 50
+                    && self.step_until.compare_exchange(0, now() + 2_000_000_000,
+                        Ordering::AcqRel, Ordering::Acquire).is_ok();
+                Some(proto::Response::ok(id, &json!({"accepted":accepted})))
+            }
             "robot.health"
             | "robot.subscribe"
             | "robot.mode"
@@ -138,7 +153,7 @@ impl Monitor {
                     id,
                     &json!({"backend":if self.live.is_some(){"direct-live"}else if self.replay.is_some(){"recording-replay"}else{"gateway-read-only"},"shadow":self.shadow,
                     "feedback_age_ms":feedback_age,"powered":self.powered.load(Ordering::Relaxed),
-                    "motion_allowed":self.live.is_some(),"balance":self.balance,"six_face":self.six_face,"writes_blocked":self.locked.load(Ordering::Relaxed),
+                    "motion_allowed":self.live.is_some(),"balance":self.balance,"steps":self.steps,"six_face":self.six_face,"writes_blocked":self.locked.load(Ordering::Relaxed),
                     "startup":self.info.get(),"age_us":age,"frame":last.as_deref()}),
                 ))
             }

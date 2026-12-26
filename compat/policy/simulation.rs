@@ -15,6 +15,8 @@ struct Input {
     hold: bool,
     #[serde(default)]
     balance: bool,
+    #[serde(default)]
+    steps: bool,
 }
 
 pub fn run(mode: &str, ramp: u32) -> Result<()> {
@@ -76,8 +78,8 @@ pub fn run(mode: &str, ramp: u32) -> Result<()> {
                 step.label,
             )
         };
-        if u.balance && label == "stand" {
-            stance.limit(&mut target);
+        if (u.balance || u.steps) && label != "homing" {
+            stance.limit(&mut target, u.steps && matches!(label, "walk" | "settle"));
         }
         target[9] = 0.;
         safety.observe(&sensors, PERIOD);

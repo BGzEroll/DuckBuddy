@@ -22,7 +22,7 @@
 +    read_only: bool,
 +    #[arg(long)]
 +    six_face: bool,
-+    #[arg(long, value_parser=["bench","balance","ground"], conflicts_with_all=["fake","read_only"],requires="params")]
++    #[arg(long, value_parser=["bench","balance","steps","ground"], conflicts_with_all=["fake","read_only"],requires="params")]
 +    motion: Option<String>,
 +    #[arg(long, requires = "read_only")]
 +    shadow: bool,
@@ -32,13 +32,14 @@
 +    replay: Option<PathBuf>,
 
      /// Do not load a policy: run the loop and hold the startup pose.
-@@ -872,6 +886,28 @@
+@@ -872,6 +886,29 @@
      }
 
 -    if let Some(Command::Init { duration }) = args.command {
 -        return run_init(&params, duration);
 +    if args.command.is_some()
-+        || (args.six_face && !(args.read_only || args.motion.as_deref()==Some("balance")))
++        || (args.six_face && !(args.read_only || matches!(args.motion.as_deref(), Some("balance" | "steps"))))
++        || (args.motion.as_deref()==Some("steps") && !args.six_face)
 +        || !(args.fake || args.read_only || args.motion.is_some())
 +        || (!args.fake && (params.control.hz != 50 || args.port.is_some()))
 +    {
@@ -52,7 +53,7 @@
 +        return ExitCode::FAILURE;
 +    }
 +    if args.read_only {
-+        monitor::Monitor::install(args.record.clone(), args.shadow, false, args.six_face, args.replay.clone(),None);
++        monitor::Monitor::install(args.record.clone(), args.shadow, "", args.six_face, args.replay.clone(),None);
 +    } else if let Some(mode) = &args.motion {
 +        let path = params_path.with_file_name("profile.json");
 +        let profile = match std::fs::read(&path).map_err(|e|e.to_string())
@@ -60,7 +61,7 @@
 +            Ok(p)=>p,
 +            Err(e)=>{tracing::error!(%e,"physical calibration required");return ExitCode::FAILURE;}
 +        };
-+        monitor::Monitor::install(args.record.clone(),false,mode=="balance",args.six_face,None,Some((profile, mode=="ground")));
++        monitor::Monitor::install(args.record.clone(),false,mode,args.six_face,None,Some((profile, mode=="ground")));
      }
 
 @@ -887,14 +922,6 @@
@@ -258,6 +259,25 @@
 +                }
                  let n = state.consecutive_errors.fetch_add(1, Ordering::Relaxed) + 1;
                  // One dropped transaction is ordinary on a serial bus; a run of them is not.
+@@ -1743,3 +1761,17 @@
+-        let snapshot = intents.snapshot();
++        let mut snapshot = intents.snapshot();
++        if let Some(m) = monitor::SESSION.get().filter(|m| m.steps) {
++            let until = m.step_until.load(Ordering::Acquire);
++            let now = gateway::now();
++            if until != 0 {
++                if snapshot.enabled && was_driving && !safety.fallen() && now < until
++                    && fresh.as_ref().is_some_and(|s| s.imu.gravity[2] < -0.97)
++                {
++                    snapshot.command.twist = [0.20, 0., 0.];
++                    snapshot.twist_age = Duration::ZERO;
++                } else {
++                    m.step_until.store(0, Ordering::Release);
++                }
++            }
++        }
+         let (gated, deadman) = safety.gate(snapshot.command, snapshot.twist_age);
+         let mut limits: Vec<duck_control::safety::Limit> = deadman.into_iter().collect();
 @@ -1750,5 +1762,23 @@
          // still-set `enabled` flag wins — `request_relax` clears that flag, and reading the request
          // first means the order cannot invert.
@@ -319,14 +339,16 @@
 +                            }
                              if params.safety.head_band_deg > 0.0 {
                                  band_head(
-@@ -2716,4 +2761,11 @@
+@@ -2716,4 +2761,13 @@
                              }
 +                            if balance {
-+                                if step.label != "stand" {
++                                let walking = monitor::SESSION.get().unwrap().steps
++                                    && matches!(step.label, "walk" | "settle");
++                                if !walking && step.label != "stand" {
 +                                    tracing::error!("unexpected policy in supported balance");
 +                                    return;
 +                                }
-+                                stance.limit(&mut step.targets);
++                                stance.limit(&mut step.targets, walking);
 +                            }
                              step.targets
                          },
@@ -340,6 +362,18 @@
 +                        }
                          tracing::warn!(error = %e, "inference failed; holding");
                          (hold, policy_cfg.gain, false, "held")
+@@ -2742,3 +2818,11 @@
+         state.moving.store(moving, Ordering::Relaxed);
++        if let Some(m) = monitor::SESSION.get().filter(|m| m.steps) {
++            if policy_label == "stand" && fresh.as_ref().is_some_and(|s| s.imu.gravity[2] < -0.99)
++            {
++                m.standing_ticks.fetch_add(1, Ordering::Release);
++            } else {
++                m.standing_ticks.store(0, Ordering::Release);
++            }
++        }
+
+         // The theremin: a hand's distance in front of the beak, turned into a note and a
 @@ -2926,5 +2966,5 @@
              last_speech = Some(tick_start);
          }

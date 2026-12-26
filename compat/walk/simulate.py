@@ -62,6 +62,7 @@ def run(
     duration=3.0,
     hold=False,
     balance=False,
+    steps=False,
 ):
     path = src / "hardware/rev-a/mjcf-hd1910" / f"{scene}.xml"
     halves = np.radians(np.full(14, play)) if play else None
@@ -136,6 +137,7 @@ def run(
                     "vx": cmd,
                     "hold": hold,
                     "balance": balance,
+                    "steps": steps,
                 }
                 proc.stdin.write(json.dumps(inputs) + "\n")
                 proc.stdin.flush()
@@ -226,6 +228,7 @@ if __name__ == "__main__":
     p.add_argument("--duration", type=float, default=3.0)
     group = p.add_mutually_exclusive_group()
     group.add_argument("--balance", action="store_true", help="双脚支撑下用足底与陀螺仪估计倾斜")
+    group.add_argument("--steps", action="store_true", help="按实机短距离试走限幅仿真")
     group.add_argument("--hold", action="store_true", help="回中后保持 Home，不启动策略")
     p.add_argument("--save")
     a = vars(p.parse_args())

@@ -75,7 +75,7 @@ def run(mode, record, six_face=False):
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
-        if child.returncode < 0 and mode in ("bench", "balance"):
+        if child.returncode < 0 and mode in ("bench", "balance", "steps"):
             # A new owner may only open after an unambiguous handover.
             result = subprocess.run([root / "bench", "relax"], check=False)
             if result.returncode:
@@ -103,14 +103,14 @@ def main():
     parser = argparse.ArgumentParser()
     cmd = parser.add_subparsers(dest="action", required=True)
     start = cmd.add_parser("run")
-    start.add_argument("mode", choices=("read", "shadow", "bench", "balance", "ground"))
+    start.add_argument("mode", choices=("read", "shadow", "bench", "balance", "steps", "ground"))
     start.add_argument("--record", type=Path)
-    start.add_argument("--six-face", action="store_true", help="仅当前 PDB 临时补正，限 read/shadow/balance")
+    start.add_argument("--six-face", action="store_true", help="仅当前 PDB 临时补正，限 read/shadow/balance/steps")
     go = cmd.add_parser("move")
     go.add_argument("vx", type=float)
     go.add_argument("seconds", type=float)
     go.add_argument("--yaw", type=float, default=0.0)
-    for name in ("hold", "init", "enable", "disable", "stop", "relax", "status"):
+    for name in ("hold", "init", "steps", "enable", "disable", "stop", "relax", "status"):
         cmd.add_parser(name)
     args = parser.parse_args()
     if args.action == "run":
@@ -136,6 +136,7 @@ def main():
                         "motion_allowed",
                         "powered",
                         "balance",
+                        "steps",
                         "six_face",
                     )
                 }
@@ -145,8 +146,8 @@ def main():
         return
     if args.action in ("stop", "disable", "relax"):
         stop_file.touch()
-    if args.action == "hold":
-        reply = rpc("gateway.hold")
+    if args.action in ("hold", "steps"):
+        reply = rpc("gateway." + args.action)
     elif args.action in ("enable", "disable"):
         reply = rpc("robot.enable", on=args.action == "enable")
     else:
