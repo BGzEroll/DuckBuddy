@@ -193,7 +193,7 @@ struct robot_session
             return robot_denied;
         }
         uint16_t removed = state.torque & ~mask, added = mask & ~state.torque;
-        if((removed & neck) && !current.head_low)
+        if((removed & neck) && (!current.head_low || bus::now() - current.start_ns > period))
         {
             return robot_denied;
         }
@@ -209,8 +209,8 @@ struct robot_session
         if(added)
         {
             robot_sample captured{};
-            if(!motors.gain(added, kp) || !sample(captured) || bus::now() - captured.start_ns > 16000000 ||
-               !motors.arm(added, captured, current.tick))
+            if(!motors.gain(added, kp) || !sample(captured) || !motors.capture_allowed(captured, added) ||
+               bus::now() - captured.start_ns > 16000000 || !motors.arm(added, captured, current.tick))
             {
                 return failure();
             }
@@ -289,6 +289,9 @@ namespace robot
         int32_t robot_read(robot_session *s, robot_sample *out)
         {
             s->pending = s->armed = s->gained = false;
+            // 只有连续成功的控制拍才能继承低位计数。
+            uint32_t low = s->low;
+            s->low = 0;
             *out = {};
             if(s->state.uncertain || s->link.blocked)
             {
@@ -312,7 +315,8 @@ namespace robot
             {
                 s->due = now;
             }
-            s->due += ((now - s->due) / period + 1) * period;
+            uint64_t skipped = (now - s->due) / period;
+            s->due += (skipped + 1) * period;
             robot_sample next{};
             auto &old = s->current;
             next.tick = old.tick + 1;
@@ -353,7 +357,10 @@ namespace robot
                 return robot_error;
             }
             next.ready = s->filter.samples >= 25;
-            s->low = supported(next, old) ? s->low + 1 : 0;
+            if(supported(next, old))
+            {
+                s->low = skipped ? 1 : low + 1;
+            }
             next.head_low = s->low >= 15;
             *out = old = next;
             s->pending = true;
