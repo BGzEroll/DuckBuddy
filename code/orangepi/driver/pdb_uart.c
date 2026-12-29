@@ -46,7 +46,7 @@ struct port {
 	u8 *ring;
 	u64 rx_bytes;
 	unsigned int tail;
-	bool rx_fault;
+	bool rx_fault, motion;
 };
 
 #include "rx_dma.h"
@@ -107,7 +107,7 @@ static ssize_t send(struct file *f, const char __user *src, size_t len, loff_t *
 	if (copy_from_user(p->buf, src, len))
 		goto fail;
 	ret = -EPERM;
-	if (!tx_allowed(p->buf, len))
+	if (!allow_frame(p->buf, len, p->motion))
 		goto fail;
 	ret = -EIO;
 	desc = dmaengine_prep_slave_single(p->tx, p->addr, len, DMA_MEM_TO_DEV,
@@ -172,6 +172,7 @@ static int acquire(struct inode *i, struct file *f)
 
 	if (atomic_cmpxchg(&p->opened, 0, 1))
 		return -EBUSY;
+	p->motion = false;
 	f->private_data = p;
 	kfifo_reset(&p->rx);
 	ret = enable_rx(p);
@@ -229,6 +230,18 @@ static long stats(struct file *f, unsigned int cmd, unsigned long arg)
 	struct port *p = f->private_data;
 	u64 data[] = { 0, p->interrupts, p->overruns, p->errors,
 		       p->dropped, p->dma_errors, p->rx_bytes, rx_dma };
+	if (cmd == _IO('P', 10)) {
+		p->motion = true;
+		return 0;
+	}
+	if (cmd == _IO('P', 11)) {
+		u32 empty;
+		/* DMA completion alone does not mean the stop bit has left UART7. */
+		return read_poll_timeout(readl, empty,
+			!atomic_read(&p->active) && (empty & UART_LSR_TEMT) &&
+			!(readl(p->base + USR) & 1), 30, 10000, false,
+			p->base + 4 * UART_LSR);
+	}
 	if (cmd == _IO('P', 9))
 		return rearm_read(p);
 	if (cmd == _IOR('P', 8, u64[8]))

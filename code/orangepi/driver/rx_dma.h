@@ -1,7 +1,22 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /* Optional A733 BSP cyclic BMODE RX, derived from the A733 lab branch.
  * DMA position describes bytes only. Framing, CRC and handover remain in Uart. */
-#include "rx_window.h"
+/* 1 Mbps, even continuous noise for the 60 ms host timeout is < 6 KiB.
+ * A legal authorization fits the existing 4 KiB host input window. */
+#define PDB_RING 16384U
+struct rx_window {
+	unsigned first, second;
+};
+
+static inline struct rx_window rx_window_at(unsigned tail, unsigned residue)
+{
+	unsigned head = (PDB_RING - residue) % PDB_RING;
+	unsigned count = (head + PDB_RING - tail) % PDB_RING;
+	unsigned first = count < PDB_RING - tail ? count : PDB_RING - tail;
+	struct rx_window window = {first, count - first};
+
+	return window;
+}
 
 /* Vendor bsp/include/sunxi-dma.h, 6.6.98-sun60iw2 only. */
 struct sunxi_dma_desc {
