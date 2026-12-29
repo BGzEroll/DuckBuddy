@@ -47,7 +47,7 @@ TX 每次提交单个连续描述符，最大 288 B。DMA 完成只归还缓冲�
 
 应用只需 [robot.h](../code/orangepi/io/robot.h) 和 `build/libio.a`。C、C++17 与 Rust FFI 共用一个不透明会话，结构按目标平台 C ABI 对齐，Rust 对应 `#[repr(C)]`，静态链接顺序为 `-lio -lstdc++ -lm`。不要把这些结构作为线格式。
 
-**升级须配套更新 PDB APP、libio.a、libpdb.so 与 pdbctl。** 快照按长度区分，错配会导致事务失败。robot_imu 移除 dt_s 和 raw_gravity，连带改变 robot_sample 的 ABI。函数调用不变，调用方和语言绑定须按新 robot.h 更新并重新编译、链接。
+**升级须配套更新 PDB APP、libio.a、libpdb.so 与 pdbctl。** 快照按长度区分，错配会导致事务失败。robot_imu 移除 dt_s 和 raw_gravity，连带改变 robot_sample 的 ABI。AArch64 上这两个结构分别从 216、968 B 缩至 200、952 B。函数调用不变，调用方和语言绑定须按新 robot.h 更新并重新编译、链接。
 
 一个控制线程独占会话。`robot_read` 首次立即执行，之后按 Linux 单调时钟的绝对 20 ms 节拍等待，跳过错失的周期。舵机和 IMU 均按 50 Hz 读取，每拍先同步读取 15 台的 56 起 15 B，再读 92 B IMU，转换后交给上层。上层在同一线程内计算并提交，不再定时等待。下面的示例会写目标，不能当作只读测试。
 
