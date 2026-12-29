@@ -210,7 +210,7 @@ namespace
         {
             return 0;
         }
-        int e = int(bits >> 23) - 127;
+        int32_t e = int32_t(bits >> 23) - 127;
         uint32_t rem = ((bits & 0x7fffff) | 0x800000) << (e & 1);
         uint32_t q = 0;
         for(uint32_t bit = 1u << 23; bit; bit >>= 1)

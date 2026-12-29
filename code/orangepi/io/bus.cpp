@@ -1,7 +1,9 @@
 #include "bus.h"
+#include "../../protocol/packet.h"
 #include "servo.h"
 #include "../driver/allow.h"
 #include <cerrno>
+#include <cinttypes>
 #include <cmath>
 #include <cstdio>
 #include <fcntl.h>
@@ -13,10 +15,41 @@
 #include <time.h>
 #include <unistd.h>
 
+namespace
+{
+    using namespace direct;
+
+    /** 读取驱动的 DMA、线路与接收统计。 */
+    bool stats(int fd, uint64_t *data)
+    {
+        return ioctl(fd, _IOR('P', 8, uint64_t[8]), data) == 0;
+    }
+
+    /** 检查两路发布年龄、采集状态与数值。 */
+    bool healthy(const imu_sample &s)
+    {
+        if(s.status != healthy_status || s.snapshot_us - s.a.published_us > 3000 ||
+           s.snapshot_us - s.f.published_us > 6000)
+        {
+            return false;
+        }
+        for(auto v : {s.a.accel, s.a.gyro, s.f.bias})
+        {
+            if(!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
+            {
+                return false;
+            }
+        }
+        auto q = s.f.q;
+        return std::abs(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z - 1.f) < .001f;
+    }
+} // namespace
+
 namespace bus
 {
     using namespace direct;
     using servo::count;
+
     /** 读取 Linux 单调时钟，单位 ns。 */
     uint64_t now()
     {
@@ -24,6 +57,7 @@ namespace bus
         clock_gettime(CLOCK_MONOTONIC, &t);
         return t.tv_sec * 1000000000ull + t.tv_nsec;
     }
+
     /** 关闭本次独占会话，不修改扭矩与事务标记。 */
     port::~port()
     {
@@ -36,11 +70,7 @@ namespace bus
             close(fd);
         }
     }
-    /** 读取驱动的 DMA、线路与接收统计。 */
-    bool port::stats(uint64_t *data)
-    {
-        return ioctl(fd, _IOR('P', 8, uint64_t[8]), data) == 0;
-    }
+
     /** 核对交接标记并独占 UART7。 */
     bool port::open_port()
     {
@@ -57,7 +87,7 @@ namespace bus
             return false;
         }
         fd = open("/dev/pdb-uart7", O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
-        if(fd < 0 || flock(fd, LOCK_EX | LOCK_NB) || !stats(before))
+        if(fd < 0 || flock(fd, LOCK_EX | LOCK_NB) || !stats(fd, before))
         {
             return false;
         }
@@ -69,23 +99,27 @@ namespace bus
         finish = now();
         return true;
     }
+
     bool port::timeout()
     {
         timed_out = true;
         ++timeouts;
         return failure("timeout");
     }
+
     bool port::failure(const char *reason)
     {
         uint64_t after[8]{};
-        stats(after);
-        fprintf(stderr, "STOP %s request=%u rx=%u OE=%llu line=%llu dropped=%llu dma=%llu\n", reason,
-                requests, got, (unsigned long long)(after[2] - before[2]),
-                (unsigned long long)(after[3] - before[3]), (unsigned long long)(after[4] - before[4]),
-                (unsigned long long)(after[5] - before[5]));
+        stats(fd, after);
+        fprintf(stderr,
+                "STOP %s request=%u rx=%u OE=%" PRIu64 " line=%" PRIu64 " dropped=%" PRIu64 " dma=%" PRIu64
+                "\n",
+                reason, requests, got, after[2] - before[2], after[3] - before[3], after[4] - before[4],
+                after[5] - before[5]);
         blocked = true;
         return false;
     }
+
     bool port::exchange(const uint8_t *tx, uint32_t n, uint32_t expected, uint32_t timeout_ms, bool is_read)
     {
         if(blocked || !allow_frame(tx, n, motion))
@@ -159,10 +193,11 @@ namespace bus
         }
         return true;
     }
+
     bool port::complete()
     {
         uint64_t after[8];
-        if(!stats(after) || memcmp(before + 2, after + 2, 4 * sizeof(uint64_t)))
+        if(!stats(fd, after) || memcmp(before + 2, after + 2, 4 * sizeof(uint64_t)))
         {
             return failure("driver");
         }
@@ -173,6 +208,7 @@ namespace bus
         blocked = false;
         return true;
     }
+
     /** 发送带序号的 PDB 请求，按操作码等待完整应答。 */
     bool port::call(uint32_t op, void *out, uint32_t n, const void *in, uint32_t size)
     {
@@ -196,7 +232,7 @@ namespace bus
         {
             return false;
         }
-        if(pkt.decode(rx, got, reply) != int(n))
+        if(pkt.decode(rx, got, reply) != int32_t(n))
         {
             ++checksum_errors;
             return failure("PDB encoding/CRC");
@@ -209,6 +245,7 @@ namespace bus
         memcpy(out, pkt.data(), n);
         return complete();
     }
+
     /** 只恢复未收到任何字节的只读超时，不重放请求。 */
     bool port::recover_read()
     {
@@ -216,11 +253,10 @@ namespace bus
         {
             return false;
         }
-        // Only the sole owner can request recovery. New TX restricted to the
-        // independent, sequenced device check until that reply has been verified.
+        // 独占者恢复后先用独立序号核对设备。
         usleep(20000);
         uint64_t data[8];
-        if(ioctl(fd, _IO('P', 9)) || !stats(data) || data[3] != before[3] || data[5] != before[5])
+        if(ioctl(fd, _IO('P', 9)) || !stats(fd, data) || data[3] != before[3] || data[5] != before[5])
         {
             return false;
         }
@@ -236,9 +272,10 @@ namespace bus
         ++recoveries;
         return true;
     }
-    int port::parse_servo(const uint8_t *data, uint32_t id, uint32_t width)
+
+    int32_t port::parse_servo(const uint8_t *data, uint32_t id, uint32_t width)
     {
-        device_error = servo::parse(data, width + 6, id, width);
+        int32_t device_error = servo::parse(data, width + 6, id, width);
         if(device_error == servo::bad_frame)
         {
             ++frame_errors;
@@ -253,25 +290,13 @@ namespace bus
         }
         return device_error;
     }
-    /** 检查单个舵机的应答。 */
-    bool port::ping(uint8_t id)
-    {
-        servo::frame f;
-        if(!f.ping(id) || !exchange(f.bytes, f.size, 6, 60, true))
-        {
-            return false;
-        }
-        if(parse_servo(rx, id, 0) < 0)
-        {
-            return failure("ping frame/checksum");
-        }
-        return complete() && !device_error;
-    }
+
     bool port::enable_motion()
     {
         motion = !blocked && ioctl(fd, _IO('P', 10)) == 0;
         return motion;
     }
+
     bool port::send(const servo::frame &f)
     {
         if(!motion || f.size < 7)
@@ -286,12 +311,14 @@ namespace bus
         {
             return false;
         }
-        if(parse_servo(rx, f.bytes[3], 0) < 0)
+        int32_t error = parse_servo(rx, f.bytes[3], 0);
+        if(error < 0)
         {
             return failure("write frame/checksum");
         }
-        return complete() && !device_error;
+        return complete() && !error;
     }
+
     /** 按请求的 ID 顺序接收并校验寄存器。 */
     bool port::read(const uint8_t *ids, uint32_t num, uint32_t addr, uint32_t width, uint8_t *out)
     {
@@ -304,7 +331,7 @@ namespace bus
         {
             return false;
         }
-        missing = (1u << num) - 1;
+        uint16_t missing = (1u << num) - 1;
         bool received = exchange(f.bytes, f.size, num * (width + 6), 60, true);
         for(uint32_t i = 0; i < num && (i + 1) * (width + 6) <= got; i++)
         {
@@ -322,6 +349,7 @@ namespace bus
         }
         return received && !missing && complete();
     }
+
     /** 逐台确认卸力后核对身份、锁与故障状态。 */
     bool port::inventory(const uint8_t *ids, uint8_t *regs)
     {
@@ -345,24 +373,7 @@ namespace bus
         }
         return true;
     }
-    /** 检查两路发布年龄、采集状态与数值。 */
-    bool healthy(const imu_sample &s)
-    {
-        if(s.status != healthy_status || s.snapshot_us - s.a.published_us > 3000 ||
-           s.snapshot_us - s.f.published_us > 6000)
-        {
-            return false;
-        }
-        for(auto v : {s.a.accel, s.a.gyro, s.f.bias})
-        {
-            if(!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
-            {
-                return false;
-            }
-        }
-        auto q = s.f.q;
-        return std::abs(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z - 1.f) < .001f;
-    }
+
     /** 读取并校验一份完整 PDB 快照。 */
     bool port::snapshot(imu_sample &s)
     {

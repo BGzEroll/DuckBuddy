@@ -111,11 +111,6 @@ namespace servo
         return r[4];
     }
 
-    /** 编码单播探测。 */
-    bool frame::ping(uint8_t id)
-    {
-        return build(id, ping_op, 0);
-    }
     /** 编码寄存器读取。 */
     bool frame::read(uint8_t id, uint8_t address, uint8_t n)
     {

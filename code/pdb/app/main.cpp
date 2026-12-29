@@ -114,13 +114,21 @@ const handler vectors[48] = {
     uint32_t status(uint32_t now, const imu::six_axis *a, const imu::fusion *f)
     {
         uint32_t s = state;
-        if(a)
+        if(a && now - a->published_us > 3000)
         {
-            s |= now - a->published_us > 3000 ? axes_stale : imu::axes_timed ? axes_valid : 0u;
+            s |= axes_stale;
         }
-        if(f)
+        else if(imu::axes_timed)
         {
-            s |= now - f->published_us > 6000 ? fusion_stale : imu::fusion_timed ? fusion_valid : 0u;
+            s |= axes_valid;
+        }
+        if(f && now - f->published_us > 6000)
+        {
+            s |= fusion_stale;
+        }
+        else if(imu::fusion_timed)
+        {
+            s |= fusion_valid;
         }
         if(imu::spi_errors)
         {
@@ -179,7 +187,7 @@ const handler vectors[48] = {
                                    line_errors,
                                    now,
                                    active_cycles,
-                                   unsigned(&_stack - low) * 4};
+                                   uint32_t(&_stack - low) * 4};
                 memcpy(p, data, sizeof data);
                 return sizeof data;
             }
@@ -207,7 +215,7 @@ const handler vectors[48] = {
     void process()
     {
         uint32_t n = ready;
-        int size = pkt.from_host(rx, n);
+        int32_t size = pkt.from_host(rx, n);
         uint32_t bytes = size == 0 ? response() : 0;
         uint32_t count = bytes && bytes <= snapshot_size ? pkt.encode(tx, reply, bytes) : 0;
         __disable_irq();
@@ -266,7 +274,7 @@ void reset()
             process();
         }
     }
-    state = imu::init() ? 0u : unsigned(imu_fault);
+    state = imu::init() ? 0u : uint32_t(imu_fault);
     if(state)
     {
         SysTick_Config(640000);

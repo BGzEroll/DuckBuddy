@@ -6,6 +6,7 @@ ColumnLimit: 110
 BreakBeforeBraces: Allman
 NamespaceIndentation: All
 IndentCaseLabels: true
+DerivePointerAlignment: false
 PointerAlignment: Right
 ReferenceAlignment: Right
 SpaceBeforeParens: Never

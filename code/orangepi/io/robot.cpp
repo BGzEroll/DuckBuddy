@@ -1,6 +1,7 @@
 #include "robot.h"
 #include "servo.h"
 #include "imu.h"
+#include "../../protocol/packet.h"
 #include <algorithm>
 #include <cerrno>
 #include <cmath>

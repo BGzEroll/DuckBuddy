@@ -8,7 +8,6 @@ namespace servo
     extern const uint8_t ids[count];
     enum instruction : uint8_t
     {
-        ping_op = 1,
         read_op = 2,
         write_op = 3,
         sync_read_op = 0x82,
@@ -25,7 +24,6 @@ namespace servo
     {
         uint8_t bytes[260]{0, 255, 255};
         uint32_t size = 0;
-        bool ping(uint8_t id);
         bool read(uint8_t id, uint8_t address, uint8_t n);
         bool write(uint8_t id, uint8_t address, const uint8_t *data, uint32_t n);
         bool sync_read(const uint8_t *ids, uint32_t n, uint32_t address, uint32_t width);
