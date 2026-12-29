@@ -63,6 +63,7 @@ namespace
     bool legs(double *q, const double *target, uint16_t mask)
     {
         constexpr uint16_t both = 0x7c1f;
+        constexpr uint16_t hip_yaw = 1, hip_roll = 2, hip_pitch = 4, knee_pitch = 8, ankle_pitch = 16;
         if(!(mask & both))
         {
             return true;
@@ -84,11 +85,11 @@ namespace
             double pitch = m * q[i + 2], knee = m * q[i + 3], ankle = m * q[i + 4];
             double hi = min({64.5 + 0.66 * ankle, 70 + min(pitch + 35, 0.) * 0.45,
                              70 - max(pitch + 15, 0.) * 0.24 + max(ankle - 7, 0.) * 0.3});
-            if(active & 8)
+            if(active & knee_pitch)
             {
                 q[i + 3] = m * min(knee, partial ? upper_code(hi) : hi);
             }
-            else if((active & 0x14) && knee > hi)
+            else if((active & (hip_pitch | ankle_pitch)) && knee > hi)
             {
                 return false;
             }
@@ -108,14 +109,15 @@ namespace
             uint16_t active = mask >> i;
             double yaw = m * q[i], roll = m * q[i + 1], pitch = m * q[i + 2];
             double clearance = clamp(yaw / 15, 0., 1.) * split;
-            if(!fit(roll, active & 2, -13 - 9 * max(tuck, apart), 14 - 0.24 * (pitch - 20) + 8 * clearance,
-                    partial))
+            if(!fit(roll, active & hip_roll, -13 - 9 * max(tuck, apart),
+                    14 - 0.24 * (pitch - 20) + 8 * clearance, partial))
             {
                 return false;
             }
             double toes = 1.6 * max(roll + 13, 0.) + split * 30 + apart * 8;
             double shell = min(max(0.65 * roll - 9, 0.17 * pitch - 7), 0.);
-            if(!fit(yaw, active & 1, max(shell - tuck * 4 * clamp(-pitch / 20, 0., 1.), -toes - tuck * 15),
+            if(!fit(yaw, active & hip_yaw,
+                    max(shell - tuck * 4 * clamp(-pitch / 20, 0., 1.), -toes - tuck * 15),
                     min(toes, 18 + 9 * split), partial))
             {
                 return false;
@@ -141,12 +143,12 @@ namespace
         {
             return false;
         }
-        constexpr double range[][2] = {{-65, 48}, {-45, 90}, {-145, 145}, {-9, 13}, {0, 21}};
-        for(uint32_t i = 5; i < 10; ++i)
+        constexpr double range[][2] = {{-145, 145}, {-9, 13}, {0, 21}};
+        for(uint32_t i = 7; i < 10; ++i)
         {
             if(mask & (1u << i))
             {
-                q[i] = clamp(q[i], range[i - 5][0], range[i - 5][1]);
+                q[i] = clamp(q[i], range[i - 7][0], range[i - 7][1]);
             }
         }
         // 嘴和点头只有一个可动时，由可动轴让出间隙。
@@ -168,20 +170,23 @@ namespace
         {
             return false;
         }
-        if(!(mask & neck))
-        {
-            q[6] = goal_degrees(q[6]);
-            q[9] = goal_degrees(q[9]);
-        }
-        double lower = q[6] - 105;
+        // 被动颈部无法跟随点头或足部让位，按实际下发的位置码计算。
+        double pitch = mask & neck ? q[6] : goal_degrees(q[6]);
+        double bill = max(0., mask & neck ? q[9] : goal_degrees(q[9]));
+        double lower = pitch - 105, upper = pitch + 20;
         for(uint32_t i : {0u, 10u})
         {
             double m = i ? -1 : 1;
             double clear = clamp(m * q[i + 4] - 35, 0., 25.) * 2;
-            double room = clamp((35 - q[6] - q[9]) * 3, 0., clear);
+            double room = clamp((35 - pitch - bill) * 3, 0., clear);
             lower = max(lower, m * q[i + 3] - m * q[i + 2] - 142 - room);
         }
-        if(!fit(q[5], mask & neck, lower, q[6] + 20, !(mask & nod)))
+        if(mask & neck)
+        {
+            lower = max(lower, -65.);
+            upper = min(upper, 48.);
+        }
+        if(!fit(q[5], mask & neck, lower, upper, !(mask & nod)))
         {
             return false;
         }
