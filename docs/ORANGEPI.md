@@ -37,45 +37,72 @@ cat /sys/module/pdb_uart/refcnt /sys/module/pdb_uart/parameters/rx_dma
 
 驱动原子独占 /dev/pdb-uart7，用户态另取 flock。运行程序与维护工具必须互斥。入口检查 /run/duckbuddy-enable-motion 不存在，同时检查 /dev/shm/duck-policy.transaction 和 /run/duck-gateway/transaction。前一个事务标记在提交 TX 前置为一字节，完整确认回复后清零。不要删除非空标记或靠重开串口假定交接完成。
 
-[发送白名单](../code/orangepi/driver/allow.h) 同时用于 C++ 和内核 DMA 出口。只允许合法单播 PING、READ、明确 ID 的 SYNC_READ 和 PDB 帧。舵机写指令可组帧，真实发送被拒绝。
+[发送白名单](../code/orangepi/driver/allow.h) 同时用于 C++ 和内核 DMA 出口。默认拒绝所有舵机写入。每次独占打开重新授权，运动会话仅放行[规定的 RAM 写帧](PROTOCOL.md)，同时拒绝 PDB 维护指令。
 
 TX 每次提交单个连续描述符，最大 288 B。DMA 完成只归还缓冲区。RX 先行启动，一字节水位，16 KiB 单描述符 BMODE 环。100 µs 定时器按 residue 取实际进度，送入 4 KiB kfifo。关闭时取消定时器并同步终止 DMA。厂商控制器保留扩展描述符引用，其内存随提供者生命周期释放。
 
-普通读取零字节超时后，原持有者可调用 recover_read。驱动核实 TX DMA 回调已过至少 70 ms、USR.BUSY 清零、LSR.TEMT 置位、RX FIFO 和软件队列为空，再恢复接收并用新序号检查 PDB。失败的周期保持无效，不自动补发。坏帧、冲突、扭矩非零或维护交接不明时停止操作，检查现场并重新建立确定的安全会话。
+普通读取零字节超时后，原持有者可调用 robot_recover_read。驱动核实 TX DMA 回调已过至少 70 ms、USR.BUSY 清零、LSR.TEMT 置位、RX FIFO 和软件队列为空，再恢复接收并用新序号检查 PDB。失败的周期保持无效，不自动补发。坏帧、冲突、扭矩非零或维护交接不明时停止操作，检查现场并重新建立确定的安全会话。
 
-## C++17 接口
+## 50 Hz 整机接口
 
-`build/libio.a` 用于直接链接硬件访问程序，`build/libpdb.so` 供 [pdbctl](../code/orangepi/tools/pdbctl) 加载。下面是仅依赖静态库的最小只读示例，保存为 read.cpp。
+应用只需 [robot.h](../code/orangepi/io/robot.h) 和 `build/libio.a`。C、C++17 与 Rust FFI 共用一个不透明会话，结构按目标平台 C ABI 对齐，Rust 对应 `#[repr(C)]`，静态链接顺序为 `-lio -lstdc++ -lm`。不要把这些结构作为线格式。
+
+一个控制线程独占会话。`robot_read` 首次立即执行，之后按 Linux 单调时钟的绝对 20 ms 节拍等待，跳过错失的周期。每拍先同步读取 15 台的 56 起 15 B，再读 116 B IMU，转换后交给上层。上层在同一线程内计算并提交，不再定时等待。下面的示例会写目标，不能当作只读测试。
 
 ```cpp
-#include "periodic.h"
-#include <numeric>
+#include "robot.h"
 
-int main() {
-    direct::hardware hw{};
-    direct::servo_ids ids{};
-    std::iota(ids.begin(), ids.end(), 10);
-    uint8_t regs[direct::count * 71];
-    if (!hw.open(ids, regs)) return 1;
-    direct::periodic io(hw);
-    direct::observation sample{};
-    io.start({});
-    bool ok = io.wait(sample) && sample.updated == 0x7fff;
-    io.stop();
-    return ok && hw.finish() ? 0 : 1;
+// 在已授权、已接管的控制线程中调用。返回值交给上层处理。
+int32_t step(robot_session *s)
+{
+    robot_sample x{};
+    int32_t rc = robot_read(s, &x);
+    if(rc != robot_ok)
+    {
+        return rc;
+    }
+    double q[robot_axes];
+    for(uint32_t j = 0; j < robot_axes; ++j)
+    {
+        q[j] = x.joints[j].position; // 占位计算，替换为上层输出
+    }
+    return robot_write(s, x.tick, q);
 }
 ```
 
 ```sh
-aarch64-linux-gnu-g++ -std=c++17 -O2 -Icode/orangepi/io read.cpp code/orangepi/build/libio.a -pthread -o read
+aarch64-linux-gnu-g++ -std=c++17 -O3 -Icode/orangepi/io -c step.cpp
+# 与调用方一起链接 code/orangepi/build/libio.a
 ```
 
-|接口|语义|
-|---|---|
-|serial_bus|同步访问、超时恢复和统计。内存中保留 requests、timeouts、checksum_errors、frame_errors、device_errors 与 recoveries。stats 读取驱动中断、硬件 OE、线路错误、软件丢弃、DMA 错误及 RX 字节数|
-|servo::frame|原生读写、延迟写及执行、批量目标和同步读写编码，反馈符号位及寄存器见[协议](PROTOCOL.md)|
-|hardware|open 核对从机、身份、扭矩和锁，sample 组合反馈和两路 IMU，finish 复核 15 台|
-|periodic|独立线程按绝对时间调度。latest 非阻塞，wait 等待新拍。submit 只接受下一拍的有效目标，过期不重放，stop 等当前传输完成|
-|observation|检查 valid、updated、slow_mask、tick、skipped 和时间戳。组接收时间是 Linux 收齐时刻，慢字段保留各自更新时间。仅在采集停止后读取共享总线计数|
+1. `robot_init(1)` 选择本机六面修正，其他板用 `robot_init(0)`。初始化失败返回空指针。默认只读，盘点身份、锁、位置模式与卸力状态。维护时单独使用 [pdbctl](IAP.md)。
+2. 需要运动时，首拍前显式调用 `robot_authorize(s)`，检查返回 `robot_ok`。只授权本次独占会话，按原路径尝试将调用线程设为 SCHED_RR 10。它不会写舵机。
+3. 只使用返回 `robot_ok` 的读取结果。姿态累计 25 个有效样本后 `ready` 置位。需要接管时，在读写之间用 `robot_set_torque(s, mask, kp)` 指定整组期望上力位。kp 是按下表排列的 15 个 uint8_t 原始比例增益，调度由上层决定。新轴先写增益并回读，重新采样，在 16 ms 窗口内按实测位置预填，再写扭矩并回读。接管使用已有下垂余量，常规写入不使用该余量或起坐专用放宽。
+4. `robot_set_gain(s, kp)` 只改已上力轴并回读。每拍仅消费一次 `robot_write`，输入 15 个有限弧度值，未驱动轴也要给出用于组合几何判断的姿态。下发前处理髋膝踝、双足、头壳、喙和俯仰架间隙。只有掩码内的轴进入写帧。主动嘴兼顾当前和目标开度，被动嘴使用实测开度。
+5. 低头与支撑动作归上层。颈部仍在高位时禁止卸颈。底层按躯干俯仰与颈角、点头角、屈膝、重力方向、角速度和头颈速度连续 15 拍判定 `head_low`，实际移除颈位时复查。此值只能估计低位稳定，不能证明实体支撑。上层确认支撑后，在读写之间以 `robot_set_torque(s, 0, nullptr)` 释放并检查回读结果。
+6. `robot_shutdown(s)` 销毁会话，绝不自动卸力。已卸力时复核所有 ID，成功返回 `robot_ok`。仍持力返回 `robot_held`。停止发送、超时或进程退出均不代表卸力。异常时先支撑实体，保留事务现场。
 
-默认 50 Hz，每台读取 56 起 15 B，再取完整 IMU。典型往返合计约 11.2 ms。100 Hz 拆分读取曾因调度长尾出现超期，未达到稳定验收。正常运行不落盘保存原始通信。用 [IAP 工具](IAP.md) 的 verify 命令可直接执行 IMU 和 15 台舵机只读检查。
+|返回值|含义|
+|---|---|
+|robot_sent|本拍目标已排空。不能据此认定关节到位|
+|robot_prefilled / robot_idle|本拍已预填实测位置 / 无上力轴，未再发送常规目标|
+|robot_deferred|本拍增益回读成功，超过采样起点后 17 ms，保持原目标。下拍重新读算|
+|robot_late / robot_expired|完整采集超过 20 ms，记住序号但废弃本拍 / 目标过期或已消费|
+|robot_denied / robot_error / robot_unknown|权限或条件不符 / 读写或反馈错误 / 事务或扭矩未确认。不要重放。运动异常即停止本轮控制|
+
+`robot_get_status` 不触发通信。sent 是按实际发送计数量化后的弧度，sent_tick、sent_mask 对应最近一笔目标。torque 表示已确认上力，uncertain 标识扭矩未确认，blocked 表示总线交接未完成。joints 的 target 是舵机回读，position 才是实际位置。
+
+## 本机标定与坐标
+
+|数组下标、掩码位|舵机 ID|CAD / MJCF ctrl 下标|关节顺序|
+|---|---|---|---|
+|0–4|10–14|0–4|左髋偏航、侧摆、俯仰、膝、踝|
+|5–9|20–24|10–14|颈俯仰、点头、头偏航、头侧摆、嘴|
+|10–14|15–19|5–9|右髋偏航、侧摆、俯仰、膝、踝|
+
+- 固定映射及实测端点见 [servo.cpp](../code/orangepi/io/servo.cpp)。15 轴均以零位架 2048 为零，正向计数递减，4096 计数一圈。硬件中位已校正，不叠加旧偏移。CAD 站姿与此零点不同。拆换舵机后须重新核对对应轴。全轴掩码 0x7fff，实验策略的 0x7dff 排除了嘴。
+- 反馈为当拍 rad、rad/s、带符号 mA、V、°C 和有符号负载计数。电流方向按寄存器，速度方向按关节。模型需要的上一拍速度、电流绝对值和观测加工归调用方。
+- [imu.cpp](../code/orangepi/io/imu.cpp) 保留原始传感器值与 SFLP 零偏。安装变换为 y,x,−z，角速度仅扣偏一次。六面修正取自[本机记录](measurements/pdb/six-faces.csv)。q 为躯干到参考系的 wxyz，gravity 为世界向下单位向量投影到躯干系。芯片的 raw_gravity 是比力，单位 m/s²。
+- start_ns、servo_ns、finish_ns 属于 Linux。snapshot_us、published_us 是 MCU 的 32 位微秒，按无符号差计算年龄。ticks 是 IMU 展开的采样计数。用 tick 与 request 追溯控制拍和请求，不能跨时钟域直接相减。
+
+标定依据为实验分支 [joints.csv](https://github.com/BGzEroll/DuckBuddy/blob/7a5358c24f88747625299b7559e58faaaecda088/docs/measurements/direct/joints.csv) 和 [center.csv](https://github.com/BGzEroll/DuckBuddy/blob/7a5358c24f88747625299b7559e58faaaecda088/docs/measurements/direct/center.csv)。该分支的历史运动和约 11.2 ms 全量采集记录不能证明当前库的板端时延或运动表现。

@@ -1,6 +1,6 @@
 # DuckBuddy
 
-DuckBuddy 的硬件底层与机械模型。Orange Pi Zero 3W 是总线唯一主机，直接读取 15 台飞特 HD-1910 2S 和独立 IMU 从机。当前实机接口只允许读取舵机，PDB 可单独在线升级。
+DuckBuddy 的硬件底层与机械模型。Orange Pi Zero 3W 是总线唯一主机，直接读取 15 台飞特 HD-1910 2S 和独立 IMU 从机。默认只读。显式授权后可按轴接管并在 50 Hz 控制拍内提交目标。PDB 可独立在线升级。
 
 ```mermaid
 flowchart LR
@@ -40,6 +40,8 @@ ssh "$BOARD" 'cd ~/pdb-direct/active && ./pdbctl verify --json'  # IMU 和 15 �
 |[code/protocol](code/protocol/)|[共享协议、寄存器与 116 B 快照](docs/PROTOCOL.md)|
 |[model](model/README.md)|FreeCAD 装配、质量属性、转动惯量、运动刚体及 MuJoCo 场景，依据[机械测量](docs/measurements/mechanical/README.md)|
 
-默认 50 Hz 读取全部舵机反馈和 IMU，已通过无动作实测。100 Hz 尚未证明稳定。加速度计 Z 轴存在约 +0.6 g 静态偏移。机械零位、方向、限位和真实运动闭环仍需独立验收。
+上层只需包含 [robot.h](code/orangepi/io/robot.h)，按[同步接口示例](docs/ORANGEPI.md)读取整机物理量、计算并在同拍提交。常规退出不会卸力。首拍写入当前位置也可能上力。
 
-原作者兼容工程和完整实验记录保留在 `feature/pdb-imu-iap-500k` 分支。
+本版通过目标构建、模拟总线与历史回放，尚未在实体上验证新固件与新库的联合运行。
+
+早期兼容工程保留在 `feature/pdb-imu-iap-500k`。历史运动、标定记录和事故通报保留在 `test/r16-autonomous`。

@@ -41,6 +41,6 @@ snapshot_us 是前台准备快照时的 MCU 时间，减去 published_us 只表�
 
 - ticks 的低 32 位为 IMU 原值。以相邻原值的 uint32 差累加到 64 位，跨越自然回绕。启动时读取有符号 INTERNAL_FREQ_FINE，缓存 `tick_us = 1e6 / (46080 × (1 + 0.0013 × fine))` 及秒/刻度。本板 fine 为 −3，约 21.78636 µs/tick。六轴和融合的相邻间隔分别为 46 和 92 tick，各自计算 dt_s，首帧为 0。序号从 1 开始，各自递增。
 - [timebase.h](../code/pdb/app/timebase.h) 在 TIM2 CC1 更新微秒基准。原始计数每 67.109 秒回绕，转换后的 MCU 微秒时间每约 71.58 分钟回绕。published_us 为数据处理完成、快照指针切换前的本地时间。用 `uint32_t(new_us - old_us)` 求差。IMU tick 和 MCU 微秒属于两个时钟域，不能直接相减。复位后重新起算。
-- [units.cpp](../code/pdb/app/units.cpp) 按二进制浮点尾数乘积及一次最近偶数舍入换算。加速度 0.244 mg/count、重力 0.061 mg/count，乘 0.001 × 9.80665 转成 m/s²。角速度 35 mdps/count、零偏 4.375 mdps/count，再从 °/s 转为 rad/s。
+- [imu.cpp](../code/pdb/app/imu.cpp) 按二进制浮点尾数乘积及一次最近偶数舍入换算。加速度 0.244 mg/count、重力 0.061 mg/count，乘 0.001 × 9.80665 转成 m/s²。角速度 35 mdps/count、零偏 4.375 mdps/count，再从 °/s 转为 rad/s。
 - 保留芯片原生右手坐标系。SFLP 输出 binary16 的 XYZ，扩展到 float32 后恢复 W。若舍入使 XYZ 平方和大于 1，归一化 XYZ 并取 W=0，否则 W 为剩余量的平方根。与上一帧点积为负时整体反号。采用 Hamilton 四元数，约定 `v_ref = q ⊗ v_sensor ⊗ q*`。参考系 Z 向上，偏航无绝对北向。重力字段是静止比力参考，理想方向为 `R(q)ᵀ·[0,0,1]`，与物理重力加速度方向相反。零偏为硬件估计。两者独立输出，不从原始六轴扣除。
-- 本板有已知 Z 轴约 +0.6 g 的静态偏移，见[六面记录](measurements/pdb/six-faces.csv)。固件未引入补偿、人工标定、机身变换、附加滤波或软件融合。偏移会影响姿态估计，使用数据闭环前需评估。
+- 本板有已知 Z 轴约 +0.6 g 的静态偏移，见[六面记录](measurements/pdb/six-faces.csv)。固件未引入补偿、人工标定、机身变换、附加滤波或软件融合。本机六面补正由[香橙派侧](ORANGEPI.md)显式选择，换板后重新核对。

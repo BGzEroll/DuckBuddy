@@ -15,7 +15,7 @@ python3 -m pip install mujoco==4.2.0
 python3 -m mujoco.viewer --mjcf=model/mjcf/scene.xml
 ```
 
-[robot.xml](mjcf/robot.xml) 可独立加载，包含机器人、执行器和传感器。[scene.xml](mjcf/scene.xml) 引入机器人，添加地面、灯光和视角。查看器里把控制项 `beak` 从 0 拉到 0.3 rad 可检查张嘴。关节和执行器同名，用名称查找，顺序和符号没有映射到实机 ID。
+[robot.xml](mjcf/robot.xml) 可独立加载，包含机器人、执行器和传感器。[scene.xml](mjcf/scene.xml) 引入机器人，添加地面、灯光和视角。查看器里把控制项 `beak` 从 0 拉到 0.3 rad 可检查张嘴。关节和执行器同名，用名称查找，与实机交互时须按[关节顺序及零点](../docs/ORANGEPI.md)转换。
 
 ## 源文件与导出对应关系
 
