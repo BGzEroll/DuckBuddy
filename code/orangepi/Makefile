@@ -3,8 +3,9 @@ CROSS_COMPILE := $(if $(filter aarch64,$(shell uname -m)),,aarch64-linux-gnu-)
 CC := $(CROSS_COMPILE)gcc
 CXX := $(CROSS_COMPILE)g++
 AR := $(CROSS_COMPILE)ar
-CXXFLAGS := -O3 -std=c++17 -Wall -Wextra -Werror -fPIC -MMD -MP
-io := build/direct.o build/hardware.o build/periodic.o
+# Match the original separately rounded tilt and clearance calculations.
+CXXFLAGS := -O3 -ffp-contract=off -std=c++17 -Wall -Wextra -Werror -fPIC -MMD -MP
+io := build/bus.o build/servo.o build/imu.o build/robot.o
 
 .PHONY: all clean rebuild
 all: build/libio.a build/libpdb.so
@@ -33,8 +34,8 @@ build/libio.a: $(io)
 	rm -f $@
 	$(AR) rcs $@ $(io)
 
-build/libpdb.so: build/direct.o build/maint.o
-	$(CXX) -shared $(filter %.o,$^) -o $@
+build/libpdb.so: build/maint.o build/libio.a
+	$(CXX) -shared -Wl,--exclude-libs,libio.a $^ -o $@
 
 -include $(io:.o=.d) build/maint.d
 clean:

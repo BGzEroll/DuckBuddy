@@ -25,7 +25,6 @@ static inline bool servo_ram(unsigned int addr, unsigned int width, const unsign
 	return false;
 }
 
-
 static inline bool allow_frame(const unsigned char *p, unsigned int size, bool motion)
 {
 	unsigned int n, i, sum = 0, mask = 0, step;
