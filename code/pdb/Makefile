@@ -1,4 +1,4 @@
-SRC := $(addprefix app/,main.cpp imu.cpp stream.cpp units.cpp)
+SRC := $(addprefix app/,main.cpp imu.cpp)
 CORE := mpu_armv7.h core_cm0plus.h cmsis_compiler.h cmsis_gcc.h cmsis_version.h
 DEVICE := stm32g031xx.h system_stm32g0xx.h
 INCLUDE := build/include
@@ -15,7 +15,7 @@ factory: build/factory.bin build/factory.elf
 
 build/boot.elf: FLAGS += -Os -DBOOT
 build/boot.elf: boot/main.cpp $(wildcard boot/*.h) $(SHARED)
-build/pdb.elf: $(SRC) $(wildcard app/*.h) ../protocol/imu.h ../protocol/snapshot.h $(SHARED)
+build/pdb.elf: $(SRC) $(wildcard app/*.h) ../protocol/snapshot.h $(SHARED)
 build/boot.elf build/pdb.elf:
 	arm-none-eabi-g++ -E -P -x c++ $(FLAGS) linker/flash.ld -o $@.ld
 	arm-none-eabi-g++ $(FLAGS) -I$(INCLUDE) $(filter %.cpp,$^) --specs=nano.specs -nostartfiles \
