@@ -208,11 +208,11 @@ namespace servo
         return sync_write(list, n, 42, 6, data);
     }
     /** 检查实测单轴行程，不将接管余量用于目标。 */
-    bool in_range(const double *q)
+    bool in_range(const double *q, uint16_t mask)
     {
         for(uint32_t j = 0; j < count; ++j)
         {
-            if(!(angle(travel[j][1]) <= q[j] && q[j] <= angle(travel[j][0])))
+            if((mask & (1u << j)) && !(angle(travel[j][1]) <= q[j] && q[j] <= angle(travel[j][0])))
             {
                 return false;
             }
