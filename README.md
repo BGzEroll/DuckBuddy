@@ -37,7 +37,7 @@ ssh "$BOARD" 'cd ~/pdb-direct/active && ./pdbctl verify --json'  # IMU 和 15 �
 |---|---|
 |[code/pdb](code/pdb/)|[MCU 和 IMU 数据语义](docs/PDB.md)、[分区、升级与救援](docs/IAP.md)|
 |[code/orangepi](code/orangepi/)|[UART7 驱动、部署与 C++ 接口](docs/ORANGEPI.md)、[A733 平台能力](docs/ORANGEPI_CAPABILITIES.md)|
-|[code/protocol](code/protocol/)|[共享协议、寄存器与 116 B 快照](docs/PROTOCOL.md)|
+|[code/protocol](code/protocol/)|[共享协议、寄存器与 92 B 快照](docs/PROTOCOL.md)|
 |[model](model/README.md)|FreeCAD 装配、质量属性、转动惯量、运动刚体及 MuJoCo 场景，依据[机械测量](docs/measurements/mechanical/README.md)|
 
 上层只需包含 [robot.h](code/orangepi/io/robot.h)，按[同步接口示例](docs/ORANGEPI.md)读取整机物理量、计算并在同拍提交。常规退出不会卸力。首拍写入当前位置也可能上力。

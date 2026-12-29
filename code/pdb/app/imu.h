@@ -9,6 +9,7 @@ namespace imu
     void dma_irq();
     extern volatile uint32_t spi_errors;
     extern uint32_t overflows, time_errors;
+    extern bool axes_timed, fusion_timed;
     bool pending();
     void process(); // 前台单次最多解析一个 FIFO 批次，不等待硬件
     float tick_us();

@@ -49,7 +49,7 @@ namespace imu
             return false;
         }
         initialized = true;
-        s.tick_us = raw.tick_us;
+        s.tick_us = tick_us;
         s.snapshot_us = snapshot_us = raw.snapshot_us;
         s.ticks[0] = ticks[0] = a.ticks;
         s.ticks[1] = ticks[1] = f.ticks;
@@ -57,11 +57,8 @@ namespace imu
         s.published_us[1] = f.published_us;
         s.sequence[0] = sequence[0] = a.sequence;
         s.sequence[1] = sequence[1] = f.sequence;
-        s.dt_s[0] = a.dt_s;
-        s.dt_s[1] = f.dt_s;
         copy(s.raw_accel, a.accel);
         copy(s.raw_gyro, a.gyro);
-        copy(s.raw_gravity, f.gravity);
         copy(s.bias, f.bias);
         s.raw_q[0] = f.q.w;
         s.raw_q[1] = f.q.x;

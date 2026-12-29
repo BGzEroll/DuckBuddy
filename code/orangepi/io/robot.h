@@ -38,9 +38,9 @@ extern "C"
     {
         uint64_t ticks[2];
         uint32_t snapshot_us, published_us[2], sequence[2]; // 六轴、融合
-        float tick_us, dt_s[2];
-        float raw_accel[3], raw_gyro[3], raw_q[4], raw_gravity[3], bias[3]; // 传感器系
-        double accel[3], gyro[3], q[4], gravity[3]; // 躯干系，m/s²、rad/s、wxyz、单位下向量
+        float tick_us;
+        float raw_accel[3], raw_gyro[3], raw_q[4], bias[3]; // 传感器系
+        double accel[3], gyro[3], q[4], gravity[3];         // 躯干系，m/s²、rad/s、wxyz、单位下向量
     } robot_imu;
 
     typedef struct robot_sample

@@ -108,12 +108,16 @@ class controller:
         require(not info["app"], "not in boot")
         return info
 
+    def config(self):
+        return struct.unpack("<7f", self.call(0x11, length=28))
+
     def snapshot(self):
-        values = struct.unpack("<fIIQI7fIQI11fI", self.call(0x10, length=116))
-        return (*values[:3], values[3:13], values[13:])
+        values = struct.unpack("<IIQI6fIQI7fI", self.call(0x10, length=92))
+        return (*values[:2], values[2:11], values[11:])
 
     def sample(self):
-        tick, stamp, status, a, f = self.snapshot()
+        tick = self.config()[0]
+        stamp, status, a, f = self.snapshot()
         return {
             "tick_us": tick,
             "snapshot_us": stamp,
@@ -121,19 +125,16 @@ class controller:
             "axes": {
                 "ticks": a[0],
                 "published_us": a[1],
-                "dt_s": a[2],
-                "accel": a[3:6],
-                "gyro": a[6:9],
-                "sequence": a[9],
+                "accel": a[2:5],
+                "gyro": a[5:8],
+                "sequence": a[8],
             },
             "fusion": {
                 "ticks": f[0],
                 "published_us": f[1],
-                "dt_s": f[2],
-                "q": f[3:7],
-                "gravity": f[7:10],
-                "bias": f[10:13],
-                "sequence": f[13],
+                "q": f[2:6],
+                "bias": f[6:9],
+                "sequence": f[9],
             },
         }
 
@@ -147,19 +148,17 @@ class controller:
             ),
             f"image mismatch {info}",
         )
+        require(20 < self.config()[0] < 24, "IMU tick_us")
         start = self.health()
         prev = None
         for i in range(31):
-            tick, stamp, status, a, f = self.snapshot()
+            stamp, status, a, f = self.snapshot()
             require(
                 status == 3
-                and 20 < tick < 24
                 and all(map(math.isfinite, a + f))
-                and abs(sum(q * q for q in f[3:7]) - 1) < 0.001
+                and abs(sum(q * q for q in f[2:6]) - 1) < 0.001
                 and (stamp - a[1]) % 2**32 <= 3000
-                and (stamp - f[1]) % 2**32 <= 6000
-                and 0 < a[2] < 0.01
-                and 0 < f[2] < 0.01,
+                and (stamp - f[1]) % 2**32 <= 6000,
                 f"IMU health {status}",
             )
             if prev is None:
@@ -186,9 +185,9 @@ class controller:
             "health": h,
             "hz": hz,
             "active": (h[7] - start[7]) % 2**32 / 64 / ((h[6] - start[6]) % 2**32),
-            "accel": a[3:6],
-            "gyro": a[6:9],
-            "q": f[3:7],
+            "accel": a[2:5],
+            "gyro": a[5:8],
+            "q": f[2:6],
             "registers": self.inventory(),
         }
 
@@ -298,7 +297,7 @@ def main():
         if args.action == "imu":
             result = c.sample()
         elif args.action == "config":
-            result = struct.unpack("<7f", c.call(0x11, length=28))
+            result = c.config()
         else:
             fields = "status spi fifo time echo line us cycles stack".split()
             result = dict(zip(fields, c.health()))

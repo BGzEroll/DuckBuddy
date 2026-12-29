@@ -272,11 +272,15 @@ namespace robot
         {
             auto s = std::make_unique<robot_session>();
             uint32_t info[9];
+            float config[7];
             if(!s->link.open_port() || !s->link.call(pdb_device, info, sizeof info) || info[0] != 1 ||
-               info[1] != 1 || info[6] != PDB_MARK || info[7] != PDB_APP || !s->motors.inspect())
+               info[1] != 1 || info[6] != PDB_MARK || info[7] != PDB_APP ||
+               !s->link.call(pdb_config, config, sizeof config) || !(config[0] > 20 && config[0] < 24) ||
+               !s->motors.inspect())
             {
                 return nullptr;
             }
+            s->filter.tick_us = config[0];
             s->filter.six_face = six_face;
             return s.release();
         }

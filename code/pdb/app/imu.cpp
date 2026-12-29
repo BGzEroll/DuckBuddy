@@ -255,6 +255,13 @@ namespace
         return {w, x, y, z};
     }
 
+    // 仅判断本路相邻发布的芯片时隙。首帧没有间隔，下次正常发布即可恢复。
+    bool valid_interval(uint64_t previous)
+    {
+        float dt = uint32_t(slot.ticks - previous) * tick_seconds;
+        return dt > 0 && dt < .01;
+    }
+
     // 写入非活动槽，全部字段就绪后才切换单个对齐指针。
     void publish_axes()
     {
@@ -265,7 +272,7 @@ namespace
         a.ticks = slot.ticks;
         a.accel = scale(slot.accel, 0.000244f * g);
         a.gyro = scale(slot.gyro, 0.035f * rad);
-        a.dt_s = previous ? uint32_t(a.ticks - previous->ticks) * tick_seconds : 0.0f;
+        axes_timed = previous && valid_interval(previous->ticks);
         const uint32_t cycles = TIM2->CNT;
         a.published_us = clock64::microseconds(cycles);
         __DMB();
@@ -280,9 +287,8 @@ namespace
         f.sequence = previous ? previous->sequence + 1 : 1;
         f.ticks = slot.ticks;
         f.q = rotation(slot.xyz, previous);
-        f.gravity = scale(slot.gravity, 0.000061f * g);
         f.bias = scale(slot.bias, 0.004375f * rad);
-        f.dt_s = previous ? uint32_t(f.ticks - previous->ticks) * tick_seconds : 0.0f;
+        fusion_timed = previous && valid_interval(previous->ticks);
         const uint32_t cycles = TIM2->CNT;
         f.published_us = clock64::microseconds(cycles);
         __DMB();
@@ -387,6 +393,7 @@ namespace imu
 {
     volatile uint32_t spi_errors;
     uint32_t overflows, time_errors;
+    bool axes_timed, fusion_timed;
     /** 配置 SPI、IMU 与定时触发，核对身份和量程。 */
     bool init()
     {

@@ -33,7 +33,7 @@ const handler vectors[48] = {
     static_assert(USART2_IRQn == 28);
     packet pkt;
     // APP 只收空载荷请求。超过 12 B 的整段流量丢到下一次空闲。
-    // 116 B 快照是最长回复，正文不足 254 B，COBS 只多一个字节。
+    // 92 B 快照是最长回复，正文不足 254 B，COBS 只多一个字节。
     constexpr uint32_t request_size = 12;
     uint8_t rx[request_size], tx[11 + snapshot_size];
     volatile uint32_t used, ready, echo, length, echo_errors, line_errors;
@@ -116,11 +116,11 @@ const handler vectors[48] = {
         uint32_t s = state;
         if(a)
         {
-            s |= now - a->published_us > 3000 ? axes_stale : axes_valid;
+            s |= now - a->published_us > 3000 ? axes_stale : imu::axes_timed ? axes_valid : 0u;
         }
         if(f)
         {
-            s |= now - f->published_us > 6000 ? fusion_stale : fusion_valid;
+            s |= now - f->published_us > 6000 ? fusion_stale : imu::fusion_timed ? fusion_valid : 0u;
         }
         if(imu::spi_errors)
         {
@@ -185,7 +185,7 @@ const handler vectors[48] = {
             }
             case pdb_snapshot:
             {
-                imu_sample s{imu::tick_us(), now, status(now, a, f), {}, {}};
+                imu_sample s{now, status(now, a, f), {}, {}};
                 if(a)
                 {
                     s.a = *a;

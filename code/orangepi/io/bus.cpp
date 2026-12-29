@@ -348,13 +348,12 @@ namespace bus
     /** 检查两路发布年龄、采集状态与数值。 */
     bool healthy(const imu_sample &s)
     {
-        if(s.status != healthy_status || !(s.tick_us > 20 && s.tick_us < 24) ||
-           s.snapshot_us - s.a.published_us > 3000 || s.snapshot_us - s.f.published_us > 6000 ||
-           !(s.a.dt_s > 0 && s.a.dt_s < .01 && s.f.dt_s > 0 && s.f.dt_s < .01))
+        if(s.status != healthy_status || s.snapshot_us - s.a.published_us > 3000 ||
+           s.snapshot_us - s.f.published_us > 6000)
         {
             return false;
         }
-        for(auto v : {s.a.accel, s.a.gyro, s.f.gravity, s.f.bias})
+        for(auto v : {s.a.accel, s.a.gyro, s.f.bias})
         {
             if(!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
             {

@@ -47,7 +47,9 @@ TX 每次提交单个连续描述符，最大 288 B。DMA 完成只归还缓冲�
 
 应用只需 [robot.h](../code/orangepi/io/robot.h) 和 `build/libio.a`。C、C++17 与 Rust FFI 共用一个不透明会话，结构按目标平台 C ABI 对齐，Rust 对应 `#[repr(C)]`，静态链接顺序为 `-lio -lstdc++ -lm`。不要把这些结构作为线格式。
 
-一个控制线程独占会话。`robot_read` 首次立即执行，之后按 Linux 单调时钟的绝对 20 ms 节拍等待，跳过错失的周期。每拍先同步读取 15 台的 56 起 15 B，再读 116 B IMU，转换后交给上层。上层在同一线程内计算并提交，不再定时等待。下面的示例会写目标，不能当作只读测试。
+**升级须配套更新 PDB APP、libio.a、libpdb.so 与 pdbctl。** 快照按长度区分，错配会导致事务失败。robot_imu 移除 dt_s 和 raw_gravity，连带改变 robot_sample 的 ABI。函数调用不变，调用方和语言绑定须按新 robot.h 更新并重新编译、链接。
+
+一个控制线程独占会话。`robot_read` 首次立即执行，之后按 Linux 单调时钟的绝对 20 ms 节拍等待，跳过错失的周期。舵机和 IMU 均按 50 Hz 读取，每拍先同步读取 15 台的 56 起 15 B，再读 92 B IMU，转换后交给上层。上层在同一线程内计算并提交，不再定时等待。下面的示例会写目标，不能当作只读测试。
 
 ```cpp
 #include "robot.h"
@@ -102,7 +104,7 @@ aarch64-linux-gnu-g++ -std=c++17 -O3 -Icode/orangepi/io -c step.cpp
 
 - 固定映射及实测端点见 [servo.cpp](../code/orangepi/io/servo.cpp)。15 轴均以零位架 2048 为零，正向计数递减，4096 计数一圈。硬件中位已校正，不叠加旧偏移。CAD 站姿与此零点不同。拆换舵机后须重新核对对应轴。全轴掩码 0x7fff，实验策略的 0x7dff 排除了嘴。
 - 反馈为当拍 rad、rad/s、带符号 mA、V、°C 和有符号负载计数。电流方向按寄存器，速度方向按关节。模型需要的上一拍速度、电流绝对值和观测加工归调用方。
-- [imu.cpp](../code/orangepi/io/imu.cpp) 保留原始传感器值与 SFLP 零偏。安装变换为 y,x,−z，角速度仅扣偏一次。六面修正取自[本机记录](measurements/pdb/six-faces.csv)。q 为躯干到参考系的 wxyz，gravity 为世界向下单位向量投影到躯干系。芯片的 raw_gravity 是比力，单位 m/s²。
-- start_ns、servo_ns、finish_ns 属于 Linux。snapshot_us、published_us 是 MCU 的 32 位微秒，按无符号差计算年龄。ticks 是 IMU 展开的采样计数。用 tick 与 request 追溯控制拍和请求，不能跨时钟域直接相减。
+- [imu.cpp](../code/orangepi/io/imu.cpp) 保留原始传感器值与 SFLP 零偏。安装变换为 y,x,−z，角速度仅扣偏一次。六面修正取自[本机记录](measurements/pdb/six-faces.csv)。q 为躯干到参考系的 wxyz，gravity 为世界向下单位向量投影到躯干系。该向量由修正后的四元数计算。
+- start_ns、servo_ns、finish_ns 属于 Linux。snapshot_us、published_us 是 MCU 的 32 位微秒，按无符号差计算年龄。ticks 是 IMU 展开的采样计数。tick_us 从初始化时的一次 CONFIG 读取并缓存。用 tick 与 request 追溯控制拍和请求，不能跨时钟域直接相减。
 
 标定依据为实验分支 [joints.csv](https://github.com/BGzEroll/DuckBuddy/blob/7a5358c24f88747625299b7559e58faaaecda088/docs/measurements/direct/joints.csv) 和 [center.csv](https://github.com/BGzEroll/DuckBuddy/blob/7a5358c24f88747625299b7559e58faaaecda088/docs/measurements/direct/center.csv)。该分支的历史运动和约 11.2 ms 全量采集记录不能证明当前库的板端时延或运动表现。

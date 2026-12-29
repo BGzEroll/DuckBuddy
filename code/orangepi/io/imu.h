@@ -7,6 +7,7 @@ namespace imu
 
     struct attitude
     {
+        float tick_us;
         bool six_face = false;
         uint32_t samples = 0, previous_us = 0;
         std::array<double, 3> up{}, prior{};
