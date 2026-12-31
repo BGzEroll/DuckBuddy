@@ -29,7 +29,7 @@ namespace
         return deg * (pi / 180);
     }
 
-    // 分轴时在组合边界内选取可发送的位置码。被动轴只参与判断。
+    // 组合边界向内取可发送的码，单轴行程仍按原方式取最近码。
     constexpr double step = 360. / 4096;
     double goal_degrees(double deg)
     {
@@ -40,35 +40,76 @@ namespace
         return std::floor(deg / step) * step;
     }
 
-    bool fit(double &angle, bool driven, double lo, double hi, bool partial)
+    struct interval
     {
-        if(!driven)
+        double lo, hi;
+
+        bool fit(double &angle) const
         {
-            return lo <= angle && angle <= hi;
+            double first = -upper_code(-lo), last = upper_code(hi);
+            if(first > last)
+            {
+                return false;
+            }
+            angle = clamp(angle, first, last);
+            return true;
         }
-        if(partial)
+
+        // 被动轴不动，只拒绝相邻轴引入或加剧的干涉。
+        bool worsens(double fixed, interval before) const
         {
-            lo = -upper_code(-lo);
-            hi = upper_code(hi);
+            return (fixed < lo && lo > before.lo) || (fixed > hi && hi < before.hi);
         }
-        if(lo > hi)
-        {
-            return false;
-        }
-        angle = clamp(angle, lo, hi);
-        return true;
+    };
+
+    double knee_max(double pitch, double ankle)
+    {
+        return min({64.5 + 0.66 * ankle, 70 + min(pitch + 35, 0.) * 0.45,
+                    70 - max(pitch + 15, 0.) * 0.24 + max(ankle - 7, 0.) * 0.3});
     }
 
-    // 左右腿先镜像到左腿坐标。分轴时先确定髋、膝、踝，再计算两脚间隙。
-    bool legs(double *q, const double *target, uint16_t mask)
+    // 双足间隙取决于两腿的前后分离、收膝程度及踝部距离。
+    struct feet
+    {
+        double split, tuck, apart;
+
+        explicit feet(const double *q)
+        {
+            split = clamp(abs(q[2] + q[12]) - 55., 0., 35.) / 35;
+            tuck = clamp((min(q[3], -q[13]) - 30) / 30, 0., 1.);
+            auto ankle_x = [](double hip, double knee)
+            { return 42 * std::sin(radians(-58 - hip)) + 45 * std::sin(radians(knee - hip - 2)); };
+            double gap = abs(ankle_x(q[2], q[3]) - ankle_x(-q[12], -q[13]));
+            double straight = max(1 - max(abs(q[0]), abs(q[10])) / 12, 0.);
+            apart = clamp((gap - 53) / 20, 0., 1.) * straight;
+        }
+
+        interval roll(double yaw, double pitch) const
+        {
+            double clearance = clamp(yaw / 15, 0., 1.) * split;
+            return {-13 - 9 * max(tuck, apart), 14 - 0.24 * (pitch - 20) + 8 * clearance};
+        }
+
+        interval yaw(double roll, double pitch) const
+        {
+            double toes = 1.6 * max(roll + 13, 0.) + split * 30 + apart * 8;
+            double shell = min(max(0.65 * roll - 9, 0.17 * pitch - 7), 0.);
+            return {max(shell - tuck * 4 * clamp(-pitch / 20, 0., 1.), -toes - tuck * 15),
+                    min(toes, 18 + 9 * split)};
+        }
+    };
+
+    bool legs(double *q, const double *measured, uint16_t mask)
     {
         constexpr uint16_t both = 0x7c1f;
-        constexpr uint16_t hip_yaw = 1, hip_roll = 2, hip_pitch = 4, knee_pitch = 8, ankle_pitch = 16;
+        constexpr uint16_t hip_yaw = 1, hip_roll = 2, knee_pitch = 8;
         if(!(mask & both))
         {
             return true;
         }
-        bool partial = (mask & both) != both;
+        bool full = (mask & both) == both;
+        // 双腿全驱动沿用请求姿态生成连续目标，分轴时以实测姿态为干涉基准。
+        feet initial(full ? q : measured);
         constexpr double range[][2] = {{-19, 27}, {-22, 22}, {-82, 65}, {-55, 70}, {-18, 67}};
         for(uint32_t i : {0u, 10u})
         {
@@ -78,47 +119,49 @@ namespace
             {
                 if(active & (1u << k))
                 {
-                    double angle = m * clamp(m * q[i + k], range[k][0], range[k][1]);
-                    q[i + k] = partial ? goal_degrees(angle) : angle;
+                    q[i + k] = m * clamp(m * q[i + k], range[k][0], range[k][1]);
                 }
             }
-            double pitch = m * q[i + 2], knee = m * q[i + 3], ankle = m * q[i + 4];
-            double hi = min({64.5 + 0.66 * ankle, 70 + min(pitch + 35, 0.) * 0.45,
-                             70 - max(pitch + 15, 0.) * 0.24 + max(ankle - 7, 0.) * 0.3});
+            if(full)
+            {
+                double pitch = m * q[i + 2];
+                auto roll = initial.roll(m * q[i], pitch);
+                q[i + 1] = m * clamp(m * q[i + 1], roll.lo, roll.hi);
+                auto yaw = initial.yaw(m * q[i + 1], pitch);
+                q[i] = m * clamp(m * q[i], yaw.lo, yaw.hi);
+                q[i + 3] = m * min(m * q[i + 3], knee_max(pitch, m * q[i + 4]));
+            }
+            for(uint32_t k = i; k < i + 5; ++k)
+            {
+                q[k] = goal_degrees(q[k]);
+            }
+            double hi = knee_max(m * q[i + 2], m * q[i + 4]);
             if(active & knee_pitch)
             {
-                q[i + 3] = m * min(knee, partial ? upper_code(hi) : hi);
+                q[i + 3] = m * min(m * q[i + 3], upper_code(hi));
             }
-            else if((active & (hip_pitch | ankle_pitch)) && knee > hi)
+            else if(m * q[i + 3] > hi && hi < knee_max(m * measured[i + 2], m * measured[i + 4]))
             {
                 return false;
             }
         }
-        // 双腿全部驱动时沿用原始请求计算双足间隙。
-        auto pose = [&](uint32_t i) { return partial ? q[i] : degrees(target[i]); };
-        double split = clamp(abs(pose(2) + pose(12)) - 55., 0., 35.) / 35;
-        double tuck = clamp((min(pose(3), -pose(13)) - 30) / 30, 0., 1.);
-        auto ankle_x = [](double hip, double knee)
-        { return 42 * std::sin(radians(-58 - hip)) + 45 * std::sin(radians(knee - hip - 2)); };
-        double gap = abs(ankle_x(pose(2), pose(3)) - ankle_x(-pose(12), -pose(13)));
-        double straight = max(1 - max(abs(pose(0)), abs(pose(10))) / 12, 0.);
-        double apart = clamp((gap - 53) / 20, 0., 1.) * straight;
+        // 用髋、膝的最终位置码计算双足间隙，再决定侧摆和偏航。
+        feet final_pose(q);
         for(uint32_t i : {0u, 10u})
         {
             double m = i ? -1 : 1;
             uint16_t active = mask >> i;
             double yaw = m * q[i], roll = m * q[i + 1], pitch = m * q[i + 2];
-            double clearance = clamp(yaw / 15, 0., 1.) * split;
-            if(!fit(roll, active & hip_roll, -13 - 9 * max(tuck, apart),
-                    14 - 0.24 * (pitch - 20) + 8 * clearance, partial))
+            double old_pitch = m * measured[i + 2];
+            auto lateral = final_pose.roll(yaw, pitch);
+            if(active & hip_roll ? !lateral.fit(roll)
+                                 : lateral.worsens(roll, initial.roll(m * measured[i], old_pitch)))
             {
                 return false;
             }
-            double toes = 1.6 * max(roll + 13, 0.) + split * 30 + apart * 8;
-            double shell = min(max(0.65 * roll - 9, 0.17 * pitch - 7), 0.);
-            if(!fit(yaw, active & hip_yaw,
-                    max(shell - tuck * 4 * clamp(-pitch / 20, 0., 1.), -toes - tuck * 15),
-                    min(toes, 18 + 9 * split), partial))
+            auto turn = final_pose.yaw(roll, pitch);
+            if(active & hip_yaw ? !turn.fit(yaw)
+                                : turn.worsens(yaw, initial.yaw(m * measured[i + 1], old_pitch)))
             {
                 return false;
             }
@@ -128,8 +171,17 @@ namespace
         return true;
     }
 
+    double foot_limit(const double *q, uint32_t i)
+    {
+        double m = i ? -1 : 1;
+        double clear = clamp(m * q[i + 4] - 35, 0., 25.) * 2;
+        double room = clamp((35 - q[6] - max(q[9], 0.)) * 3, 0., clear);
+        return m * (q[i + 3] - q[i + 2]) - 142 - room;
+    }
+
     bool transition(const double *target, const robot_joint *j, uint16_t mask, double *q)
     {
+        double measured[robot_axes];
         constexpr uint16_t nod = 1u << 6, pan = 1u << 7, tilt = 1u << 8;
         for(uint32_t i = 0; i < robot_axes; i++)
         {
@@ -137,9 +189,10 @@ namespace
             {
                 return false;
             }
-            q[i] = degrees(mask & (1u << i) ? target[i] : j[i].position);
+            measured[i] = goal_degrees(degrees(j[i].position));
+            q[i] = mask & (1u << i) ? degrees(target[i]) : measured[i];
         }
-        if(!legs(q, target, mask))
+        if(!legs(q, measured, mask))
         {
             return false;
         }
@@ -151,52 +204,59 @@ namespace
                 q[i] = clamp(q[i], range[i - 7][0], range[i - 7][1]);
             }
         }
-        // 嘴和点头只有一个可动时，由可动轴让出间隙。
-        double opening = degrees(max(j[9].position, 0.));
-        if(mask & nod)
+        // 主动嘴同时为当前开度和目标开度留出间隙。
+        if(mask & mouth)
         {
-            double hi = 90 - max(opening, q[9]);
-            double lo = mask & neck ? -45 : max(-45., q[5] - 20);
-            if(!(mask & neck))
-            {
-                hi = min(hi, q[5] + 105);
-            }
-            if(!fit(q[6], true, lo, hi, !(mask & neck)))
+            q[9] = goal_degrees(q[9]);
+            if(!(mask & nod) && !interval{0, 90 - q[6]}.fit(q[9]))
             {
                 return false;
             }
         }
-        else if((mask & mouth) && !fit(q[9], true, 0, 90 - q[6], true))
+        if(mask & nod)
         {
-            return false;
+            interval pitch{-45, 90 - max({0., measured[9], q[9]})};
+            if(!(mask & neck))
+            {
+                pitch.lo = max(pitch.lo, q[5] - 20);
+                pitch.hi = min(pitch.hi, q[5] + 105);
+            }
+            if(!pitch.fit(q[6]))
+            {
+                return false;
+            }
+            q[6] = goal_degrees(q[6]);
         }
-        // 被动颈部无法跟随点头或足部让位，按实际下发的位置码计算。
-        double pitch = mask & neck ? q[6] : goal_degrees(q[6]);
-        double bill = max(0., mask & neck ? q[9] : goal_degrees(q[9]));
-        double lower = pitch - 105, upper = pitch + 20;
-        for(uint32_t i : {0u, 10u})
-        {
-            double m = i ? -1 : 1;
-            double clear = clamp(m * q[i + 4] - 35, 0., 25.) * 2;
-            double room = clamp((35 - pitch - bill) * 3, 0., clear);
-            lower = max(lower, m * q[i + 3] - m * q[i + 2] - 142 - room);
-        }
+        // 颈部被动时，分别比较左右足的间隙，不把原有冲突算到另一侧。
         if(mask & neck)
         {
-            lower = max(lower, -65.);
-            upper = min(upper, 48.);
+            double lower = max({goal_degrees(-65), q[6] - 105, foot_limit(q, 0), foot_limit(q, 10)});
+            if(!interval{lower, min(goal_degrees(48), q[6] + 20)}.fit(q[5]))
+            {
+                return false;
+            }
         }
-        if(!fit(q[5], mask & neck, lower, upper, !(mask & nod)))
+        else
         {
-            return false;
+            for(uint32_t i : {0u, 10u})
+            {
+                double limit = foot_limit(q, i);
+                if(q[5] < limit && limit > foot_limit(measured, i))
+                {
+                    return false;
+                }
+            }
         }
-        if((mask & pan) && !(mask & tilt))
-        {
-            q[7] = goal_degrees(q[7]);
-        }
+        auto beyond = [&](uint32_t i, double limit)
+        { return max(abs(measured[i]), degrees(abs(j[i].target))) > limit; };
+        // 先按请求选区。中心区允许大侧摆，偏航不能因舍入跨过 10°。
         if(abs(q[7]) > 10 && (mask & tilt))
         {
             q[8] = clamp(q[8], -3., 3.);
+        }
+        if((mask & pan) && abs(q[7]) <= 10 && (abs(goal_degrees(q[8])) > 3 || beyond(8, 3.1)))
+        {
+            q[7] = clamp(q[7], -upper_code(10), upper_code(10));
         }
         for(uint32_t i = 0; i < robot_axes; i++)
         {
@@ -204,12 +264,10 @@ namespace
         }
         // 保留先转弧度再判界的舍入顺序，尤其是 3° 侧摆边界。
         // 偏航和侧摆跨区时先经过两区交集。读回目标和实测位置都须通过。
-        auto beyond = [&](uint32_t i, double limit)
-        { return degrees(max(abs(j[i].position), abs(j[i].target))) > limit; };
         if((mask & pan) && degrees(abs(q[7])) > 10 &&
            (beyond(8, 3.1) || (!(mask & tilt) && degrees(abs(q[8])) > 3)))
         {
-            double limit = radians(mask & tilt ? 10 : upper_code(10));
+            double limit = radians(upper_code(10));
             q[7] = clamp(j[7].target, -limit, limit);
             if(mask & tilt)
             {
