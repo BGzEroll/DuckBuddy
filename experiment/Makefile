@@ -41,3 +41,9 @@ $(OUT)/manual-sim: manual.cpp $(io)/bus.cpp $(io)/servo.cpp $(headers) test/bus.
 
 $(OUT)/regression: test/regression.cpp test/bus.h $(driver) $(baseline) $(headers) | $(OUT)
 	$(CROSS)g++ $(flags) -I$(io)/../motion $(filter %.cpp,$^) $(lib) $(virtual) -o $@
+
+$(OUT)/probe: real2sim/probe.cpp $(driver) $(headers) | $(OUT)
+	$(CROSS)g++ $(flags) $(filter %.cpp,$^) -o $@
+
+$(OUT)/probe-sim: real2sim/probe.cpp test/bus.h $(driver) $(headers) | $(OUT)
+	$(CROSS)g++ $(flags) -DSIMULATED $(filter %.cpp,$^) $(virtual) -o $@
