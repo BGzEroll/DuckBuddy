@@ -164,7 +164,9 @@ namespace motion
                 }
                 if(right < -20)
                 {
-                    z[8] += correction;
+                    // 左脚仍明显前倾时，提前回收颈部。与原俯仰修正取大，不叠加幅度。
+                    double lead = clamp(4 * (left - 6), 0., 14.);
+                    z[8] += max(lead, correction);
                 }
                 if(advance(std::hypot(left, right) - 11, max(std::abs(dp), std::abs(dr)) - 54))
                 {
