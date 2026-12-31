@@ -178,7 +178,11 @@ namespace
         double room = clamp((35 - q[6] - max(q[9], 0.)) * 3, 0., clear);
         return m * (q[i + 3] - q[i + 2]) - 142 - room;
     }
+} // namespace
 
+namespace servo
+{
+    /** 以当拍实测姿态计算可发目标，供正式提交和只读推理共用，不访问总线。 */
     bool transition(const double *target, const robot_joint *j, uint16_t mask, double *q)
     {
         double measured[robot_axes];
@@ -280,7 +284,10 @@ namespace
         }
         return servo::in_range(q, mask);
     }
+} // namespace servo
 
+namespace
+{
     bool supported(const robot_sample &s, const robot_sample &previous)
     {
         const auto &j = s.joints;
@@ -409,7 +416,7 @@ struct robot_session
             return robot_idle;
         }
         double q[robot_axes];
-        if(!transition(target, current.joints, state.torque, q))
+        if(!servo::transition(target, current.joints, state.torque, q))
         {
             return robot_denied;
         }
