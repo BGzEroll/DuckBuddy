@@ -338,10 +338,20 @@ namespace mock
         assert(occupied && !regs[24][40]);
         if(count(calls.begin(), calls.end(), 13142))
         {
-            assert(last.size() == 107 && last[6] == 42 && last[7] == 6);
-            for(uint32_t i = 0; i < 14; i++)
+            assert(last[6] == 42 && last[7] == 6);
+            uint32_t offset = 8;
+            for(uint32_t j = 0; j < robot_axes; j++)
             {
-                assert(last[8 + 7 * i] == servo::ids[i + (i >= 9)]);
+                if(s.sent_mask & (1u << j))
+                {
+                    assert(last.at(offset) == servo::ids[j]);
+                    offset += 7;
+                }
+            }
+            assert(last.size() == offset + 1);
+            if(strcmp(name, "paused") && strcmp(name, "fallen"))
+            {
+                assert(s.sent_mask == 0x7dff);
             }
         }
         printf("%s %s %d %u %u %u %u %d %d", name, version, rc, s.torque, sample.head_low, s.sent_tick,

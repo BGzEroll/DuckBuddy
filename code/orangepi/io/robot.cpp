@@ -426,7 +426,7 @@ struct robot_session
         gained = true;
         return robot_ok;
     }
-    int32_t submit(uint32_t tick, const double *target, bool pickup = false)
+    int32_t submit(uint32_t tick, const double *target, uint16_t mask, bool pickup = false)
     {
         if(!state.motion)
         {
@@ -437,12 +437,12 @@ struct robot_session
             return robot_expired;
         }
         pending = false;
-        if(!state.torque)
+        if(!mask)
         {
             return robot_idle;
         }
         double q[robot_axes];
-        if(!servo::transition(target, current.joints, state.torque, q, pickup ? state.sent : nullptr))
+        if(!servo::transition(target, current.joints, mask, q, pickup ? state.sent : nullptr))
         {
             return robot_denied;
         }
@@ -454,7 +454,7 @@ struct robot_session
         {
             return gained ? robot_deferred : robot_expired;
         }
-        return motors.goals(state.torque, q, tick) ? robot_sent : failure();
+        return motors.goals(mask, q, tick) ? robot_sent : failure();
     }
 };
 
@@ -578,12 +578,21 @@ namespace robot
         /** 只消费当拍一次。首拍已预填，增益确认超窗时保持原目标。 */
         int32_t robot_write(robot_session *s, uint32_t tick, const double *radians)
         {
-            return s->submit(tick, radians);
+            return s->submit(tick, radians, s->state.torque);
+        }
+        /** 仅向选中的已上力轴提交普通目标，未选轴按实测姿态参与组合判定。 */
+        int32_t robot_adjust(robot_session *s, uint32_t tick, uint16_t mask, const double *radians)
+        {
+            if(mask & ~s->state.torque)
+            {
+                return robot_denied;
+            }
+            return s->submit(tick, radians, mask);
         }
         /** 接管时从已确认的预填位置单向收颈，仍走当拍提交和实测行程检查。 */
         int32_t robot_pickup(robot_session *s, uint32_t tick, const double *radians)
         {
-            return s->submit(tick, radians, true);
+            return s->submit(tick, radians, s->state.torque, true);
         }
         /** 查询最近已发位置、扭矩确认与通信计数，不产生总线事务。 */
         void robot_get_status(const robot_session *s, robot_status *out)

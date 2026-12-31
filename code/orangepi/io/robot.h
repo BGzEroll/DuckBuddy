@@ -67,6 +67,7 @@ extern "C"
     int32_t robot_set_torque(robot_session *s, uint16_t mask, const uint8_t *kp);
     int32_t robot_set_gain(robot_session *s, const uint8_t *kp);
     int32_t robot_write(robot_session *s, uint32_t tick, const double *radians);
+    int32_t robot_adjust(robot_session *s, uint32_t tick, uint16_t mask, const double *radians);
     int32_t robot_pickup(robot_session *s, uint32_t tick, const double *radians);
     void robot_get_status(const robot_session *s, robot_status *out);
     int32_t robot_recover_read(robot_session *s);
