@@ -102,7 +102,7 @@ namespace bus
 
     bool port::timeout()
     {
-        timed_out = true;
+        read_interrupted = read_only;
         ++timeouts;
         return failure("timeout");
     }
@@ -127,7 +127,7 @@ namespace bus
             return false;
         }
         got = 0;
-        timed_out = false;
+        read_interrupted = false;
         read_only = is_read;
         while(now() - finish < 110000)
         {
@@ -147,6 +147,8 @@ namespace bus
         ssize_t sent = write(fd, tx, n);
         if(sent != ssize_t(n))
         {
+            // 本驱动在复制帧和提交 DMA 前返回 EBUSY。仅允许原会话显式恢复该次读。
+            read_interrupted = read_only && sent < 0 && errno == EBUSY;
             fprintf(stderr, "UART submit %zd/%u errno=%d\n", sent, n, sent < 0 ? errno : 0);
             return failure("submit");
         }
@@ -246,10 +248,10 @@ namespace bus
         return complete();
     }
 
-    /** 只恢复未收到任何字节的只读超时，不重放请求。 */
+    /** 仅恢复未提交的忙读和零字节读超时，不重放请求。 */
     bool port::recover_read()
     {
-        if(!blocked || !read_only || !timed_out || got)
+        if(!blocked || !read_interrupted || got)
         {
             return false;
         }

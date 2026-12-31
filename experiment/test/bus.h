@@ -24,6 +24,7 @@ namespace mock
     uint8_t regs[25][71], wire[92];
     vector<uint8_t> reply, last;
     vector<int32_t> calls;
+    int32_t submit_error = 0;
     bool occupied = false, permission = false, mark = false;
 
     void reset()
@@ -226,6 +227,12 @@ namespace mock
             assert(f == 51 && mark && reply.empty());
             auto p = static_cast<const uint8_t *>(buf);
             assert(allow_frame(p, n, permission));
+            if(submit_error)
+            {
+                errno = submit_error;
+                submit_error = 0;
+                return -1;
+            }
 
             if(p[1] != 255)
             {
@@ -297,7 +304,8 @@ namespace mock
         {
             return false;
         }
-        delay = lag;
+        submit_error = lag < 0 ? -lag : 0;
+        delay = lag > 0 ? lag : 0;
         for(auto &v : quat)
         {
             assert(scanf("%lf", &v) == 1);

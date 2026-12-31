@@ -598,7 +598,7 @@ namespace robot
             out->device_errors = p.device_errors;
             out->recoveries = p.recoveries;
         }
-        /** 显式恢复零字节读超时，失败拍保持无效。 */
+        /** 显式恢复提交前遇忙或零字节超时的读取，失败拍保持无效。 */
         int32_t robot_recover_read(robot_session *s)
         {
             return s->link.recover_read() ? robot_ok : robot_error;

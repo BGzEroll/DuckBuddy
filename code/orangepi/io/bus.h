@@ -46,7 +46,7 @@ namespace bus
         bool timeout();
 
         int fd = -1, mark = -1;
-        bool motion = false, timed_out = false, read_only = false;
+        bool motion = false, read_interrupted = false, read_only = false;
         uint64_t before[8]{}, finish = 0;
         uint8_t rx[512]{};
         uint32_t got = 0;
