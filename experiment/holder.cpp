@@ -1,6 +1,7 @@
 #include "policy.h"
 #include "client.h"
 #include "bus.h"
+#include "servo.h"
 #include "../code/orangepi/motion/policy.h"
 #include <algorithm>
 #include <cmath>
@@ -68,7 +69,7 @@ namespace
 
     struct request
     {
-        char text[96]{};
+        char text[256]{};
         sockaddr_un from{};
         socklen_t size = 0;
         worker current, next;
@@ -93,6 +94,10 @@ namespace
                     next.fd = fds[1];
                 }
             }
+            if(msg.msg_flags & MSG_TRUNC)
+            {
+                text[0] = 0;
+            }
             return true;
         }
         ~request()
@@ -115,16 +120,6 @@ namespace
     };
     constexpr const char *names[] = {"idle", "up", "test", "down", "seated", "paused", "fallen", "fault"};
 
-    struct record
-    {
-        robot_sample sample;
-        robot_status state;
-        uint64_t end;
-        int32_t result;
-        uint32_t control, steady, completed;
-    };
-    static_assert(sizeof(record) == 1136);
-
     struct holder
     {
         transfer &net;
@@ -138,7 +133,9 @@ namespace
         pose last{}, previous_position{};
         uint32_t still = 0;
         double start_neck = 0;
-        bool folded = false;
+        bool folded = false, holding = false, settling = false;
+        bool read_fault = false;
+        double held_neck = 0;
         uint8_t pickup_gain = 10;
         double high_nod = 0;
         uint8_t gain[robot_axes]{};
@@ -160,10 +157,10 @@ namespace
             change(owner::paused);
         }
         /** 只接受显式任务，控制端断开不会退出或解除关节扭矩。 */
-        bool command(request &cmd, const robot_sample &s)
+        bool command(request &cmd, const robot_sample &s, int32_t &rc)
         {
             auto what = cmd.text;
-            if(!strcmp(what, "status"))
+            if(!strcmp(what, "status") || !strcmp(what, "joints"))
             {
                 return true;
             }
@@ -178,18 +175,65 @@ namespace
                 quit = manual = true;
                 return true;
             }
-            if(!strcmp(what, "recover") &&
-               (error == robot_late || error == robot_expired || error == robot_denied))
+            if(!strcmp(what, "recover"))
             {
-                // 丢弃故障拍，不追发。恢复采样后由操作者决定是否坐下。
+                if(error == robot_unknown && read_fault && state.blocked && !state.uncertain)
+                {
+                    if(robot_recover_read(session) != robot_ok)
+                    {
+                        return false;
+                    }
+                }
+                else if(error != robot_late && error != robot_expired && error != robot_denied)
+                {
+                    return false;
+                }
+                // 丢弃故障拍，恢复采样不追发，也不改变扭矩。
                 error = 0;
                 prior = owner::down;
-                change(state.torque ? owner::paused : owner::idle);
+                change(holding ? owner::fallen : (state.torque ? owner::paused : owner::idle));
                 return true;
             }
             if(error || !s.ready)
             {
                 return false;
+            }
+            // 现场看图选轴，只改变所选目标的输入。沿用同一拍的普通机械投影和已发历史。
+            if(!strncmp(what, "adjust ", 7) &&
+               (mode == owner::paused || mode == owner::fallen || mode == owner::seated))
+            {
+                pose target;
+                std::copy_n(state.sent, robot_axes, target.begin());
+                uint16_t mask = 0;
+                auto item = what + 7;
+                do
+                {
+                    uint32_t id;
+                    double delta;
+                    int32_t n;
+                    if(sscanf(item, "%u%lf%n", &id, &delta, &n) != 2)
+                    {
+                        return false;
+                    }
+                    auto j = std::find(servo::ids, servo::ids + robot_axes, id) - servo::ids;
+                    if(j == robot_axes)
+                    {
+                        return false;
+                    }
+                    mask |= 1u << j;
+                    target[j] += delta * degree;
+                    item += n;
+                } while(*item);
+                rc = robot_adjust(session, s.tick, mask, target.data());
+                if(rc == robot_sent && mode == owner::seated)
+                {
+                    pause();
+                }
+                if(rc < 0 && rc != robot_denied)
+                {
+                    error = rc;
+                }
+                return rc == robot_sent;
             }
             if(!strcmp(what, "release-supported") && mode == owner::seated && s.head_low)
             {
@@ -205,21 +249,37 @@ namespace
                 pause();
                 return true;
             }
-            if(!strcmp(what, "resume") && mode == owner::paused)
+            if(!strcmp(what, "resume") && mode == owner::paused && prior != owner::idle)
             {
                 change(prior);
                 return true;
             }
-            if(!strcmp(what, "sit") && state.torque && mode != owner::fallen)
+            if(!strcmp(what, "sit") && state.torque == active)
             {
+                // 停试后只接受明确请求的坐稳交接，保留已确认的预填与增益。
+                if(holding)
+                {
+                    if(s.imu.gravity[2] > -.5)
+                    {
+                        return false;
+                    }
+                    held_neck = state.sent[5];
+                    high_nod = 0;
+                    retract = held_neck < -65 * degree;
+                    holding = false;
+                    settling = true;
+                }
                 cancel();
                 change(owner::down);
                 return true;
             }
-            if(!strncmp(what, "job ", 4) && (mode == owner::idle || mode == owner::seated))
+            bool hold = !strcmp(what, "hold") && mode == owner::idle;
+            bool prepared = mode == owner::paused && prior == owner::idle;
+            if(hold ||
+               (!strncmp(what, "job ", 4) && (mode == owner::idle || mode == owner::seated || prepared)))
             {
-                if(cmd.current.fd < 0 ||
-                   sscanf(what + 4, "%16s%16s", cmd.current.id, cmd.next.id) != (cmd.next.fd < 0 ? 1 : 2))
+                if(!hold && (cmd.current.fd < 0 || sscanf(what + 4, "%16s%16s", cmd.current.id,
+                                                          cmd.next.id) != (cmd.next.fd < 0 ? 1 : 2)))
                 {
                     return false;
                 }
@@ -239,6 +299,7 @@ namespace
                     }
                     // 膝已超过普通行程时，预填后的首个合法目标会跨过约 18°。
                     // 深折腿接管时降低初始增益，随实测收颈恢复支撑增益。
+                    settling = holding = false;
                     std::copy_n(running, robot_axes, gain);
                     bool deep = s.joints[5].position < -65 * degree;
                     folded = deep && !s.head_low &&
@@ -263,6 +324,13 @@ namespace
                     robot_get_status(session, &state);
                     start_neck = state.sent[5];
                     retract = start_neck < -65 * degree;
+                    // 需要现场微调时仅接住当前位置，不启动模型。普通 job 仍直接起立。
+                    if(hold)
+                    {
+                        pause();
+                        rc = robot_prefilled;
+                        return true;
+                    }
                 }
                 previous.clear();
                 std::swap(previous, current);
@@ -288,6 +356,12 @@ namespace
                 cancel();
                 change(owner::fallen);
                 error = robot_set_gain(session, soft);
+                if(!error)
+                {
+                    holding = true;
+                    settling = false;
+                    std::copy_n(soft, robot_axes, gain);
+                }
             }
         }
 
@@ -383,10 +457,12 @@ namespace
                 target = net.plan(s, last, mode == owner::up);
                 first = false;
             }
-            if(high_nod)
+            if(high_nod || settling)
             {
-                // 按点头轴实际回收量恢复支撑，暂停时不切增益。
-                double k = std::clamp((high_nod - s.joints[6].position) / (high_nod - 35 * degree), 0., 1.);
+                // 后仰训练样本的收颈区间从 16.61° 到 −35°。按已发进度恢复增益，延期不推进。
+                double k = settling ? (held_neck - last[5]) / (51.61 * degree)
+                                    : (high_nod - s.joints[6].position) / (high_nod - 35 * degree);
+                k = std::clamp(k, 0., 1.);
                 uint8_t next_gain[robot_axes];
                 for(uint32_t j = 0; j < robot_axes; ++j)
                 {
@@ -395,6 +471,7 @@ namespace
                 if(k >= 1)
                 {
                     high_nod = 0;
+                    settling = false;
                 }
                 if(memcmp(gain, next_gain, sizeof gain))
                 {
@@ -489,11 +566,17 @@ int main(int argc, char **argv)
         }
 #endif
         int32_t rc = robot_idle;
+        bool fresh = false;
         if(!h.error)
         {
-            h.error = robot_read(session, &s);
+            robot_sample next{};
+            h.error = robot_read(session, &next);
+            // 只允许恢复周期采样。写增益后的回读失败仍按原故障处理。
+            h.read_fault = h.error != 0;
             if(!h.error)
             {
+                s = next;
+                fresh = true;
                 h.observe(s);
             }
         }
@@ -507,7 +590,7 @@ int main(int argc, char **argv)
         auto before = h.state.torque;
         request cmd;
         bool message = cmd.read(server);
-        bool accepted = message && h.command(cmd, s);
+        bool accepted = message && h.command(cmd, s, rc);
         if(interrupted)
         {
             interrupted = 0;
@@ -520,7 +603,7 @@ int main(int argc, char **argv)
                 h.pause();
             }
         }
-        if(!h.error && !h.quit)
+        if(!h.error && !h.quit && rc == robot_idle)
         {
             rc = h.run(s);
             if(rc < 0)
@@ -529,10 +612,10 @@ int main(int argc, char **argv)
             }
         }
         robot_get_status(session, &h.state);
-        if(trace && s.tick && (before || h.state.torque || h.error))
+        if(trace && fresh && (before || h.state.torque || h.error))
         {
-            record row{s,        h.state,    bus::now(), h.error ? h.error : rc, uint32_t(h.mode),
-                       h.steady, h.completed};
+            cycle_record row{s,        h.state,    bus::now(), h.error ? h.error : rc, uint32_t(h.mode),
+                             h.steady, h.completed};
             fwrite(&row, sizeof row, 1, trace);
             fflush(trace);
         }
@@ -551,18 +634,26 @@ int main(int argc, char **argv)
                 peak = std::max(peak, std::abs(joint.current_ma));
                 temp = std::max(temp, joint.temperature);
             }
-            char reply[512];
+            char reply[1024];
             int32_t n = snprintf(reply, sizeof reply,
                                  "%s %s pid=%d tick=%u ready=%u low=%u mask=%04x uncertain=%04x "
                                  "error=%d failed=%u completed=%u id=%s old=%s neck=%.3f pitch=%.3f "
-                                 "roll=%.2f knees=%.1f nod=%.1f peak_mA=%.1f temp=%u steady=%u",
-                                 accepted ? "ok" : "denied", name, getpid(), s.tick, s.ready, s.head_low,
-                                 h.state.torque, h.state.uncertain, h.error, h.failed, h.completed,
-                                 h.current.id, h.previous.id, s.joints[5].position / degree,
+                                 "roll=%.2f knees=%.1f nod=%.1f peak_mA=%.1f temp=%u steady=%u blocked=%u",
+                                 accepted ? "ok" : "denied", name, getpid(), s.tick, fresh && s.ready,
+                                 fresh && s.head_low, h.state.torque, h.state.uncertain, h.error, h.failed,
+                                 h.completed, h.current.id, h.previous.id, s.joints[5].position / degree,
                                  std::asin(std::clamp(s.imu.gravity[0], -1., 1.)) / degree,
                                  std::atan2(-s.imu.gravity[1], -s.imu.gravity[2]) / degree,
                                  (s.joints[3].position - s.joints[13].position) / degree,
-                                 s.joints[6].position / degree, peak, temp, h.steady);
+                                 s.joints[6].position / degree, peak, temp, h.steady, h.state.blocked);
+            if(!strcmp(cmd.text, "joints"))
+            {
+                for(uint32_t j = 0; j < robot_axes; ++j)
+                {
+                    n += snprintf(reply + n, sizeof reply - n, " %u=%.2f/%.2f", servo::ids[j],
+                                  s.joints[j].position / degree, h.state.sent[j] / degree);
+                }
+            }
             sendto(server, reply, n, MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&cmd.from), cmd.size);
         }
 #ifdef SIMULATED

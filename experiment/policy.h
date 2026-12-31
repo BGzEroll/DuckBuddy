@@ -20,3 +20,13 @@ struct transfer
     Ort::Value input{nullptr}, output{nullptr};
     void infer();
 };
+
+struct cycle_record
+{
+    robot_sample sample;
+    robot_status state;
+    uint64_t end;
+    int32_t result;
+    uint32_t control, steady, completed;
+};
+static_assert(sizeof(cycle_record) == 1136);

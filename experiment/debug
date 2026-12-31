@@ -42,15 +42,35 @@ start_holder()
     ssh "$BOARD" "cd $remote && bash $version/launch $1 $version ${2:-}"
 }
 
+notify()
+{
+    python3 -B panel/serve.py "$panel_dir" "$1" "$2" || true
+}
+
+execute()
+{
+    local client=$1 line
+    shift
+    if ssh -T "$BOARD" "cd $remote/current && LD_LIBRARY_PATH=\$HOME/robot/onnxruntime-linux-aarch64-1.28.3/lib python3 -B $client assist $command $*" | while IFS= read -r line; do
+        case "$line" in
+            CUE) notify start '约 5 秒后开始，请在旁防跌' ;;
+            "ok up "*|"ok test "*|"ok down "*) notify run '正在执行，注意防跌' ;;
+        esac
+        echo "$line"
+    done; then
+        if [[ $command = cycle ]];then notify "done" '任务已完成，坐稳持力'; fi
+    else
+        notify stop '本轮未完成，请查看当前支撑状态'
+        return 1
+    fi
+}
+
 case "$command" in
 start|replace-holder)
     start_holder "$command"
     ;;
 cycle|job)
-    if [[ $command = cycle && ! -e "$panel_dir/event" ]];then
-        echo '辅助任务请先运行 ./debug panel 开发机地址，打开页面并启用声音。' >&2
-        exit 1
-    fi
+    models=()
     if test "$command" = cycle && (( $# == 0 )); then
         make "$arm/example" "$arm/new"
         files=("$arm/example" "$arm/new")
@@ -60,12 +80,20 @@ cycle|job)
         mkdir -p "$arm"
         files=()
         for source in "$@"; do
+            if [[ $source = r16 || $source = r16-long ]]; then
+                make "$arm/$source"
+                files+=("$arm/$source")
+                manifest=$PWD/../code/orangepi/motion/models.sha256
+                (cd "${POLICIES:?set the r16 model directory}" && sha256sum --quiet -c "$manifest")
+                mapfile -t models < <(awk -v dir="$POLICIES/" '{print dir $2}' "$manifest")
+                continue
+            fi
             file=$arm/controller-${#files[@]}
             "${CROSS-aarch64-linux-gnu-}g++" -O3 -std=c++17 -I. -I../code/orangepi/io "$source" -o "$file"
             files+=("$file")
         done
     fi
-    candidates=$(upload task.py "${files[@]}")
+    candidates=$(upload task.py "${files[@]}" "${models[@]}")
     args=()
     for file in "${files[@]}"; do
         args+=("../$candidates/${file##*/}")
@@ -75,22 +103,18 @@ cycle|job)
         available=$(ssh "$BOARD" "if test -S $remote/current/holder.sock; then echo active; else echo empty; fi")
         if test "$available" = empty; then start_holder start live.bin; fi
     fi
-    if test -e "$panel_dir/event"; then
-        python3 -B panel/serve.py "$panel_dir" relay "$command" ssh -T "$BOARD" \
-            "cd $remote/current && python3 -B ../$candidates/task.py assist $command ${args[*]}"
-    else
-        ssh "$BOARD" "cd $remote/current && python3 -B ../$candidates/task.py $command ${args[*]}"
-    fi
+    execute "../$candidates/task.py" "${args[@]}"
     ;;
-resume|sit)
-    if test -e "$panel_dir/event"; then
-        python3 -B panel/serve.py "$panel_dir" relay "$command" ssh -T "$BOARD" \
-            "cd $remote/current && python3 -B task.py assist $command"
-    else
-        ssh "$BOARD" "cd $remote/current && python3 -B task.py $command"
-    fi
+adjust)
+    (( $# > 0 && $# % 2 == 0 ))
+    # ssh 会再次解释命令行，仅传数值参数。
+    for value in "$@";do [[ $value =~ ^[+-]?[0-9]+([.][0-9]+)?$ ]]; done
+    execute task.py "$@"
     ;;
-status|pause|recover|release-supported|quit)
+hold|resume|sit)
+    execute task.py
+    ;;
+status|joints|pause|recover|release-supported|quit)
     ssh "$BOARD" "cd $remote/current && python3 -B task.py $command"
     if [[ $command = release-supported && -e "$panel_dir/event" ]]; then
         python3 -B panel/serve.py "$panel_dir" off '已解除支撑轴扭矩'

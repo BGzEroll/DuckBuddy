@@ -8,50 +8,30 @@
 <section><svg viewBox="0 0 90 74" aria-hidden="true"><path d="M18 44C9 17 25 4 43 4C66 4 77 22 70 42C62 65 38 71 20 60C11 55 6 50 4 41Z" fill="#fffaf1"/><path d="M61 31Q78 33 86 41Q78 50 61 47Q54 42 61 31Z" fill="#ffb52e"/><circle cx="52" cy="25" r="5" fill="#15242a"/></svg>
 <h1 id="title">待命</h1><p id="note">等候调试任务</p></section>
 <button id="enable">启用声音并试听</button><small id="hint">点一次后保持页面打开，手机请保持亮屏和媒体音量。</small>
-<footer>动作前 5 秒开始短响，每秒一次，长响时开始。<br>急促连响表示停试，双响表示任务结束。</footer></main>
+<footer>长响后约 5 秒开始动作。<br>急促连响表示停试，双响表示任务结束。</footer></main>
 <script>
-const el=id=>document.getElementById(id);
-let ctx,seen='',timers=[];
-function tone(delay,hz,duration,base=ctx.currentTime){
- const osc=ctx.createOscillator(),g=ctx.createGain(),t=base+delay;
- osc.frequency.value=hz;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.31,t+.013);
- g.gain.setValueAtTime(.31,t+duration-.022);g.gain.linearRampToValueAtTime(0,t+duration);
- osc.connect(g).connect(ctx.destination);osc.start(t);osc.stop(t+duration);
-}
-function soundState(){
- const live=ctx?.state==='running';
- el('enable').textContent=live?'声音已开启 · 再次试听':'启用声音并试听';
- el('enable').classList.toggle('ready',live);
- el('hint').textContent=live?'提示已就绪，保持页面打开即可。':'点一次后保持页面打开，手机请保持亮屏和媒体音量。';
-}
-el('enable').onclick=async()=>{
- ctx??=new AudioContext();ctx.onstatechange=soundState;await ctx.resume();tone(0,780,.15);tone(.26,780,.15);
- soundState();try{await navigator.wakeLock.request('screen')}catch{}
+const el = id => document.getElementById(id);
+const player = new Audio();
+const preview = fetch('/preview').then(r => r.text());
+el('enable').onclick = async () => {
+    player.src = await preview;
+    await player.play();
+    el('enable').classList.add('ready');
+    el('enable').textContent = '声音已开启 · 再次试听';
+    el('hint').textContent = '保持页面打开，注意媒体音量。';
 };
-const names={idle:'已待命',ready:'准备动作',run:'动作中',stop:'已停试',done:'已完成',off:'已卸力'};
-const es=new EventSource('/stream');
-es.onopen=()=>el('link').textContent='● 已连接';
-es.onerror=()=>el('link').textContent='连接中断';
-es.onmessage=e=>{
- const v=JSON.parse(e.data);if(!v.id||v.id===seen)return;
- const initial=!seen;seen=v.id;
- timers.forEach(clearTimeout);timers=[];document.body.dataset.mode=v.mode;
- el('title').textContent=names[v.mode]||'待命';el('note').textContent=v.text;
- if(initial||ctx?.state!=='running')return;
- if(v.mode==='start'){
-   const when=ctx.currentTime+.18;
-   const stamp=ctx.getOutputTimestamp?.();
-   const output=stamp?.performanceTime>0
-       ? (stamp.performanceTime-performance.now())/1000+when-stamp.contextTime
-       : .18+(ctx.outputLatency||0)+(ctx.baseLatency||0);
-   for(let i=0;i<=5;i++){
-     tone(i,i===5?1060:710,i===5 ? .52 : .16,when);
-     timers.push(setTimeout(()=>el('title').textContent=['5','4','3','2','1','开始'][i],1000*(i+output)));
-   }
-   const lead=Math.round(1e6*Math.max(0,output));
-   fetch('/audio?id='+v.id+'&lead='+lead,{method:'POST'}).catch(()=>{});
- }else if(v.mode==='stop'){for(let i=0;i<6;i++)tone(i*.2,485,.13)}
- else if(v.mode==='done'||v.mode==='off'){tone(0,780,.15);tone(.26,780,.15)}
+const names = {idle:'已待命',ready:'准备动作',start:'准备',run:'动作中',stop:'已停试',hold:'保持支撑',done:'已完成',off:'已卸力'};
+const stream = new EventSource('/stream');
+stream.onopen = () => el('link').textContent = '● 已连接';
+stream.onerror = () => el('link').textContent = '连接中断';
+stream.onmessage = event => {
+    const v = JSON.parse(event.data);
+    document.body.dataset.mode = v.mode;
+    el('title').textContent = names[v.mode] || '待命';
+    el('note').textContent = v.text || '';
+    if(v.audio){
+        player.src = v.audio;
+        player.play().catch(() => el('hint').textContent = '请点击按钮允许浏览器播放声音。');
+    }
 };
-
 </script></html>

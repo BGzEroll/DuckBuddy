@@ -41,13 +41,15 @@ def request(command, files=(), *, workers=None, cue=False):
     payload = [command.encode()]
     if cue:
         print("CUE", flush=True)
-        if sys.stdin.readline() != "GO\n":
-            raise RuntimeError("没有收到下发信号")
+        # 提示只向外发送。倒计时和实际下发都在板端，网页不参与控制。
+        time.sleep(5)
     client.sendmsg(payload, ancillary, 0, "holder.sock")
     return client
 
 
 def run(command, files, *, workers=None, cue=False):
+    if command == "adjust":
+        command = " ".join([command, *files])
     follow = command == "cycle"
     with request("job" if follow else command, files, workers=workers, cue=cue) as channel:
         reply = channel.recv(1024).decode()
@@ -74,12 +76,12 @@ def assisted(command, files):
         return run(command, files, cue=True)
     if not 1 <= len(files) <= 2:
         raise ValueError("需要一个或两个候选")
-    # 两个进程都预热完毕，再逐轮等待声音。断开时持有者保留本轮控制。
+    # 两个进程都预热完毕，再逐轮提示。断开时持有者保留本轮控制。
     workers = [candidate(path) for path in files]
     for i, worker in enumerate(workers):
         with request("status") as query:
             status = query.recv(1024).decode()
-        if status.split()[1] not in ("idle", "seated") or "ready=1" not in status:
+        if status.split()[1] not in ("idle", "seated", "paused") or "ready=1" not in status:
             sys.exit(status)
         follow = command == "cycle" or i + 1 < len(workers)
         if run("cycle" if follow else "job", files[i : i + 1], workers=[worker], cue=True):
