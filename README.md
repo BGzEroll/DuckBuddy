@@ -42,6 +42,6 @@ ssh "$BOARD" 'cd ~/pdb-direct/active && ./pdbctl verify --json'  # IMU 和 15 �
 
 上层只需包含 [robot.h](code/orangepi/io/robot.h)，按[同步接口示例](docs/ORANGEPI.md)读取整机物理量、计算并在同拍提交。常规退出不会卸力。首拍写入当前位置也可能上力。
 
-本版通过目标构建、模拟总线与历史回放，尚未在实体上验证新固件与新库的联合运行。
+本版通过目标构建、模拟总线与历史回放。92 B 快照和正式库已联合完成 [1000 拍双 50 Hz 静态只读验收](docs/ORANGEPI_CAPABILITIES.md#三种时间尺度)。舵机写入路径仅在模拟总线上验证。
 
 早期兼容工程保留在 `feature/pdb-imu-iap-500k`。历史运动、标定记录和事故通报保留在 `test/r16-autonomous`。
