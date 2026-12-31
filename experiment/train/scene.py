@@ -1,11 +1,13 @@
 """与 r16 simulate.py 共用实测映射、碰撞网格、背板与 M6。"""
 
+from pathlib import Path
 import numpy as np
 import mujoco as mj
 import simulate as s
 
 kp = np.array([8, 8, 8, 10, 8, 10, 8, 5, 5, 8, 8, 8, 10, 8], dtype="f")
-starts = dict(zip(open("starts.csv").readline().split()[1:], np.loadtxt("starts.csv", delimiter=",")))
+poses = Path(__file__).with_name("starts.csv")
+starts = dict(zip(poses.read_text().splitlines()[0].split()[1:], np.loadtxt(poses, delimiter=",")))
 
 
 def scene(shin=3.5, load=40):
