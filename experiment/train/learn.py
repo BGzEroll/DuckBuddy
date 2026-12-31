@@ -9,12 +9,14 @@ iterations = int(sys.argv[3])
 pop = int(sys.argv[4])
 keys = sys.argv[5].split(",")
 rng = np.random.default_rng(int(os.getenv("SEED", "117")))
-c, base = initialize(name)
 if os.getenv("FROM"):
     training = np.load(os.getenv("FROM"))
     c, base = training["c"], training["w"]
     if base.shape[1] == 3:
         base = np.pad(base, ((0, 0), (0, 1), (0, 0)))
+
+else:
+    c, base = initialize(name)
 
 if os.getenv("PRIOR"):
     z = np.load(os.getenv("PRIOR"))["z"]
@@ -25,6 +27,9 @@ if os.getenv("PRIOR"):
 def cases(scale):
     result = []
     for key in keys:
+        recorded = key in ("pressure", "raised_pressure")
+        if recorded:
+            key = "raised" if key == "raised_pressure" else "folded"
         paused = key.startswith("pause")
         key = key.removeprefix("pause")
         pose = starts[key].copy()
@@ -32,7 +37,7 @@ def cases(scale):
             scale * rng.normal(size=14) * [0.5, 0.7, 1.2, 1.5, 2, 0.8, 0.6, 0.5, 0.5, 0.5, 0.7, 1.2, 1.5, 2]
         )
         pose[-2:] += scale * rng.normal(size=2)
-        if key in ("natural", "deep", "low", "curl"):
+        if key in ("natural", "deep", "low", "curl", "folded", "raised"):
             pose[:14] = pose[14:28]
         opt = [
             *rng.normal(size=2) * 0.7 * scale,
@@ -45,6 +50,9 @@ def cases(scale):
         if paused:
             opt[5] = rng.integers(50, 145) if up else rng.integers(8, 36)
             opt[6] = opt[5] + rng.integers(3, 10)
+        if recorded:
+            opt[4] = 1.05 if key == "raised" else 0.26
+            opt.extend([0.0, rng.uniform(0.3, 1.0)])
         result.append((pose, opt))
     return result
 
@@ -118,6 +126,13 @@ def reward(z):
         total -= 120 * (h[:, :, tail].mean(2) < (0.085 if up else 0.05))
         if os.getenv("ANCHOR"):
             total[:, 0] *= 2
+    if "pressure" in keys:
+        # 实机失败段中颈部滞后，同时双踝目标过早收回。只用于训练评分。
+        for i, key in enumerate(keys):
+            if key in ("pressure", "folded"):
+                gap = np.max(abs(q[:, i, :, 5] - u[:, i, :, 5]), axis=1)
+                support = np.min(np.minimum(u[:, i, :26, 4], -u[:, i, :26, 13]), axis=1)
+                total[:, i] -= gap + 2 * np.maximum(0, 25 - support)
     return np.nan_to_num(total, nan=-500), ok
 
 
@@ -143,7 +158,15 @@ def noise(count, sigma):
     return np.pad(noise, ((0, 0), (0, 0), (0, base.shape[1] - 3), (0, 0)))
 
 
-env = Worlds(len(keys) * pop, steps, c)
+capture = None
+if "pressure" in keys or "raised_pressure" in keys:
+    if "pressure" in keys and "raised_pressure" in keys:
+        sys.exit("一次批次只能选一种实测反馈，避免将两组不同姿态混用")
+    raised = "raised_pressure" in keys
+    capture = np.loadtxt("raised.csv" if raised else "capture.csv", delimiter=",")[
+        1 : 54 if raised else 26, [*range(14), 28, 29, 31, 30]
+    ]
+env = Worlds(len(keys) * pop, steps, c, capture=capture)
 print("worlds", env.n, "kernels", len(c), flush=True)
 top = np.array([base])
 best = -1e6

@@ -14,6 +14,7 @@
 
 namespace
 {
+    constexpr uint8_t running[] = {8, 8, 8, 10, 8, 10, 8, 5, 5, 5, 8, 8, 8, 10, 8};
     constexpr uint8_t soft[] = {2, 2, 2, 3, 2, 3, 2, 1, 1, 1, 2, 2, 2, 3, 2};
     constexpr pose sit = {0, 0, -30 * degree, 60 * degree,  0, 0, 0, 0, 0, 0,
                           0, 0, 30 * degree,  -60 * degree, 0};
@@ -114,6 +115,16 @@ namespace
     };
     constexpr const char *names[] = {"idle", "up", "test", "down", "seated", "paused", "fallen", "fault"};
 
+    struct record
+    {
+        robot_sample sample;
+        robot_status state;
+        uint64_t end;
+        int32_t result;
+        uint32_t control, steady, completed;
+    };
+    static_assert(sizeof(record) == 1136);
+
     struct holder
     {
         transfer &net;
@@ -124,14 +135,18 @@ namespace
         int32_t error = 0;
         bool first = false, quit = false, failed = false, manual = false, retract = false;
         robot_status state{};
-        pose last{};
+        pose last{}, previous_position{};
+        uint32_t still = 0;
         double start_neck = 0;
-        uint8_t gain[robot_axes] = {8, 8, 8, 10, 8, 10, 8, 5, 5, 5, 8, 8, 8, 10, 8};
+        bool folded = false;
+        uint8_t pickup_gain = 10;
+        double high_nod = 0;
+        uint8_t gain[robot_axes]{};
 
         void change(owner value)
         {
             mode = value;
-            steady = 0;
+            steady = still = 0;
             first = true;
         }
         void cancel()
@@ -222,7 +237,24 @@ namespace
                     {
                         return false;
                     }
-                    gain[5] = s.head_low && s.joints[5].position < -65 * degree ? soft[5] : 10;
+                    // 膝已超过普通行程时，预填后的首个合法目标会跨过约 18°。
+                    // 深折腿接管时降低初始增益，随实测收颈恢复支撑增益。
+                    std::copy_n(running, robot_axes, gain);
+                    bool deep = s.joints[5].position < -65 * degree;
+                    folded = deep && !s.head_low &&
+                             (s.joints[3].position > 70 * degree || s.joints[13].position < -70 * degree);
+                    pickup_gain = folded ? 9 : (deep && s.head_low ? soft[5] : 10);
+                    gain[5] = pickup_gain;
+                    gain[3] = gain[13] = folded ? 9 : 10;
+                    gain[7] = gain[8] = folded ? 4 : 5;
+                    // 被动仰头超过点头与嘴的合法组合区时，先用已有低增益接住实测位置。
+                    high_nod = s.joints[6].position + std::max(0., s.joints[9].position) > 90 * degree
+                                   ? s.joints[6].position
+                                   : 0.;
+                    if(high_nod)
+                    {
+                        std::copy_n(soft, robot_axes, gain);
+                    }
                     error = robot_set_torque(session, active, gain);
                     if(error)
                     {
@@ -276,6 +308,24 @@ namespace
             {
                 bool standing = g[2] < -.94 && std::hypot(w[0], w[1], w[2]) < .15 &&
                                 distance(s, sit) >= .25 && distance(s, policy::home) < .25;
+                // 实测出现长时间停在同一半蹲的情况。沿用原起立停滞的 50 拍，
+                // 只在所有主动轴都未改变一个位置码且未到站姿时停止本批。
+                bool fixed = !standing;
+                for(uint32_t j = 0; j < robot_axes; ++j)
+                {
+                    if((active & (1u << j)) && previous_position[j] != s.joints[j].position)
+                    {
+                        fixed = false;
+                    }
+                    previous_position[j] = s.joints[j].position;
+                }
+                still = fixed ? still + 1 : 0;
+                if(still >= 50)
+                {
+                    cancel();
+                    pause();
+                    return robot_idle;
+                }
                 steady = standing ? steady + 1 : 0;
                 if(steady >= 50)
                 {
@@ -333,13 +383,42 @@ namespace
                 target = net.plan(s, last, mode == owner::up);
                 first = false;
             }
-            if(gain[5] != 10)
+            if(high_nod)
             {
-                double f = std::clamp((target[5] - start_neck) / (-65 * degree - start_neck), 0., 1.);
-                uint8_t kp = soft[5] + std::lround((10 - soft[5]) * f);
+                // 按点头轴实际回收量恢复支撑，暂停时不切增益。
+                double k = std::clamp((high_nod - s.joints[6].position) / (high_nod - 35 * degree), 0., 1.);
+                uint8_t next_gain[robot_axes];
+                for(uint32_t j = 0; j < robot_axes; ++j)
+                {
+                    next_gain[j] = soft[j] + std::lround((running[j] - soft[j]) * k);
+                }
+                if(k >= 1)
+                {
+                    high_nod = 0;
+                }
+                if(memcmp(gain, next_gain, sizeof gain))
+                {
+                    int32_t rc = robot_set_gain(session, next_gain);
+                    if(rc != robot_ok)
+                    {
+                        return rc;
+                    }
+                    memcpy(gain, next_gain, sizeof gain);
+                }
+            }
+            else if(gain[5] != 10)
+            {
+                double neck = folded ? s.joints[5].position : target[5];
+                double f = std::clamp((neck - start_neck) / (-65 * degree - start_neck), 0., 1.);
+                uint8_t kp = pickup_gain + std::lround((10 - pickup_gain) * f);
                 if(gain[5] != kp)
                 {
                     gain[5] = kp;
+                    if(kp == 10)
+                    {
+                        gain[3] = gain[13] = 10;
+                        gain[7] = gain[8] = 5;
+                    }
                     int32_t rc = robot_set_gain(session, gain);
                     if(rc != robot_ok)
                     {
@@ -366,11 +445,16 @@ namespace
 /** 一次打开总线，任务进程可在会话存活期间替换。 */
 int main(int argc, char **argv)
 {
-    if(argc != 2)
+    if(argc != 2 && argc != 3)
     {
         return 1;
     }
     transfer model(argv[1]);
+    FILE *trace = argc == 3 ? fopen(argv[2], "wb") : nullptr;
+    if(argc == 3 && !trace)
+    {
+        return 1;
+    }
     int32_t server = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     sockaddr_un address{AF_UNIX, "holder.sock"};
 
@@ -420,6 +504,7 @@ int main(int argc, char **argv)
             ppoll(&wait, 1, nullptr, nullptr);
         }
 #endif
+        auto before = h.state.torque;
         request cmd;
         bool message = cmd.read(server);
         bool accepted = message && h.command(cmd, s);
@@ -444,6 +529,13 @@ int main(int argc, char **argv)
             }
         }
         robot_get_status(session, &h.state);
+        if(trace && s.tick && (before || h.state.torque || h.error))
+        {
+            record row{s,        h.state,    bus::now(), h.error ? h.error : rc, uint32_t(h.mode),
+                       h.steady, h.completed};
+            fwrite(&row, sizeof row, 1, trace);
+            fflush(trace);
+        }
         if(h.error && !h.quit)
         {
             h.cancel();
@@ -452,19 +544,34 @@ int main(int argc, char **argv)
         auto name = names[uint32_t(h.mode)];
         if(message)
         {
+            double peak = 0;
+            uint8_t temp = 0;
+            for(auto &joint : s.joints)
+            {
+                peak = std::max(peak, std::abs(joint.current_ma));
+                temp = std::max(temp, joint.temperature);
+            }
             char reply[512];
             int32_t n = snprintf(reply, sizeof reply,
                                  "%s %s pid=%d tick=%u ready=%u low=%u mask=%04x uncertain=%04x "
-                                 "error=%d failed=%u completed=%u id=%s old=%s neck=%.3f pitch=%.3f",
+                                 "error=%d failed=%u completed=%u id=%s old=%s neck=%.3f pitch=%.3f "
+                                 "roll=%.2f knees=%.1f nod=%.1f peak_mA=%.1f temp=%u steady=%u",
                                  accepted ? "ok" : "denied", name, getpid(), s.tick, s.ready, s.head_low,
                                  h.state.torque, h.state.uncertain, h.error, h.failed, h.completed,
                                  h.current.id, h.previous.id, s.joints[5].position / degree,
-                                 std::asin(std::clamp(s.imu.gravity[0], -1., 1.)) / degree);
+                                 std::asin(std::clamp(s.imu.gravity[0], -1., 1.)) / degree,
+                                 std::atan2(-s.imu.gravity[1], -s.imu.gravity[2]) / degree,
+                                 (s.joints[3].position - s.joints[13].position) / degree,
+                                 s.joints[6].position / degree, peak, temp, h.steady);
             sendto(server, reply, n, MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&cmd.from), cmd.size);
         }
 #ifdef SIMULATED
         mock::end(name, h.current.id, rc, h.state, s);
 #endif
+    }
+    if(trace)
+    {
+        fclose(trace);
     }
     int32_t closed = robot_shutdown(session);
     unlink(address.sun_path);

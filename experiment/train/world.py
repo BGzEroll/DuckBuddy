@@ -76,7 +76,7 @@ def legs(u: arr, w: int, final: bool):
 
 
 @wp.kernel
-def sense(qp: arr, dq: arr, prior: arr, opt: arr, x: arr):
+def sense(qp: arr, dq: arr, prior: arr, opt: arr, x: arr, state: arr, capture: arr):
     w = wp.tid()
     a = qp[w, 3]
     b = qp[w, 4]
@@ -89,6 +89,21 @@ def sense(qp: arr, dq: arr, prior: arr, opt: arr, x: arr):
     for j in range(14):
         x[w, j] = rounded(prior[w, j] / rad)
         x[w, 14 + j] = rounded((qp[w, 7 + 2 * j] + qp[w, 8 + 2 * j]) / rad)
+
+    # 故障观测只在离线压力回合中注入。目标和历史由每个候选独立计算。
+    i = int(state[w, 0])
+    if i < capture.shape[0]:
+        end = float(capture.shape[0])
+        fade = wp.where(end > 25.0, 12.0, 9.0)
+        blend = opt[w, 9] * wp.clamp((end - float(i)) / fade, 0.0, 1.0)
+        for j in range(18):
+            x[w, 14 + j] += blend * (capture[i, j] - x[w, 14 + j])
+    if opt[w, 8] < 0.0 and x[w, 19] >= (opt[w, 8] - 65.0) * 0.5:
+        opt[w, 8] = 0.0
+    if opt[w, 8] > 0.0:
+        opt[w, 10] = wp.clamp((x[w, 20] - 35.0) / (opt[w, 8] - 35.0), 0.0, 1.0)
+        if opt[w, 10] <= 0.0:
+            opt[w, 8] = 0.0
 
 
 @wp.kernel
@@ -208,7 +223,14 @@ def motor(
         prior[w, j] = target[w, j]
     sm = cmd[w, j] + wp.clamp(goal - cmd[w, j], -0.03832743, 0.03832743)
     cmd[w, j] = sm
-    volts = 7.38 * wp.clamp((sm - obs) * kp[j] * opt[w, 2] * 0.166 * 1.3217387, -0.97, 0.97)
+    gain = kp[j]
+    if opt.shape[1] > 8:
+        if opt[w, 8] < 0.0 and (j == 3 or j == 12 or j == 5 or j == 7 or j == 8):
+            gain -= 1.0
+        elif opt[w, 8] > 0.0:
+            soft = wp.floor(gain * 0.25 + 0.5)
+            gain = wp.floor(gain - opt[w, 10] * (gain - soft) + 0.5)
+    volts = 7.38 * wp.clamp((sm - obs) * gain * opt[w, 2] * 0.166 * 1.3217387, -0.97, 0.97)
     mot = ma[w, k]
     ext = con[w, k] - bias[w, k]
     if adr[w, k] >= 0:
@@ -251,13 +273,14 @@ def tensor(x):
 
 
 class Worlds:
-    def __init__(self, n, steps, c, shin=3.5, load=40):
+    def __init__(self, n, steps, c, shin=3.5, load=40, capture=None):
         m, d = self.scene = scene(shin, load)
         self.n = n
         self.steps = steps
         self.m = M = mw.put_model(m, batch_sizes={"dof_frictionloss": n})
         self.d = D = mw.make_data(m, nworld=n, naconmax=n * 32, njmax=170)
-        self.opt = wp.zeros((n, 8), dtype=float)
+        self.capture = tensor(np.zeros((1, 18)) if capture is None else capture)
+        self.opt = wp.zeros((n, 11), dtype=float)
         self.state = wp.zeros((n, 1), dtype=float)
         self.log = wp.zeros((n, steps, 34), dtype=float)
         self.prior = wp.zeros((n, 14), dtype=float)
@@ -271,7 +294,7 @@ class Worlds:
         target = wp.zeros_like(u)
 
         def step():
-            wp.launch(sense, n, [D.qpos, D.qvel, self.prior, self.opt, x])
+            wp.launch(sense, n, [D.qpos, D.qvel, self.prior, self.opt, x, self.state, self.capture])
             wp.launch(score, h.shape, [x, centers, h])
             wp.launch(output, u.shape, [x, h, centers, self.weights, u])
             wp.launch(project, n, [x, u, self.opt, target, D.qpos, self.state, self.log])
@@ -329,7 +352,17 @@ class Worlds:
                 velocity[i, 3:6] = [-0.932944, -0.583224, 1.311069]
                 velocity[i, 6::2] = np.radians([0, 0, 35, -18, 0, 0, 18, 0, 0, 0, 18, -110, 0, -40])
         put(self.d.qvel, velocity)
-        put(self.opt, [list(opt) + [0.0] * (8 - len(opt)) for row, opt in cases])
+        options = []
+        for row, opt in cases:
+            folded = row[19] < -65 and (row[17] > 70 or row[26] < -70) and row[20] < 14
+            raised = row[20] + opt[4] > 90
+            take = row[20] if raised else (row[19] if folded else 0.0)
+            options.append(
+                list(opt[:8])
+                + [0.0] * (8 - len(opt[:8]))
+                + [take, opt[8] if len(opt) > 8 else 0.0, float(raised)]
+            )
+        put(self.opt, options)
         put(self.prior, [np.radians(row[:14]) for row, opt in cases])
         put(self.cmd, [np.radians(row[14:28]) for row, opt in cases])
         self.state.zero_()

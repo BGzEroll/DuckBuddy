@@ -36,8 +36,17 @@ def run(key="natural", mode="physics", gain=0.4):
 
     act.compute_control = cap
     queue = deque([d.qpos[7::2].copy()] * 8, maxlen=8)
-    mock = mode in ["regression", "fall", "pause", "late", "low"]
+    # 仅注入事故观测。全部目标由本拍网络和实际发送历史产生。
+    raised = key == "raised"
+    history = "raised.csv" if raised else "capture.csv"
+    end, fade = (53, 12) if raised else (25, 9)
+    capture = np.loadtxt(root / "train" / history, delimiter=",") if mode in ("pressure", "record") else None
+    if mode == "record":
+        end = len(capture) if raised else len(capture) - 1
+    mock = mode in ["regression", "fall", "pause", "late", "low", "fixed"]
     files = [root / "build/host" / x for x in ["example", "new"]]
+    if mode == "assisted":
+        files = files[:1]
     if mode == "crash":
         files[1] = root / "build/host/crash"
     cmd = [root / "build/host/sim", root / "transfer.onnx"]
@@ -93,9 +102,29 @@ def run(key="natural", mode="physics", gain=0.4):
             mj.mj_forward(m, d)
             q = d.qpos[7::2] + d.qpos[8::2]
             v = d.qvel[6::2] + d.qvel[7::2]
+            quat = d.qpos[3:7].copy()
+            gyro = d.qvel[3:6].copy()
+            index = k - 26
+            if capture is not None and 0 <= index < end:
+                ratio = 1 if mode == "record" else np.clip((end - index) / fade, 0, 1)
+                row = np.radians(capture[index])
+                q = q + ratio * (row[:14] - q)
+                v = v + ratio * (row[14:28] - v)
+                gyro += ratio * (row[30:] - gyro)
+                p, r = row[28:30] / 2
+                rot = np.array(
+                    [
+                        np.cos(p) * np.cos(r),
+                        np.cos(p) * np.sin(r),
+                        np.sin(p) * np.cos(r),
+                        -np.sin(p) * np.sin(r),
+                    ]
+                )
+                quat += ratio * (rot - quat)
+                quat /= np.linalg.norm(quat)
             raw = np.full((15, 2), 0, dtype=int)
             raw[:, 0] = 2048
-            raw[9, 0] = 2025
+            raw[9, 0] = {"folded": 2045, "raised": 2036}.get(key, 2025)
             raw[s.active, 0] = np.rint(2048 - q / s.unit)
             raw[s.active, 1] = np.rint(-v / s.speed_unit)
             if mock:
@@ -106,8 +135,8 @@ def run(key="natural", mode="physics", gain=0.4):
                         str,
                         [
                             12000000 if mode == "late" and k == 48 else 0,
-                            *d.qpos[3:7],
-                            *d.qvel[3:6],
+                            *quat,
+                            *gyro,
                             *raw.flatten(),
                         ],
                     )
@@ -122,7 +151,7 @@ def run(key="natural", mode="physics", gain=0.4):
             reg = np.array(a[9:], dtype=int).reshape(15, 2)[s.active]
             u = (2048 - reg[:, 0]) * s.unit
             delta = np.degrees(np.max(abs(u - last))) if record and mask else 0.0
-            pitch = np.degrees(np.arcsin(np.clip(2 * (d.qpos[3] * d.qpos[5] - d.qpos[6] * d.qpos[4]), -1, 1)))
+            pitch = np.degrees(np.arcsin(np.clip(2 * (quat[0] * quat[2] - quat[3] * quat[1]), -1, 1)))
             knee = np.degrees(q[3] - q[12])
             if message:
                 reply = message.recv(1024).decode()
@@ -230,7 +259,7 @@ def run(key="natural", mode="physics", gain=0.4):
             last = u
             previous = name
             worker = version
-            if mode in ("physics", "interrupt", "crash") and name == "seated":
+            if mode in ("physics", "interrupt", "crash", "pressure") and name == "seated":
                 held += 1
                 if held >= 50:
                     assert low and mask == 0x7DFF
@@ -242,6 +271,24 @@ def run(key="natural", mode="physics", gain=0.4):
             if mode == "late" and k >= 51:
                 assert name == "paused"
                 break
+            if mode == "record" and index < end - 1:
+                continue
+            if mode == "record" and index == end - 1:
+                replay = np.array([x[12:] for x in record[-end:]])
+                print(
+                    "early neck error",
+                    np.max(abs(replay[:, 5] - replay[:, 19])),
+                    "last ankles",
+                    replay[-1, [18, 27]],
+                )
+                print("last hips", replay[-1, [16, 25]], "last knees", replay[-1, [17, 26]])
+                break
+            if mode == "fixed":
+                if name == "paused":
+                    assert not writes and mask == 0x7DFF and k == 77
+                    break
+                assert k < 78
+                continue
             if not mask:
                 continue
             if mock:
@@ -262,6 +309,16 @@ def run(key="natural", mode="physics", gain=0.4):
                 queue.append(u)
                 ctrl.q_target[:] = queue[0]
                 ctrl.update()
+                if mode == "assisted":
+                    # 外部轻扶的合成回合，仅用于测试单轮交接。
+                    a, b, c, e = d.qpos[3:7]
+                    angles = np.array(
+                        [
+                            np.arctan2(2 * (a * b + c * e), 1 - 2 * (b * b + c * c)),
+                            np.arcsin(np.clip(2 * (a * c - e * b), -1, 1)),
+                        ]
+                    )
+                    d.qfrc_applied[3:5] = np.clip(-0.6 * (angles + 0.12 * d.qvel[3:5]), -0.18, 0.18)
                 mj.mj_step(m, d)
                 for contact in d.contact:
                     if min(contact.geom) == 0 and max(contact.geom) in [49, 56, 58]:
@@ -298,7 +355,7 @@ def run(key="natural", mode="physics", gain=0.4):
         Path(os.getenv("LOG")).write_text(
             json.dumps(dict(record=record, transitions=transitions, handoff=handoff))
         )
-    if mode in ("physics", "interrupt", "crash") and previous == "seated":
+    if mode in ("physics", "interrupt", "crash", "pressure") and previous == "seated":
         assert held >= 50
     return previous, count
 
@@ -318,9 +375,14 @@ if __name__ == "__main__":
             ("natural", "crash"),
             ("deep", "fall"),
             ("natural", "late"),
+            ("natural", "fixed"),
+            ("folded", "physics"),
+            ("folded", "pressure"),
+            ("raised", "physics"),
+            ("raised", "pressure"),
         ]:
             state, count = run(key, mode)
-            if mode not in ("fall", "late", "regression"):
+            if mode not in ("fall", "late", "regression", "fixed"):
                 assert (state, count) == ("seated", 2)
     else:
         run(sys.argv[1], sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else 0.4)
