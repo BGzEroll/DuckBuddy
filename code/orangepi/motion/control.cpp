@@ -363,6 +363,7 @@ namespace motion
             robot_get_status(session, &status);
             std::copy_n(status.sent, robot_axes, from.begin());
             neck_kp = kp[5];
+            retracting = from[5] < -65 * rad;
             model.previous = {};
             neck = 0;
             trim = -36 * rad;
@@ -416,7 +417,18 @@ namespace motion
                 neck_kp = gain;
             }
         }
+        // 下垂的颈部从实际预填位置回收，中断时也不能突然跳到网络的 −90° 下界。
+        double neck_target = target[5];
         limit(target);
+        if(state != phase::pickup && state != phase::paused && state != phase::fallen)
+        {
+            retracting = false;
+        }
+        if(retracting)
+        {
+            target[5] = std::min(neck_target, target[5]);
+            return robot_pickup(session, s.tick, target.data());
+        }
         return robot_write(session, s.tick, target.data());
     }
 } // namespace motion

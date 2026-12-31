@@ -54,6 +54,7 @@ namespace servo
         bool arm(uint16_t mask, const robot_sample &s, uint32_t tick);
         bool goals(uint16_t mask, const double *q, uint32_t tick);
     };
-    bool transition(const double *target, const robot_joint *j, uint16_t mask, double *q);
+    bool transition(const double *target, const robot_joint *j, uint16_t mask, double *q,
+                    const double *previous = nullptr);
     bool in_range(const double *q, uint16_t mask);
 } // namespace servo

@@ -183,7 +183,8 @@ namespace
 namespace servo
 {
     /** 以当拍实测姿态计算可发目标，供正式提交和只读推理共用，不访问总线。 */
-    bool transition(const double *target, const robot_joint *j, uint16_t mask, double *q)
+    bool transition(const double *target, const robot_joint *j, uint16_t mask, double *q,
+                    const double *previous)
     {
         double measured[robot_axes];
         constexpr uint16_t nod = 1u << 6, pan = 1u << 7, tilt = 1u << 8;
@@ -235,6 +236,31 @@ namespace servo
         if(mask & neck)
         {
             double lower = max({goal_degrees(-65), q[6] - 105, foot_limit(q, 0), foot_limit(q, 10)});
+            // 接管起点可能已在正常颈部下界之外。只沿回收方向消除已有偏差，
+            // 点头和左右足的间隙各自不得比实测和上拍目标更差。
+            if(previous && measured[5] < lower)
+            {
+                double last[robot_axes];
+                for(uint32_t i = 0; i < robot_axes; ++i)
+                {
+                    last[i] = mask & (1u << i) ? goal_degrees(degrees(previous[i])) : measured[i];
+                }
+                double start = max(last[5], measured[5]);
+                if(start < lower)
+                {
+                    auto inward = [&](double limit, double old_limit, double measured_limit)
+                    {
+                        double violation = max(0., min(old_limit - last[5], measured_limit - measured[5]));
+                        return limit - violation;
+                    };
+                    lower = max(start, inward(q[6] - 105, last[6] - 105, measured[6] - 105));
+                    for(uint32_t i : {0u, 10u})
+                    {
+                        lower = max(lower,
+                                    inward(foot_limit(q, i), foot_limit(last, i), foot_limit(measured, i)));
+                    }
+                }
+            }
             if(!interval{lower, min(goal_degrees(48), q[6] + 20)}.fit(q[5]))
             {
                 return false;
@@ -400,7 +426,7 @@ struct robot_session
         gained = true;
         return robot_ok;
     }
-    int32_t submit(uint32_t tick, const double *target)
+    int32_t submit(uint32_t tick, const double *target, bool pickup = false)
     {
         if(!state.motion)
         {
@@ -416,7 +442,7 @@ struct robot_session
             return robot_idle;
         }
         double q[robot_axes];
-        if(!servo::transition(target, current.joints, state.torque, q))
+        if(!servo::transition(target, current.joints, state.torque, q, pickup ? state.sent : nullptr))
         {
             return robot_denied;
         }
@@ -553,6 +579,11 @@ namespace robot
         int32_t robot_write(robot_session *s, uint32_t tick, const double *radians)
         {
             return s->submit(tick, radians);
+        }
+        /** 接管时从已确认的预填位置单向收颈，仍走当拍提交和实测行程检查。 */
+        int32_t robot_pickup(robot_session *s, uint32_t tick, const double *radians)
+        {
+            return s->submit(tick, radians, true);
         }
         /** 查询最近已发位置、扭矩确认与通信计数，不产生总线事务。 */
         void robot_get_status(const robot_session *s, robot_status *out)

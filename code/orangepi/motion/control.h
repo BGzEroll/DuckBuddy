@@ -60,6 +60,7 @@ namespace motion
         uint64_t move_start = 0;
         double duration = 0;
         uint8_t neck_kp = 0;
+        bool retracting = false;
         double trim = 0, neck = 0;
         policy::pose from{};
         policy::twist velocity{}, twist{};
