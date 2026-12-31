@@ -1,6 +1,6 @@
 # DuckBuddy
 
-DuckBuddy 的硬件底层与机械模型。Orange Pi Zero 3W 是总线唯一主机，直接读取 15 台飞特 HD-1910 2S 和独立 IMU 从机。默认只读。显式授权后可按轴接管并在 50 Hz 控制拍内提交目标。PDB 可独立在线升级。
+DuckBuddy 的硬件底层、r16 基础运动和机械模型。Orange Pi Zero 3W 是总线唯一主机，直接读取 15 台飞特 HD-1910 2S 和独立 IMU 从机。默认只读。显式授权后可按轴接管并在 50 Hz 控制拍内提交目标。PDB 可独立在线升级。
 
 ```mermaid
 flowchart LR
@@ -9,6 +9,8 @@ flowchart LR
   H <-->|自定义帧| P["STM32G031F8P6<br/>PDB 地址 200"]
   P <-->|SPI DMA| I["LSM6DSV16X"]
 ```
+
+**运动工作分支，尚未通过实机动态验收。** [基础运动与只读 Shadow](docs/MOTION.md) 说明构建、命令及验收范围。
 
 ## 快速入口
 
