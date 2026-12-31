@@ -37,7 +37,7 @@ def cases(scale):
             scale * rng.normal(size=14) * [0.5, 0.7, 1.2, 1.5, 2, 0.8, 0.6, 0.5, 0.5, 0.5, 0.7, 1.2, 1.5, 2]
         )
         pose[-2:] += scale * rng.normal(size=2)
-        if key in ("natural", "deep", "low", "curl", "folded", "raised"):
+        if key in ("natural", "deep", "low", "curl", "folded", "raised", "rump"):
             pose[:14] = pose[14:28]
         opt = [
             *rng.normal(size=2) * 0.7 * scale,

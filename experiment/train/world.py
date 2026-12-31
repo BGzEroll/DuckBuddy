@@ -98,6 +98,12 @@ def sense(qp: arr, dq: arr, prior: arr, opt: arr, x: arr, state: arr, capture: a
         blend = opt[w, 9] * wp.clamp((end - float(i)) / fade, 0.0, 1.0)
         for j in range(18):
             x[w, 14 + j] += blend * (capture[i, j] - x[w, 14 + j])
+    if opt[w, 11] != 0.0:
+        # 保持原目标进入坐姿策略，按真实持有者相同的收颈进度恢复增益。
+        opt[w, 10] = wp.clamp(1.0 - (opt[w, 11] - x[w, 5]) / 51.61, 0.0, 1.0)
+        if opt[w, 10] <= 0.0:
+            opt[w, 11] = 0.0
+        return
     if opt[w, 8] < 0.0 and x[w, 19] >= (opt[w, 8] - 65.0) * 0.5:
         opt[w, 8] = 0.0
     if opt[w, 8] > 0.0:
@@ -227,7 +233,7 @@ def motor(
     if opt.shape[1] > 8:
         if opt[w, 8] < 0.0 and (j == 3 or j == 12 or j == 5 or j == 7 or j == 8):
             gain -= 1.0
-        elif opt[w, 8] > 0.0:
+        elif opt[w, 8] > 0.0 or opt[w, 11] != 0.0:
             soft = wp.floor(gain * 0.25 + 0.5)
             gain = wp.floor(gain - opt[w, 10] * (gain - soft) + 0.5)
     volts = 7.38 * wp.clamp((sm - obs) * gain * opt[w, 2] * 0.166 * 1.3217387, -0.97, 0.97)
@@ -257,12 +263,13 @@ def contacts(
     dist: wp.array(dtype=float),
     state: arr,
     log: cube,
+    offset: int,
 ):
     i = wp.tid()
     if i < count[0] and dist[i] <= 0.0:
         a = pair[i][0]
         b = pair[i][1]
-        g = wp.max(a, b)
+        g = wp.max(a, b) - offset
         if wp.min(a, b) == 0 and (g == 49 or g == 56 or g == 58):
             w = ids[i]
             wp.atomic_max(log, w, int(state[w, 0]) - 1, 33, 1.0)
@@ -273,14 +280,15 @@ def tensor(x):
 
 
 class Worlds:
-    def __init__(self, n, steps, c, shin=3.5, load=40, capture=None):
-        m, d = self.scene = scene(shin, load)
+    def __init__(self, n, steps, c, shin=3.5, load=40, capture=None, rear=None):
+        self.rear = rear
+        m, d = self.scene = scene(shin, load, rear)
         self.n = n
         self.steps = steps
         self.m = M = mw.put_model(m, batch_sizes={"dof_frictionloss": n})
         self.d = D = mw.make_data(m, nworld=n, naconmax=n * 32, njmax=170)
         self.capture = tensor(np.zeros((1, 18)) if capture is None else capture)
-        self.opt = wp.zeros((n, 11), dtype=float)
+        self.opt = wp.zeros((n, 12), dtype=float)
         self.state = wp.zeros((n, 1), dtype=float)
         self.log = wp.zeros((n, steps, 34), dtype=float)
         self.prior = wp.zeros((n, 14), dtype=float)
@@ -324,7 +332,15 @@ class Worlds:
                 wp.launch(
                     contacts,
                     n * 32,
-                    [D.nacon, D.contact.worldid, D.contact.geom, D.contact.dist, self.state, self.log],
+                    [
+                        D.nacon,
+                        D.contact.worldid,
+                        D.contact.geom,
+                        D.contact.dist,
+                        self.state,
+                        self.log,
+                        2 if rear is not None else 0,
+                    ],
                 )
 
         self.buffers = (centers, gains, x, h, u, target)
@@ -335,7 +351,7 @@ class Worlds:
             step()
         self.graph = cap.graph
 
-    def run(self, params, cases):
+    def run(self, params, cases, velocity0=None, command=None):
         p = len(params)
         assert p * len(cases) == self.n
         mw.reset_data(self.m, self.d)
@@ -351,27 +367,32 @@ class Worlds:
                 # 事故前右脚跟进的 IMU 和编码器速度。平移速度未观测。
                 velocity[i, 3:6] = [-0.932944, -0.583224, 1.311069]
                 velocity[i, 6::2] = np.radians([0, 0, 35, -18, 0, 0, 18, 0, 0, 0, 18, -110, 0, -40])
-        put(self.d.qvel, velocity)
+        put(self.d.qvel, velocity if velocity0 is None else velocity0)
         options = []
         for row, opt in cases:
             folded = row[19] < -65 and (row[17] > 70 or row[26] < -70) and row[20] < 14
             raised = row[20] + opt[4] > 90
             take = row[20] if raised else (row[19] if folded else 0.0)
+            held = self.rear is not None
             options.append(
                 list(opt[:8])
                 + [0.0] * (8 - len(opt[:8]))
-                + [take, opt[8] if len(opt) > 8 else 0.0, float(raised)]
+                + [take, opt[8] if len(opt) > 8 else 0.0, float(raised or held), row[5] if held else 0.0]
             )
         put(self.opt, options)
         put(self.prior, [np.radians(row[:14]) for row, opt in cases])
-        put(self.cmd, [np.radians(row[14:28]) for row, opt in cases])
+        if command is None:
+            command0 = [np.radians(row[:14] if self.rear is not None else row[14:28]) for row, opt in cases]
+        else:
+            command0 = command
+        put(self.cmd, command0)
         self.state.zero_()
         self.log.zero_()
         params = np.pad(params, ((0, 0), (0, 0), (0, 4 - params.shape[2]), (0, 0)))
         self.weights.assign(np.repeat(params, len(cases), axis=0).astype("f"))
         mw.forward(self.m, self.d)
         # 新增轴先由正式库预填，下一拍才有首个网络目标。
-        for k in range(10):
+        for k in range(10 if command is None else 0):
             wp.launch(
                 motor,
                 (self.n, 14),

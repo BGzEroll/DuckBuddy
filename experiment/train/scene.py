@@ -10,14 +10,34 @@ poses = Path(__file__).with_name("starts.csv")
 starts = dict(zip(poses.read_text().splitlines()[0].split()[1:], np.loadtxt(poses, delimiter=",")))
 
 
-def scene(shin=3.5, load=40):
+def scene(shin=3.5, load=40, rear=None):
+    def board(spec):
+        # 外接板下缘接触的待验证近似。按实测后仰静置姿态定位，不额外施力。
+        distance = rear * 0.001
+        tilt = -np.radians(starts["held"][-2])
+        height = (0.004 - 0.06855358 + np.sin(tilt) * distance) / np.cos(tilt)
+        for side in [-1, 1]:
+            spec.body("trunk_base").add_geom(
+                name=f"support{side}",
+                type=mj.mjtGeom.mjGEOM_SPHERE,
+                pos=[-distance, side * 0.015, height],
+                size=[0.004, 0, 0],
+                mass=0,
+                contype=4,
+                conaffinity=1,
+            )
+
     assert list(s.ids) == [0, 1, 2, 3, 4, 10, 11, 12, 13, 5, 6, 7, 8, 9]
     assert np.all(s.zero == 2048) and np.all(s.sign == -1)
     m, d = s.plant.load_scene(
-        str(s.src / "hardware/rev-a/mjcf-hd1910/scene.xml"), True, 0.002, backlash=np.ones(14) * np.pi / 180
+        str(s.src / "hardware/rev-a/mjcf-hd1910/scene.xml"),
+        True,
+        0.002,
+        edit=board if rear is not None else None,
+        backlash=np.ones(14) * np.pi / 180,
     )
     s.rear_load(m, d, load * 0.001)
-    m.geom_margin[[26, 76]] = shin * 0.001
+    m.geom_margin[[26, 76] if rear is None else [28, 78]] = shin * 0.001
     m.dof_armature[6::2] = 0.001781905
     m.dof_damping[6::2] = 0.0003101648
     # 训练 XML 无法放入本机自然垂颈及被动髋侧摆，仅扩展被动初态。
