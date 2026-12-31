@@ -1,0 +1,482 @@
+#include "policy.h"
+#include "client.h"
+#include "bus.h"
+#include "../code/orangepi/motion/policy.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <csignal>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+namespace
+{
+    constexpr uint8_t soft[] = {2, 2, 2, 3, 2, 3, 2, 1, 1, 1, 2, 2, 2, 3, 2};
+    constexpr pose sit = {0, 0, -30 * degree, 60 * degree,  0, 0, 0, 0, 0, 0,
+                          0, 0, 30 * degree,  -60 * degree, 0};
+    volatile sig_atomic_t interrupted = 0;
+
+    double distance(const robot_sample &s, const pose &ref)
+    {
+        double sum = 0;
+        for(uint32_t i = 0; i < robot_axes; i++)
+        {
+            if(i < 5 || i >= 10)
+            {
+                sum += std::abs(s.joints[i].position - ref[i]);
+            }
+        }
+        return sum / 10;
+    }
+
+    struct worker
+    {
+        int32_t fd = -1;
+        char id[17] = "-";
+        void clear()
+        {
+            if(fd >= 0)
+            {
+                close(fd);
+            }
+            *this = {};
+        }
+        /** 同拍请求候选目标，超过剩余提交窗口即由常驻程序接回。 */
+        bool exchange(const robot_sample &sample, const pose &last, bool first, result &y)
+        {
+            observation x{sample, {}, first};
+            std::copy(last.begin(), last.end(), x.last);
+            if(send(fd, &x, sizeof x, MSG_NOSIGNAL | MSG_DONTWAIT) != sizeof x)
+            {
+                return false;
+            }
+            int64_t ns = int64_t(sample.start_ns + 17000000) - int64_t(bus::now());
+            if(ns <= 0)
+            {
+                return false;
+            }
+            timespec budget{0, ns};
+            pollfd p{fd, POLLIN, 0};
+            return ppoll(&p, 1, &budget, nullptr) > 0 &&
+                   recv(fd, &y, sizeof y, MSG_DONTWAIT | MSG_TRUNC) == sizeof y;
+        }
+    };
+
+    struct request
+    {
+        char text[96]{};
+        sockaddr_un from{};
+        socklen_t size = 0;
+        worker current, next;
+
+        bool read(int32_t fd)
+        {
+            iovec data{text, sizeof text - 1};
+            alignas(cmsghdr) uint8_t ancillary[CMSG_SPACE(2 * sizeof(int32_t))]{};
+            msghdr msg{&from, sizeof from, &data, 1, ancillary, sizeof ancillary, 0};
+            if(recvmsg(fd, &msg, MSG_DONTWAIT | MSG_CMSG_CLOEXEC) <= 0)
+            {
+                return false;
+            }
+            size = msg.msg_namelen;
+            auto h = CMSG_FIRSTHDR(&msg);
+            if(h && h->cmsg_type == SCM_RIGHTS)
+            {
+                auto fds = reinterpret_cast<int32_t *>(CMSG_DATA(h));
+                current.fd = fds[0];
+                if(h->cmsg_len == CMSG_LEN(2 * sizeof(int32_t)))
+                {
+                    next.fd = fds[1];
+                }
+            }
+            return true;
+        }
+        ~request()
+        {
+            current.clear();
+            next.clear();
+        }
+    };
+
+    enum class owner
+    {
+        idle,
+        up,
+        test,
+        down,
+        seated,
+        paused,
+        fallen,
+        fault
+    };
+    constexpr const char *names[] = {"idle", "up", "test", "down", "seated", "paused", "fallen", "fault"};
+
+    struct holder
+    {
+        transfer &net;
+        robot_session *session;
+        owner mode = owner::idle, prior = owner::idle;
+        worker current{}, next{}, previous{};
+        uint32_t steady = 0, falling = 0, down = 0, completed = 0;
+        int32_t error = 0;
+        bool first = false, quit = false, failed = false, manual = false, retract = false;
+        robot_status state{};
+        pose last{};
+        double start_neck = 0;
+        uint8_t gain[robot_axes] = {8, 8, 8, 10, 8, 10, 8, 5, 5, 5, 8, 8, 8, 10, 8};
+
+        void change(owner value)
+        {
+            mode = value;
+            steady = 0;
+            first = true;
+        }
+        void cancel()
+        {
+            next.clear();
+            failed = true;
+        }
+        void pause()
+        {
+            prior = mode;
+            change(owner::paused);
+        }
+        /** 只接受显式任务，控制端断开不会退出或解除关节扭矩。 */
+        bool command(request &cmd, const robot_sample &s)
+        {
+            auto what = cmd.text;
+            if(!strcmp(what, "status"))
+            {
+                return true;
+            }
+            if(!strcmp(what, "quit") && !state.torque && !state.uncertain && !state.blocked)
+            {
+                quit = true;
+                return true;
+            }
+            if(!strcmp(what, "person-supports-whole-robot") && state.torque == active && !state.blocked &&
+               !state.uncertain)
+            {
+                quit = manual = true;
+                return true;
+            }
+            if(!strcmp(what, "recover") &&
+               (error == robot_late || error == robot_expired || error == robot_denied))
+            {
+                // 丢弃故障拍，不追发。恢复采样后由操作者决定是否坐下。
+                error = 0;
+                prior = owner::down;
+                change(state.torque ? owner::paused : owner::idle);
+                return true;
+            }
+            if(error || !s.ready)
+            {
+                return false;
+            }
+            if(!strcmp(what, "release-supported") && mode == owner::seated && s.head_low)
+            {
+                error = robot_set_torque(session, 0, nullptr);
+                if(!error)
+                {
+                    change(owner::idle);
+                }
+                return !error;
+            }
+            if(!strcmp(what, "pause") && (mode == owner::up || mode == owner::test || mode == owner::down))
+            {
+                pause();
+                return true;
+            }
+            if(!strcmp(what, "resume") && mode == owner::paused)
+            {
+                change(prior);
+                return true;
+            }
+            if(!strcmp(what, "sit") && state.torque && mode != owner::fallen)
+            {
+                cancel();
+                change(owner::down);
+                return true;
+            }
+            if(!strncmp(what, "job ", 4) && (mode == owner::idle || mode == owner::seated))
+            {
+                if(cmd.current.fd < 0 ||
+                   sscanf(what + 4, "%16s%16s", cmd.current.id, cmd.next.id) != (cmd.next.fd < 0 ? 1 : 2))
+                {
+                    return false;
+                }
+                if(mode == owner::idle)
+                {
+                    double volts = 0;
+                    for(auto &j : s.joints)
+                    {
+                        volts += j.volts;
+                    }
+                    if(volts / robot_axes <= 6.6 || down ||
+                       (distance(s, sit) >= distance(s, policy::home) &&
+                        s.joints[5].position >= -80 * degree) ||
+                       (s.imu.gravity[0] > std::sin(40 * degree) && s.joints[2].position < -80 * degree))
+                    {
+                        return false;
+                    }
+                    gain[5] = s.head_low && s.joints[5].position < -65 * degree ? soft[5] : 10;
+                    error = robot_set_torque(session, active, gain);
+                    if(error)
+                    {
+                        return false;
+                    }
+                    robot_get_status(session, &state);
+                    start_neck = state.sent[5];
+                    retract = start_neck < -65 * degree;
+                }
+                previous.clear();
+                std::swap(previous, current);
+                std::swap(current, cmd.current);
+                std::swap(next, cmd.next);
+                completed = 0;
+                failed = false;
+                change(owner::up);
+                return true;
+            }
+            return false;
+        }
+
+        /** 沿用重力预测停试，持力等待显式收尾，下一轮任务不自动开始。 */
+        void observe(const robot_sample &s)
+        {
+            auto g = s.imu.gravity, w = s.imu.gyro;
+            double rate = w[1] * g[0] - w[0] * g[1];
+            falling = g[2] > -.90 && rate > 0 && g[2] + .3 * rate > -.5 ? falling + 1 : 0;
+            down = g[2] > -.5 ? down + 1 : 0;
+            if(state.torque && mode != owner::fallen && mode != owner::fault && (falling >= 3 || down >= 10))
+            {
+                cancel();
+                change(owner::fallen);
+                error = robot_set_gain(session, soft);
+            }
+        }
+
+        /** 只按任务归属交接，未达标的低放继续用坐姿目标闭环。 */
+        int32_t run(const robot_sample &s)
+        {
+            if(mode == owner::idle || mode == owner::paused || mode == owner::fallen)
+            {
+                return robot_idle;
+            }
+            std::copy_n(state.sent, robot_axes, last.begin());
+            if(state.sent_tick == s.tick)
+            {
+                return robot_prefilled;
+            }
+            auto g = s.imu.gravity, w = s.imu.gyro;
+            if(mode == owner::up)
+            {
+                bool standing = g[2] < -.94 && std::hypot(w[0], w[1], w[2]) < .15 &&
+                                distance(s, sit) >= .25 && distance(s, policy::home) < .25;
+                steady = standing ? steady + 1 : 0;
+                if(steady >= 50)
+                {
+                    change(owner::test);
+                }
+            }
+            else if(mode == owner::down && s.head_low && distance(s, sit) < .25 && g[2] < -.9)
+            {
+                if(!failed)
+                {
+                    ++completed;
+                }
+                if(next.fd >= 0)
+                {
+                    previous.clear();
+                    std::swap(previous, current);
+                    std::swap(current, next);
+                    change(owner::up);
+                }
+                else
+                {
+                    change(owner::seated);
+                }
+                return robot_idle;
+            }
+            if(mode == owner::seated && s.head_low)
+            {
+                return robot_idle;
+            }
+            pose target = last;
+            if(mode == owner::test)
+            {
+                result response{};
+                if(!current.exchange(s, last, first, response))
+                {
+                    cancel();
+                    current.clear();
+                    std::swap(previous, current);
+                    change(owner::down);
+                    return robot_idle;
+                }
+                if(!first)
+                {
+                    std::copy_n(response.goal, robot_axes, target.begin());
+                }
+                first = false;
+                if(response.done)
+                {
+                    change(owner::down);
+                    return robot_idle;
+                }
+            }
+            else
+            {
+                target = net.plan(s, last, mode == owner::up);
+                first = false;
+            }
+            if(gain[5] != 10)
+            {
+                double f = std::clamp((target[5] - start_neck) / (-65 * degree - start_neck), 0., 1.);
+                uint8_t kp = soft[5] + std::lround((10 - soft[5]) * f);
+                if(gain[5] != kp)
+                {
+                    gain[5] = kp;
+                    int32_t rc = robot_set_gain(session, gain);
+                    if(rc != robot_ok)
+                    {
+                        return rc;
+                    }
+                }
+            }
+            // 接管期间预填目标会先于实测越过 -65°，此时仍可能在脚部组合下界外。
+            // 保留单向回收语义直到躯干侧的实际颈角也已跟上。
+            if(retract && last[5] >= -65 * degree && s.joints[5].position >= -65 * degree)
+            {
+                retract = false;
+            }
+            return retract ? robot_pickup(session, s.tick, target.data())
+                           : robot_write(session, s.tick, target.data());
+        }
+    };
+} // namespace
+
+#ifdef SIMULATED
+#include "test/bus.h"
+#endif
+
+/** 一次打开总线，任务进程可在会话存活期间替换。 */
+int main(int argc, char **argv)
+{
+    if(argc != 2)
+    {
+        return 1;
+    }
+    transfer model(argv[1]);
+    int32_t server = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    sockaddr_un address{AF_UNIX, "holder.sock"};
+
+#ifdef SIMULATED
+    mock::reset();
+    auto session = robot_init(0);
+#else
+    auto session = robot_init(1);
+#endif
+    if(!session || robot_authorize(session) != robot_ok)
+    {
+        return 3;
+    }
+    if(bind(server, reinterpret_cast<sockaddr *>(&address), sizeof address))
+    {
+        robot_shutdown(session);
+        return 2;
+    }
+    signal(SIGHUP, SIG_IGN);
+    for(auto sig : {SIGINT, SIGTERM})
+    {
+        signal(sig, [](int) { interrupted = 1; });
+    }
+    holder h{model, session};
+    robot_sample s{};
+    while(!h.quit)
+    {
+#ifdef SIMULATED
+        if(!mock::begin())
+        {
+            break;
+        }
+#endif
+        int32_t rc = robot_idle;
+        if(!h.error)
+        {
+            h.error = robot_read(session, &s);
+            if(!h.error)
+            {
+                h.observe(s);
+            }
+        }
+#ifndef SIMULATED
+        else
+        {
+            pollfd wait{server, POLLIN, 0};
+            ppoll(&wait, 1, nullptr, nullptr);
+        }
+#endif
+        request cmd;
+        bool message = cmd.read(server);
+        bool accepted = message && h.command(cmd, s);
+        if(interrupted)
+        {
+            interrupted = 0;
+            if(h.mode == owner::idle)
+            {
+                h.quit = true;
+            }
+            else if(h.mode == owner::up || h.mode == owner::test || h.mode == owner::down)
+            {
+                h.pause();
+            }
+        }
+        if(!h.error && !h.quit)
+        {
+            rc = h.run(s);
+            if(rc < 0)
+            {
+                h.error = rc;
+            }
+        }
+        robot_get_status(session, &h.state);
+        if(h.error && !h.quit)
+        {
+            h.cancel();
+            h.change(owner::fault);
+        }
+        auto name = names[uint32_t(h.mode)];
+        if(message)
+        {
+            char reply[512];
+            int32_t n = snprintf(reply, sizeof reply,
+                                 "%s %s pid=%d tick=%u ready=%u low=%u mask=%04x uncertain=%04x "
+                                 "error=%d failed=%u completed=%u id=%s old=%s neck=%.3f pitch=%.3f",
+                                 accepted ? "ok" : "denied", name, getpid(), s.tick, s.ready, s.head_low,
+                                 h.state.torque, h.state.uncertain, h.error, h.failed, h.completed,
+                                 h.current.id, h.previous.id, s.joints[5].position / degree,
+                                 std::asin(std::clamp(s.imu.gravity[0], -1., 1.)) / degree);
+            sendto(server, reply, n, MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&cmd.from), cmd.size);
+        }
+#ifdef SIMULATED
+        mock::end(name, h.current.id, rc, h.state, s);
+#endif
+    }
+    int32_t closed = robot_shutdown(session);
+    unlink(address.sun_path);
+#ifdef SIMULATED
+    constexpr auto handoff = "./manual-sim";
+#else
+    constexpr auto handoff = "./manual";
+#endif
+    if(h.manual && closed == robot_held)
+    {
+        execl(handoff, handoff, "person-supports-whole-robot", nullptr);
+        return 4;
+    }
+    return closed;
+}

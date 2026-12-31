@@ -1,0 +1,62 @@
+#!/bin/bash
+# 在开发机执行。只有已另行授权的动态调试才可使用 start 和 job。
+set -euo pipefail
+shopt -s inherit_errexit
+cd "$(dirname "$0")"
+: "${BOARD:?set the SSH target}"
+remote=/dev/shm/duck-transfer
+arm=build/arm
+command=$1
+shift
+upload()
+{
+    local stage
+    stage=$(mktemp -d)
+    trap 'rm -rf -- "$stage"' EXIT
+    cp "$@" "$stage/"
+    (
+        cd "$stage"
+        sha256sum -- * > SHA256SUMS
+        tar cf - .
+    ) | ssh "$BOARD" "set -eu; umask 077; test \"\$(findmnt -n -o FSTYPE /dev/shm)\" = tmpfs
+        mkdir -p $remote
+        cd $remote
+        dest=\$(mktemp -d version.XXXXXX)
+        cd \"\$dest\"
+        tar xf -
+        sha256sum --quiet -c SHA256SUMS
+        echo \"\$dest\""
+    rm -r "$stage"
+    trap - EXIT
+}
+
+case "$command" in
+start|replace-holder)
+    make all
+    version=$(upload "$arm/holder" "$arm/manual" transfer.onnx task.py launch)
+    ssh "$BOARD" "cd $remote && bash $version/launch $command $version"
+    ;;
+job)
+    (( $#==1 || $#==2 ))
+    # 先构建两个候选，再交接。控制机不在带力时等待另一版本编译。
+    mkdir -p "$arm"
+    files=()
+    for source in "$@"; do
+        file=$arm/controller-${#files[@]}
+        "${CROSS-aarch64-linux-gnu-}g++" -O3 -std=c++17 -I. -I../code/orangepi/io "$source" -o "$file"
+        files+=("$file")
+    done
+    version=$(upload "${files[@]}")
+    ssh "$BOARD" "cd $remote/current && python3 -B task.py job ../$version/controller-*"
+    ;;
+status|pause|resume|recover|sit|release-supported|quit)
+    ssh "$BOARD" "cd $remote/current && python3 -B task.py $command"
+    ;;
+person-supports-whole-robot)
+    ssh "$BOARD" "set -e; cd $remote/current; python3 -B task.py $command
+        while test -e holder.sock; do sleep .02; done
+        while kill -0 \$(cat pid) 2>/dev/null; do sleep .02; done
+        tail -1 console | grep '^10=0 .*19=0 '"
+    ;;
+*) exit 2;;
+esac
