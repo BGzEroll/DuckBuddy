@@ -3,6 +3,11 @@
 set -euo pipefail
 shopt -s inherit_errexit
 cd "$(dirname "$0")"
+panel_dir=${DUCK_PANEL:-build/panel}
+if [[ $1 = panel ]];then
+    python3 -B panel/serve.py "$panel_dir" idle '点一次按钮启用提示音'
+    exec python3 -B panel/serve.py "$panel_dir" serve "$2" "${3:-18087}"
+fi
 : "${BOARD:?set the SSH target}"
 remote=/dev/shm/duck-transfer
 arm=build/arm
@@ -30,33 +35,75 @@ upload()
     trap - EXIT
 }
 
-case "$command" in
-start|replace-holder)
+start_holder()
+{
     make all
     version=$(upload "$arm/holder" "$arm/manual" transfer.onnx task.py launch)
-    ssh "$BOARD" "cd $remote && bash $version/launch $command $version"
+    ssh "$BOARD" "cd $remote && bash $version/launch $1 $version ${2:-}"
+}
+
+case "$command" in
+start|replace-holder)
+    start_holder "$command"
     ;;
-job)
-    (( $#==1 || $#==2 ))
-    # 先构建两个候选，再交接。控制机不在带力时等待另一版本编译。
-    mkdir -p "$arm"
-    files=()
-    for source in "$@"; do
-        file=$arm/controller-${#files[@]}
-        "${CROSS-aarch64-linux-gnu-}g++" -O3 -std=c++17 -I. -I../code/orangepi/io "$source" -o "$file"
-        files+=("$file")
+cycle|job)
+    if [[ $command = cycle && ! -e "$panel_dir/event" ]];then
+        echo '辅助任务请先运行 ./debug panel 开发机地址，打开页面并启用声音。' >&2
+        exit 1
+    fi
+    if test "$command" = cycle && (( $# == 0 )); then
+        make "$arm/example" "$arm/new"
+        files=("$arm/example" "$arm/new")
+    else
+        (( $#==1 || $#==2 ))
+        # 先构建两个候选，再交接。控制机不在带力时等待另一版本编译。
+        mkdir -p "$arm"
+        files=()
+        for source in "$@"; do
+            file=$arm/controller-${#files[@]}
+            "${CROSS-aarch64-linux-gnu-}g++" -O3 -std=c++17 -I. -I../code/orangepi/io "$source" -o "$file"
+            files+=("$file")
+        done
+    fi
+    candidates=$(upload task.py "${files[@]}")
+    args=()
+    for file in "${files[@]}"; do
+        args+=("../$candidates/${file##*/}")
     done
-    version=$(upload "${files[@]}")
-    ssh "$BOARD" "cd $remote/current && python3 -B task.py job ../$version/controller-*"
+    if test "$command" = cycle; then
+        # 只有显式的新任务可创建空闲会话。未确认的会话不自动重启。
+        available=$(ssh "$BOARD" "if test -S $remote/current/holder.sock; then echo active; else echo empty; fi")
+        if test "$available" = empty; then start_holder start live.bin; fi
+    fi
+    if test -e "$panel_dir/event"; then
+        python3 -B panel/serve.py "$panel_dir" relay "$command" ssh -T "$BOARD" \
+            "cd $remote/current && python3 -B ../$candidates/task.py assist $command ${args[*]}"
+    else
+        ssh "$BOARD" "cd $remote/current && python3 -B ../$candidates/task.py $command ${args[*]}"
+    fi
     ;;
-status|pause|resume|recover|sit|release-supported|quit)
+resume|sit)
+    if test -e "$panel_dir/event"; then
+        python3 -B panel/serve.py "$panel_dir" relay "$command" ssh -T "$BOARD" \
+            "cd $remote/current && python3 -B task.py assist $command"
+    else
+        ssh "$BOARD" "cd $remote/current && python3 -B task.py $command"
+    fi
+    ;;
+status|pause|recover|release-supported|quit)
     ssh "$BOARD" "cd $remote/current && python3 -B task.py $command"
+    if [[ $command = release-supported && -e "$panel_dir/event" ]]; then
+        python3 -B panel/serve.py "$panel_dir" off '已解除支撑轴扭矩'
+    fi
     ;;
 person-supports-whole-robot)
     ssh "$BOARD" "set -e; cd $remote/current; python3 -B task.py $command
         while test -e holder.sock; do sleep .02; done
         while kill -0 \$(cat pid) 2>/dev/null; do sleep .02; done
         tail -1 console | grep '^10=0 .*19=0 '"
+    if test -e "$panel_dir/event";then
+        python3 -B panel/serve.py "$panel_dir" off '15 轴已逐一确认卸力'
+    fi
     ;;
 *) exit 2;;
 esac

@@ -6,6 +6,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import time
 
 
 def candidate(path):
@@ -25,27 +26,71 @@ def candidate(path):
     return digest, a
 
 
-def request(command, files=()):
+def request(command, files=(), *, workers=None, cue=False):
     client = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     client.bind("")
     ancillary = []
     if command == "job":
-        if not 1 <= len(files) <= 2:
-            raise ValueError("指定一个控制器，可再指定一个候选版本")
-        workers = [candidate(path) for path in files]
+        if workers is None:
+            if not 1 <= len(files) <= 2:
+                raise ValueError("指定一个控制器，可再指定一个候选版本")
+            workers = [candidate(path) for path in files]
         command += " " + " ".join(x[0] for x in workers)
         fds = array.array("i", [x[1].fileno() for x in workers])
         ancillary = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, fds)]
-    client.sendmsg([command.encode()], ancillary, 0, "holder.sock")
+    payload = [command.encode()]
+    if cue:
+        print("CUE", flush=True)
+        if sys.stdin.readline() != "GO\n":
+            raise RuntimeError("没有收到下发信号")
+    client.sendmsg(payload, ancillary, 0, "holder.sock")
     return client
+
+
+def run(command, files, *, workers=None, cue=False):
+    follow = command == "cycle"
+    with request("job" if follow else command, files, workers=workers, cue=cue) as channel:
+        reply = channel.recv(1024).decode()
+    print(reply, flush=True)
+    if not reply.startswith("ok "):
+        return 1
+    if not follow:
+        return 0
+    # 只查询归属变化。任务和交接都在独立持有者内完成，客户端离开也不丢失。
+    last = reply.split()[1]
+    while last in ("up", "test", "down"):
+        time.sleep(0.2)
+        with request("status") as channel:
+            reply = channel.recv(1024).decode()
+        mode = reply.split()[1]
+        if mode != last:
+            print(reply, flush=True)
+            last = mode
+    return int(last != "seated" or "failed=1" in reply or f"completed={len(files)} " not in reply)
+
+
+def assisted(command, files):
+    if command not in ("cycle", "job"):
+        return run(command, files, cue=True)
+    if not 1 <= len(files) <= 2:
+        raise ValueError("需要一个或两个候选")
+    # 两个进程都预热完毕，再逐轮等待声音。断开时持有者保留本轮控制。
+    workers = [candidate(path) for path in files]
+    for i, worker in enumerate(workers):
+        with request("status") as query:
+            status = query.recv(1024).decode()
+        if status.split()[1] not in ("idle", "seated") or "ready=1" not in status:
+            sys.exit(status)
+        follow = command == "cycle" or i + 1 < len(workers)
+        if run("cycle" if follow else "job", files[i : i + 1], workers=[worker], cue=True):
+            return 1
+    return 0
 
 
 if __name__ == "__main__":
     try:
-        control = request(sys.argv[1], sys.argv[2:])
+        if sys.argv[1] == "assist":
+            sys.exit(assisted(sys.argv[2], sys.argv[3:]))
+        sys.exit(run(sys.argv[1], sys.argv[2:]))
     except (RuntimeError, OSError, ValueError) as error:
         sys.exit(str(error))
-    with control as channel:
-        reply = channel.recv(1024).decode()
-        print(reply)
-        sys.exit(not reply.startswith("ok "))

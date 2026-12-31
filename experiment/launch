@@ -5,6 +5,7 @@ umask 077
 ulimit -c 0
 action=$1
 version=$2
+trace=${3:-}
 root=$PWD
 export TMPDIR=$root LD_LIBRARY_PATH=$HOME/robot/onnxruntime-linux-aarch64-1.28.3/lib
 test "$(findmnt -n -o FSTYPE -T "$root")" = tmpfs
@@ -31,7 +32,7 @@ start_holder()
     cd "$1" || exit 1
     test "$(cat /sys/module/pdb_uart/refcnt)" = 0 || exit 1
     sha256sum --quiet -c SHA256SUMS || exit 1
-    HOME=$root nohup setsid ./holder transfer.onnx 9<&- </dev/null >console 2>&1 &
+    HOME=$root nohup setsid ./holder transfer.onnx ${trace:+"$trace"} 9<&- </dev/null >console 2>&1 &
     pid=$!
     echo "$pid" >pid
     while kill -0 "$pid" 2>/dev/null;do

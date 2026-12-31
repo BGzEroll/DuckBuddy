@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DuckBuddy · 现场提示</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111a20;color:#f4f8f9;font:16px/1.6 system-ui,sans-serif;display:grid;place-items:center;min-height:100svh;padding:22px}main{max-width:570px;width:100%}header{display:flex;justify-content:space-between;align-items:center}strong{font-size:22px;letter-spacing:-.7px}header span{color:#74e2c0}section{margin:22px 0;padding:32px 25px;background:#1c2932;border-radius:22px;text-align:center}svg{width:82px}h1{font-size:clamp(32px,7vw,48px);margin:.15em auto;letter-spacing:-1px}p{color:#bacecf;margin:.4em 0}button{width:100%;background:#ffca50;color:#171b22;border:0;padding:17px;font:bold 18px system-ui,sans-serif;border-radius:14px;cursor:pointer}small{display:block;text-align:center;color:#9fb1b8;margin-top:14px}body[data-mode=start] section{background:#703815}body[data-mode=stop] section{background:#822f39}body[data-mode=done] section{background:#124f47}body[data-mode=start] h1{font-size:70px}button.ready{background:#24353f;color:#8cebc9}footer{margin-top:22px;border-top:1px solid #35444c;padding-top:17px;color:#c7d8de;font-size:14px;text-align:center}
+</style>
+<main><header><strong>DuckBuddy</strong><span id="link">正在连接</span></header>
+<section><svg viewBox="0 0 90 74" aria-hidden="true"><path d="M18 44C9 17 25 4 43 4C66 4 77 22 70 42C62 65 38 71 20 60C11 55 6 50 4 41Z" fill="#fffaf1"/><path d="M61 31Q78 33 86 41Q78 50 61 47Q54 42 61 31Z" fill="#ffb52e"/><circle cx="52" cy="25" r="5" fill="#15242a"/></svg>
+<h1 id="title">待命</h1><p id="note">等候调试任务</p></section>
+<button id="enable">启用声音并试听</button><small id="hint">点一次后保持页面打开，手机请保持亮屏和媒体音量。</small>
+<footer>动作前 5 秒开始短响，每秒一次，长响时开始。<br>急促连响表示停试，双响表示任务结束。</footer></main>
+<script>
+const el=id=>document.getElementById(id);
+let ctx,seen='',timers=[];
+function tone(delay,hz,duration,base=ctx.currentTime){
+ const osc=ctx.createOscillator(),g=ctx.createGain(),t=base+delay;
+ osc.frequency.value=hz;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.31,t+.013);
+ g.gain.setValueAtTime(.31,t+duration-.022);g.gain.linearRampToValueAtTime(0,t+duration);
+ osc.connect(g).connect(ctx.destination);osc.start(t);osc.stop(t+duration);
+}
+function soundState(){
+ const live=ctx?.state==='running';
+ el('enable').textContent=live?'声音已开启 · 再次试听':'启用声音并试听';
+ el('enable').classList.toggle('ready',live);
+ el('hint').textContent=live?'提示已就绪，保持页面打开即可。':'点一次后保持页面打开，手机请保持亮屏和媒体音量。';
+}
+el('enable').onclick=async()=>{
+ ctx??=new AudioContext();ctx.onstatechange=soundState;await ctx.resume();tone(0,780,.15);tone(.26,780,.15);
+ soundState();try{await navigator.wakeLock.request('screen')}catch{}
+};
+const names={idle:'已待命',ready:'准备动作',run:'动作中',stop:'已停试',done:'已完成',off:'已卸力'};
+const es=new EventSource('/stream');
+es.onopen=()=>el('link').textContent='● 已连接';
+es.onerror=()=>el('link').textContent='连接中断';
+es.onmessage=e=>{
+ const v=JSON.parse(e.data);if(!v.id||v.id===seen)return;
+ const initial=!seen;seen=v.id;
+ timers.forEach(clearTimeout);timers=[];document.body.dataset.mode=v.mode;
+ el('title').textContent=names[v.mode]||'待命';el('note').textContent=v.text;
+ if(initial||ctx?.state!=='running')return;
+ if(v.mode==='start'){
+   const when=ctx.currentTime+.18;
+   const stamp=ctx.getOutputTimestamp?.();
+   const output=stamp?.performanceTime>0
+       ? (stamp.performanceTime-performance.now())/1000+when-stamp.contextTime
+       : .18+(ctx.outputLatency||0)+(ctx.baseLatency||0);
+   for(let i=0;i<=5;i++){
+     tone(i,i===5?1060:710,i===5 ? .52 : .16,when);
+     timers.push(setTimeout(()=>el('title').textContent=['5','4','3','2','1','开始'][i],1000*(i+output)));
+   }
+   const lead=Math.round(1e6*Math.max(0,output));
+   fetch('/audio?id='+v.id+'&lead='+lead,{method:'POST'}).catch(()=>{});
+ }else if(v.mode==='stop'){for(let i=0;i<6;i++)tone(i*.2,485,.13)}
+ else if(v.mode==='done'||v.mode==='off'){tone(0,780,.15);tone(.26,780,.15)}
+};
+
+</script></html>
