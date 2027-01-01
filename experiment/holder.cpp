@@ -130,7 +130,7 @@ namespace
         int32_t error = 0;
         bool first = false, quit = false, failed = false, manual = false, retract = false;
         robot_status state{};
-        pose last{}, previous_position{};
+        pose last{}, reference{};
         uint32_t still = 0;
         double start_neck = 0;
         bool folded = false, holding = false, settling = false;
@@ -382,24 +382,6 @@ namespace
             {
                 bool standing = g[2] < -.94 && std::hypot(w[0], w[1], w[2]) < .15 &&
                                 distance(s, sit) >= .25 && distance(s, policy::home) < .25;
-                // 实测出现长时间停在同一半蹲的情况。沿用原起立停滞的 50 拍，
-                // 只在所有主动轴都未改变一个位置码且未到站姿时停止本批。
-                bool fixed = !standing;
-                for(uint32_t j = 0; j < robot_axes; ++j)
-                {
-                    if((active & (1u << j)) && previous_position[j] != s.joints[j].position)
-                    {
-                        fixed = false;
-                    }
-                    previous_position[j] = s.joints[j].position;
-                }
-                still = fixed ? still + 1 : 0;
-                if(still >= 50)
-                {
-                    cancel();
-                    pause();
-                    return robot_idle;
-                }
                 steady = standing ? steady + 1 : 0;
                 if(steady >= 50)
                 {
@@ -427,7 +409,37 @@ namespace
             }
             if(mode == owner::seated && s.head_low)
             {
+                still = 0;
                 return robot_idle;
+            }
+            // 起立看腿部，落座还需要收颈低头。与上次实际移动时的位置比较，保留慢速累积量。
+            if((mode == owner::up && !steady) || mode == owner::down || mode == owner::seated)
+            {
+                bool moved = first;
+                for(uint32_t j : {2u, 3u, 4u, 12u, 13u, 14u, 5u, 6u})
+                {
+                    if(mode == owner::up && (j == 5 || j == 6))
+                    {
+                        continue;
+                    }
+                    double position = s.joints[j].position;
+                    if(first || std::lround(std::abs(position - reference[j]) * 4096 / (360 * degree)) > 1)
+                    {
+                        reference[j] = position;
+                        moved = true;
+                    }
+                }
+                still = moved ? 0 : still + 1;
+                if(still >= 50)
+                {
+                    cancel();
+                    pause();
+                    return robot_idle;
+                }
+            }
+            else
+            {
+                still = 0;
             }
             pose target = last;
             if(mode == owner::test)

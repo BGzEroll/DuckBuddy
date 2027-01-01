@@ -21,12 +21,13 @@ def run(key="natural", mode="physics", gain=0.4):
     manual = mode == "adjust"
     restart = mode in ("held", "held-cycle", "adjust")
     separate = mode in ("cycle", "cycle-fitted", "held-cycle")
+    dwell = int(os.getenv("DWELL", "250"))
     fitted = mode in ("fitted", "cycle-fitted")
     m, d = scene(rear=float(os.getenv("REAR_MM", "65")) if restart else None)
     if fitted:
         profile = json.loads((root / "real2sim/seat.json").read_text())
         m.geom_margin[[26, 76, 29, 79]] = np.array(profile["support_mm_and_drag"][:4]) * 0.001
-    pose = starts[key].copy()
+    pose = np.loadtxt("loose.csv", delimiter=",") if key == "loose" else starts[key].copy()
     if mode == "regression":
         pose[14:28] = [0, 7, -22, 66, 7, -135, -30, 0, 0, 0, -7, 22, -66, -7]
         pose[28:] = 0
@@ -54,7 +55,7 @@ def run(key="natural", mode="physics", gain=0.4):
     capture = np.loadtxt(root / "train" / history, delimiter=",") if mode in ("pressure", "record") else None
     if mode == "record":
         end = len(capture) if raised else len(capture) - 1
-    mock = mode in ["regression", "fall", "pause", "late", "low", "fixed"]
+    mock = mode in ["regression", "fall", "pause", "late", "low", "fixed", "jitter", "blocked_down"]
     programs = ["r16", "r16-long"] if formal else ["example", "new"]
     files = [root / "build/host" / x for x in programs]
     if restart:
@@ -116,10 +117,10 @@ def run(key="natural", mode="physics", gain=0.4):
                 else:
                     request("job", files).close()
             # 模拟两轮各自提交，候选提前启动，轮间等待 5 秒只维持低位闭环。
-            if mode == "held-cycle" and held == 250 and count == 0:
+            if mode == "held-cycle" and held == dwell and count == 0:
                 request("job", workers=workers[:1]).close()
                 held = 0
-            if separate and held == 250 and count == 1:
+            if separate and held == dwell and count == 1:
                 workers[0][1].close()
                 request("job", workers=workers[1:]).close()
                 held = 0
@@ -173,13 +174,21 @@ def run(key="natural", mode="physics", gain=0.4):
                 quat /= np.linalg.norm(quat)
             raw = np.full((15, 2), 0, dtype=int)
             raw[:, 0] = 2048
-            raw[9, 0] = {"folded": 2045, "raised": 2036, "rump": 2027, "held": 2025, "tilted": 2030}.get(
-                key, 2025
-            )
+            raw[9, 0] = {
+                "folded": 2045,
+                "raised": 2036,
+                "rump": 2027,
+                "held": 2025,
+                "tilted": 2030,
+                "loose": 2038,
+            }.get(key, 2025)
             raw[s.active, 0] = np.rint(2048 - q / s.unit)
             raw[s.active, 1] = np.rint(-v / s.speed_unit)
             if mock:
                 raw[:, 1] = 0
+            if mode == "jitter" or (mode == "blocked_down" and previous == "down"):
+                raw[5, 0] += k % 2
+                raw[3, 0] += k % 2
             proc.stdin.write(
                 " ".join(
                     map(
@@ -356,11 +365,17 @@ def run(key="natural", mode="physics", gain=0.4):
                 break
             if mode == "held" and k > 310:
                 break
-            if mode == "fixed":
+            if mode in ("fixed", "jitter"):
                 if name == "paused":
                     assert not writes and mask == 0x7DFF and k == 77
                     break
                 assert k < 78
+                continue
+            if mode == "blocked_down" and first is not None:
+                if name == "paused":
+                    assert not writes and mask == 0x7DFF and k == first + 51
+                    break
+                assert k < first + 52
                 continue
             if restart and k < 48:
                 if manual and k in (43, 45):
@@ -478,6 +493,8 @@ if __name__ == "__main__":
             ("natural", "crash"),
             ("deep", "fall"),
             ("natural", "late"),
+            ("natural", "jitter"),
+            ("natural", "blocked_down"),
             ("natural", "fixed"),
             ("folded", "physics"),
             ("folded", "pressure"),
@@ -492,7 +509,9 @@ if __name__ == "__main__":
             ("rump", "cycle-fitted"),
         ]:
             state, count = run(key, mode)
-            if mode == "hold":
+            if mode in ("jitter", "blocked_down"):
+                assert state == "paused"
+            elif mode == "hold":
                 assert (state, count) == ("paused", 0)
             elif mode == "adjust":
                 assert (state, count) == ("fallen", 0)
