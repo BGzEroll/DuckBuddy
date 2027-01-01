@@ -190,7 +190,7 @@ namespace
                 }
                 // 丢弃故障拍，恢复采样不追发，也不改变扭矩。
                 error = 0;
-                prior = owner::down;
+                prior = state.torque == active ? owner::down : owner::idle;
                 change(holding ? owner::fallen : (state.torque ? owner::paused : owner::idle));
                 return true;
             }
@@ -273,8 +273,18 @@ namespace
                 change(owner::down);
                 return true;
             }
-            bool hold = !strcmp(what, "hold") && mode == owner::idle;
             bool prepared = mode == owner::paused && prior == owner::idle;
+            bool hold = (!strcmp(what, "hold") || !strncmp(what, "hold ", 5)) &&
+                        (mode == owner::idle || (prepared && state.torque != active));
+            if(!strcmp(what, "relax") && (prepared || mode == owner::fallen) && !(state.torque & (1u << 5)))
+            {
+                error = robot_set_torque(session, 0, nullptr);
+                if(!error)
+                {
+                    change(owner::idle);
+                }
+                return !error;
+            }
             if(hold ||
                (!strncmp(what, "job ", 4) && (mode == owner::idle || mode == owner::seated || prepared)))
             {
@@ -283,8 +293,30 @@ namespace
                 {
                     return false;
                 }
-                if(mode == owner::idle)
+                if(mode == owner::idle || (prepared && state.torque != active))
                 {
+                    uint16_t capture = active;
+                    if(hold && what[4])
+                    {
+                        capture = state.torque;
+                        auto item = what + 5;
+                        do
+                        {
+                            uint32_t id;
+                            int32_t n;
+                            if(sscanf(item, "%u%n", &id, &n) != 1)
+                            {
+                                return false;
+                            }
+                            auto j = std::find(servo::ids, servo::ids + robot_axes, id) - servo::ids;
+                            if(j == robot_axes || !(active & (1u << j)) || j == 5)
+                            {
+                                return false;
+                            }
+                            capture |= 1u << j;
+                            item += n;
+                        } while(*item);
+                    }
                     double volts = 0;
                     for(auto &j : s.joints)
                     {
@@ -300,6 +332,8 @@ namespace
                     // 膝已超过普通行程时，预填后的首个合法目标会跨过约 18°。
                     // 深折腿接管时降低初始增益，随实测收颈恢复支撑增益。
                     settling = holding = false;
+                    auto previous_gain = std::array<uint8_t, robot_axes>{};
+                    std::copy_n(gain, robot_axes, previous_gain.begin());
                     std::copy_n(running, robot_axes, gain);
                     bool deep = s.joints[5].position < -65 * degree;
                     folded = deep && !s.head_low &&
@@ -316,7 +350,19 @@ namespace
                     {
                         std::copy_n(soft, robot_axes, gain);
                     }
-                    error = robot_set_torque(session, active, gain);
+                    // 已持力轴不会重复写增益。补齐接管后按原有过渡逻辑继续。
+                    if(prepared)
+                    {
+                        for(uint32_t j = 0; j < robot_axes; ++j)
+                        {
+                            if(state.torque & (1u << j))
+                            {
+                                gain[j] = previous_gain[j];
+                            }
+                        }
+                    }
+                    // 分轴接住时不带动被动颈部。追加其余轴仍由底层复采、预填并回读。
+                    error = robot_set_torque(session, capture, gain);
                     if(error)
                     {
                         return false;
@@ -327,7 +373,10 @@ namespace
                     // 需要现场微调时仅接住当前位置，不启动模型。普通 job 仍直接起立。
                     if(hold)
                     {
-                        pause();
+                        if(!prepared)
+                        {
+                            pause();
+                        }
                         rc = robot_prefilled;
                         return true;
                     }

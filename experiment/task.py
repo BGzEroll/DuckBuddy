@@ -48,7 +48,7 @@ def request(command, files=(), *, workers=None, cue=False):
 
 
 def run(command, files, *, workers=None, cue=False):
-    if command == "adjust":
+    if command in ("hold", "adjust"):
         command = " ".join([command, *files])
     follow = command == "cycle"
     with request("job" if follow else command, files, workers=workers, cue=cue) as channel:
