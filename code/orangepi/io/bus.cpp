@@ -102,7 +102,7 @@ namespace bus
 
     bool port::timeout()
     {
-        read_interrupted = read_only;
+        read_interrupted = read_only && !got;
         ++timeouts;
         return failure("timeout");
     }
@@ -248,10 +248,10 @@ namespace bus
         return complete();
     }
 
-    /** 仅恢复未提交的忙读和零字节读超时，不重放请求。 */
+    /** 仅恢复提交前遇忙、零字节超时或完整周期反馈校验失败的读取，不重放请求。 */
     bool port::recover_read()
     {
-        if(!blocked || !read_interrupted || got)
+        if(!blocked || !read_interrupted)
         {
             return false;
         }
@@ -333,23 +333,34 @@ namespace bus
         {
             return false;
         }
-        uint16_t missing = (1u << num) - 1;
-        bool received = exchange(f.bytes, f.size, num * (width + 6), 60, true);
-        for(uint32_t i = 0; i < num && (i + 1) * (width + 6) <= got; i++)
+        if(!exchange(f.bytes, f.size, num * (width + 6), 60, true))
+        {
+            return false;
+        }
+        bool damaged = false;
+        for(uint32_t i = 0; i < num; ++i)
         {
             auto r = rx + i * (width + 6);
-            if(parse_servo(r, ids[i], width))
+            int32_t error = parse_servo(r, ids[i], width);
+            if(error == servo::bad_checksum && !r[4])
             {
-                if(received)
-                {
-                    return failure("servo checksum/ID/status");
-                }
-                break;
+                fprintf(stderr, "servo checksum ID=%u\n", ids[i]);
+                damaged = true;
+                continue;
             }
-            missing &= ~(1u << i);
+            if(error)
+            {
+                return failure("servo ID/status");
+            }
             memcpy(out + i * width, r + 5, width);
         }
-        return received && !missing && complete();
+        if(damaged)
+        {
+            // 只标记完整的周期反馈。丢弃整拍，仍须由原持有者显式恢复。
+            read_interrupted = num == servo::count && addr == 56 && width == 15;
+            return failure("servo checksum");
+        }
+        return complete();
     }
 
     /** 逐台确认卸力后核对身份、锁与故障状态。 */

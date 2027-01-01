@@ -24,7 +24,7 @@ namespace mock
     uint8_t regs[25][71], wire[92];
     vector<uint8_t> reply, last;
     vector<int32_t> calls;
-    int32_t submit_error = 0;
+    int32_t submit_error = 0, damage = 0;
     bool occupied = false, permission = false, mark = false;
 
     void reset()
@@ -256,6 +256,14 @@ namespace mock
                     for(size_t i = 8; i < n - 1; i++)
                     {
                         respond(p[i], addr, p[7]);
+                        if(damage && p[i] == 18)
+                        {
+                            reply.back() ^= 0x80;
+                        }
+                        if(damage == 2 && p[i] == 19)
+                        {
+                            reply[reply.size() - p[7] - 4] = 18;
+                        }
                     }
                 }
                 else if(op == 3)
