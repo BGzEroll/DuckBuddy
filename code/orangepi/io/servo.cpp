@@ -237,19 +237,23 @@ namespace servo
         }
         return true;
     }
-    /** 按关节顺序单次读取全部舵机反馈，记录收齐时刻。 */
+    /** 单次读取全部舵机反馈，再还原关节顺序，记录收齐时刻。 */
     bool drive::sample(robot_sample &s)
     {
         s.start_ns = bus::now();
         uint8_t data[count * 15];
-        if(!link.read(ids, count, 56, 15, data))
+        // ID 18 后接 ID 19 时重复出现校验字节最高位异常。把 19 调到首位，让 18 最后应答。
+        uint8_t order[count];
+        order[0] = ids[count - 1];
+        std::copy_n(ids, count - 1, order + 1);
+        if(!link.read(order, count, 56, 15, data))
         {
             return false;
         }
         received_us = bus::now() / 1000;
         for(uint32_t i = 0; i < count; i++)
         {
-            if(!decode(data + i * 15, s.joints[i]))
+            if(!decode(data + i * 15, s.joints[(i + count - 1) % count]))
             {
                 return false;
             }

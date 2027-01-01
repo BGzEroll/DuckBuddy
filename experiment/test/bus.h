@@ -250,7 +250,7 @@ namespace mock
                 {
                     if(addr == 56)
                     {
-                        assert(n == 24 && p[7] == 15 && !memcmp(p + 8, servo::ids, 15));
+                        assert(n == 24 && p[7] == 15 && p[8] == 19 && !memcmp(p + 9, servo::ids, 14));
                         time_ns += 8500000;
                     }
                     for(size_t i = 8; i < n - 1; i++)
