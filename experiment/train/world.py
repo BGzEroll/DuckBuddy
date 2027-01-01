@@ -423,3 +423,17 @@ class Worlds:
             time.sleep((time.perf_counter() - start) * 0.20)
         wp.synchronize()
         return self.log.numpy().reshape(p, len(cases), self.steps, -1)
+
+
+def support(env):
+    import json
+
+    m, _ = env.scene
+    with open("../real2sim/seat.json") as file:
+        f = json.load(file)
+    m.geom_margin[[26, 76, 29, 79]] = np.asarray(f["support_mm_and_drag"][:4]) * 0.001
+    env.m.geom_margin.assign(np.tile(m.geom_margin, (1, 1)).astype("f"))
+    gain = kp.copy()
+    gain[[1, 10]] = gain[[1, 10]] * np.array(f["scale"]) / 0.4
+    env.buffers[1].assign(gain)
+    return env

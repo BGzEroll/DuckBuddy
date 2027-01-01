@@ -1,19 +1,7 @@
 """从已训练的坐姿接管权重出发，同时拟合标称与实测接触。"""
 
-from world import Worlds, starts, np, kp
-import json, sys
-
-
-def support(env):
-    m, _ = env.scene
-    f = json.load(open("../real2sim/seat.json"))
-    m.geom_margin[[26, 76, 29, 79]] = np.asarray(f["support_mm_and_drag"][:4]) * 0.001
-    env.m.geom_margin.assign(np.tile(m.geom_margin, (1, 1)).astype("f"))
-    gain = kp.copy()
-    gain[[1, 10]] = gain[[1, 10]] * np.array(f["scale"]) / 0.4
-    env.buffers[1].assign(gain)
-    return env
-
+from world import Worlds, starts, np, support
+import sys
 
 d = np.load(sys.argv[1])
 x = starts["rump"]
