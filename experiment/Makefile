@@ -48,7 +48,7 @@ $(OUT)/probe: real2sim/probe.cpp $(driver) $(headers) | $(OUT)
 $(OUT)/probe-sim: real2sim/probe.cpp test/bus.h $(driver) $(headers) | $(OUT)
 	$(CROSS)g++ $(flags) -DSIMULATED $(filter %.cpp,$^) $(virtual) -o $@
 
-$(OUT)/busy: test/busy.cpp test/bus.h $(driver) $(headers) | $(OUT)
+$(OUT)/busy $(OUT)/adjust: $(OUT)/%: test/%.cpp test/bus.h $(driver) $(headers) | $(OUT)
 	$(CROSS)g++ $(flags) $(filter %.cpp,$^) $(virtual) -o $@
 
 $(OUT)/replay: test/replay.cpp policy.cpp policy.h $(io)/robot.h | $(OUT)

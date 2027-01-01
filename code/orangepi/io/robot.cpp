@@ -426,7 +426,8 @@ struct robot_session
         gained = true;
         return robot_ok;
     }
-    int32_t submit(uint32_t tick, const double *target, uint16_t mask, bool pickup = false)
+    int32_t submit(uint32_t tick, const double *target, uint16_t mask, bool pickup = false,
+                   bool adjust = false)
     {
         if(!state.motion)
         {
@@ -445,6 +446,23 @@ struct robot_session
         if(!servo::transition(target, current.joints, mask, q, pickup ? state.sent : nullptr))
         {
             return robot_denied;
+        }
+        // 临时调轴不得被组合投影改成反向或幅度更大的指令。按实际可发位置码比较。
+        if(adjust)
+        {
+            for(uint32_t j = 0; j < robot_axes; j++)
+            {
+                if(mask & (1u << j))
+                {
+                    double from = goal_degrees(degrees(state.sent[j]));
+                    double to = goal_degrees(degrees(target[j]));
+                    double sent = goal_degrees(degrees(q[j]));
+                    if(sent < min(from, to) || sent > max(from, to))
+                    {
+                        return robot_denied;
+                    }
+                }
+            }
         }
         if(armed)
         {
@@ -586,7 +604,7 @@ namespace robot
             {
                 return robot_denied;
             }
-            return s->submit(tick, radians, mask);
+            return s->submit(tick, radians, mask, false, true);
         }
         /** 接管时从已确认的预填位置单向收颈，仍走当拍提交和实测行程检查。 */
         int32_t robot_pickup(robot_session *s, uint32_t tick, const double *radians)

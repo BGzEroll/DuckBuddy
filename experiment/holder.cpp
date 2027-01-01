@@ -390,6 +390,20 @@ namespace
             }
             else if(mode == owner::down && s.head_low && distance(s, sit) < .25 && g[2] < -.9)
             {
+                // 后靠时初始颈角可能已经很低，坐稳后不得把未走完的增益过渡带进下一轮。
+                if(settling)
+                {
+                    if(memcmp(gain, running, sizeof gain))
+                    {
+                        int32_t rc = robot_set_gain(session, running);
+                        if(rc != robot_ok)
+                        {
+                            return rc;
+                        }
+                        std::copy_n(running, robot_axes, gain);
+                    }
+                    settling = false;
+                }
                 if(!failed)
                 {
                     ++completed;
