@@ -42,7 +42,7 @@ namespace servo
         bool inspect();
         bool sample(robot_sample &s);
         bool feedback(const robot_sample &s) const;
-        bool capture_allowed(const robot_sample &s, uint16_t added) const;
+        bool capture_allowed(const robot_sample &s, uint16_t added, bool lift) const;
         bool compatible = false;
         uint32_t received_us = 0;
 
@@ -51,10 +51,11 @@ namespace servo
         bool ram(uint16_t mask, uint8_t addr, uint8_t width, const uint8_t *values);
         bool gain(uint16_t mask, const uint8_t *kp);
         bool release(uint16_t mask);
-        bool arm(uint16_t mask, const robot_sample &s, uint32_t tick);
+        bool arm(uint16_t mask, const robot_sample &s, uint32_t tick, double neck_target);
         bool goals(uint16_t mask, const double *q, uint32_t tick);
     };
     bool transition(const double *target, const robot_joint *j, uint16_t mask, double *q,
                     const double *previous = nullptr);
+    double neck_minimum();
     bool in_range(const double *q, uint16_t mask);
 } // namespace servo

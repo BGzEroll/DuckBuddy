@@ -309,13 +309,17 @@ namespace
                                 return false;
                             }
                             auto j = std::find(servo::ids, servo::ids + robot_axes, id) - servo::ids;
-                            if(j == robot_axes || !(active & (1u << j)) || j == 5)
+                            if(j == robot_axes || !(active & (1u << j)))
                             {
                                 return false;
                             }
                             capture |= 1u << j;
                             item += n;
                         } while(*item);
+                    }
+                    if(capture != active && (capture & (1u << 5)) && capture != (1u << 5))
+                    {
+                        return false;
                     }
                     double volts = 0;
                     for(auto &j : s.joints)
@@ -346,6 +350,10 @@ namespace
                     high_nod = s.joints[6].position + std::max(0., s.joints[9].position) > 90 * degree
                                    ? s.joints[6].position
                                    : 0.;
+                    if(capture == (1u << 5))
+                    {
+                        gain[5] = soft[5];
+                    }
                     if(high_nod)
                     {
                         std::copy_n(soft, robot_axes, gain);
@@ -369,6 +377,7 @@ namespace
                     }
                     robot_get_status(session, &state);
                     start_neck = state.sent[5];
+                    pickup_gain = gain[5];
                     retract = start_neck < -65 * degree;
                     // 需要现场微调时仅接住当前位置，不启动模型。普通 job 仍直接起立。
                     if(hold)

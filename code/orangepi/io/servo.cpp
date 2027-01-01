@@ -281,13 +281,22 @@ namespace servo
         return true;
     }
     /** 仅在未上力位置允许原有的下垂余量。 */
-    bool drive::capture_allowed(const robot_sample &s, uint16_t added) const
+    bool drive::capture_allowed(const robot_sample &s, uint16_t added, bool lift) const
     {
         for(uint32_t j = 0; j < count; j++)
         {
             if(added & (1u << j))
             {
                 double lo = angle(travel[j][1]), hi = angle(travel[j][0]);
+                // 仅 ID 20 单轴回收允许本机实测的卸力下垂位置。目标仍限于原标定行程。
+                if(lift && j == 5 && s.joints[j].position < lo)
+                {
+                    if(s.joints[j].position < angle(3700))
+                    {
+                        return false;
+                    }
+                    continue;
+                }
                 if(j == 11)
                 {
                     lo = std::min(lo, -24.9 * pi / 180);
@@ -382,7 +391,11 @@ namespace servo
         }
         return true;
     }
-    bool drive::arm(uint16_t mask, const robot_sample &s, uint32_t tick)
+    double neck_minimum()
+    {
+        return angle(travel[5][1]);
+    }
+    bool drive::arm(uint16_t mask, const robot_sample &s, uint32_t tick, double neck_target)
     {
         double q[count];
         uint8_t on[count]{};
@@ -398,6 +411,10 @@ namespace servo
                 q[j] = r.position;
                 on[j] = 1;
             }
+        }
+        if(mask == (1u << 5))
+        {
+            q[5] = neck_target;
         }
         // 写入目标也可能上力，必须先标为未确认。
         state.uncertain |= mask;

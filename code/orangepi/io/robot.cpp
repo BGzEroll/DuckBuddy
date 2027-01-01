@@ -392,8 +392,9 @@ struct robot_session
         {
             return robot_denied;
         }
+        bool lift = mask == neck && !state.torque && kp[5] == 3;
         if(added && (!current.ready || bus::now() - current.start_ns > period ||
-                     !motors.capture_allowed(current, added)))
+                     !motors.capture_allowed(current, added, lift)))
         {
             return robot_denied;
         }
@@ -404,8 +405,24 @@ struct robot_session
         if(added)
         {
             robot_sample captured{};
-            if(!motors.gain(added, kp) || !sample(captured) || !motors.capture_allowed(captured, added) ||
-               bus::now() - captured.start_ns > 16000000 || !motors.arm(added, captured, current.tick))
+            if(!motors.gain(added, kp) || !sample(captured) || !motors.capture_allowed(captured, added, lift))
+            {
+                return failure();
+            }
+            double angle = captured.joints[5].position;
+            if(lift && angle < servo::neck_minimum())
+            {
+                // 只向内回到标定终点，用复采位置作单向收颈的比较基准。
+                double prior[robot_axes]{}, requested[robot_axes]{}, q[robot_axes]{};
+                prior[5] = angle;
+                requested[5] = servo::neck_minimum();
+                if(!servo::transition(requested, captured.joints, neck, q, prior))
+                {
+                    return failure();
+                }
+                angle = q[5];
+            }
+            if(bus::now() - captured.start_ns > 16000000 || !motors.arm(added, captured, current.tick, angle))
             {
                 return failure();
             }
@@ -443,6 +460,11 @@ struct robot_session
             return robot_idle;
         }
         double q[robot_axes];
+        // 单独抬颈时复用接管的单向回收约束，避免切换普通目标时跳至 −65°。
+        if(adjust && mask == neck && state.sent[5] < radians(-65))
+        {
+            pickup = true;
+        }
         if(!servo::transition(target, current.joints, mask, q, pickup ? state.sent : nullptr))
         {
             return robot_denied;
