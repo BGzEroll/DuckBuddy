@@ -1,6 +1,6 @@
 # 双向起落和控制器换版实验
 
-**已在有人看护下完成一轮实机起立、交给正式 r16 站姿网络、交回坐稳。两轮换版仅在模拟总线上通过，仍需现场防跌。** 低头触地、右脚跟进前扑、下坐后倒及极限坐姿的首个合法目标跳变仍有风险。实机动作须另行授权。先读[单命令调试、动作前五秒声音提示及最新实机结果](CYCLE.md)。早期测试见[验收记录](RESULTS.md)和[双髋实机辨识](real2sim/README.md)。
+**新板实机已完成一次卸力接管、A 起立交接、坐稳、换版、B 再起立交接和坐稳。** 仍有后倒和接管触地风险。动作须取得授权并有人在旁防跌。实际使用及失败记录见 [连续换版验收](CYCLE.md)。
 
 本目录以 `feature/r16-motion` 的 `3c63198` 为基线。正式工程不依赖这里的文件。沿用原 [robot.h](../code/orangepi/io/robot.h)、500 kbps、92 B 快照与同步 50 Hz。无需更新 PDB。
 
@@ -57,7 +57,7 @@ python3 export.py ../build/{rise,lower}.npz ../build/candidate.onnx
 
 ## 现场样本和复验
 
-`train/extension.csv` 从后仰前第 121–200 拍截取，列依次为上拍已发目标、当拍实测角、俯仰、横滚、三轴角速度、关节速度、寄存器目标。角度为度，速度为度每秒。每次重置仅取其中一帧作为初态，后续由网络闭环控制。`recover.py` 增补垂颈接管姿态，`contact.py` 同时训练标称与拟合接触，`extension.py` 对跟脚和伸膝邻域继续搜索。`park.py` 增补后靠样本，refine 仅优化接回邻域。从 9e3dda2 的权重提取原始 231/68 单元后才能执行首次扩展。交付起立参数在 contact 第 19 代基础上混入 20% 的 extension 第 19 代改动，坐姿参数取 park 第 20 代继续 refine 第 13 代。以下复验直接使用交付模型。
+`train/extension.csv` 从后仰前第 121–200 拍截取，列依次为上拍已发目标、当拍实测角、俯仰、横滚、三轴角速度、关节速度、寄存器目标。角度为度，速度为度每秒。每次重置仅取其中一帧作为初态，后续由网络闭环控制。`recover.py` 增补垂颈接管姿态，`contact.py` 同时训练标称与拟合接触，`extension.py` 对跟脚和伸膝邻域继续搜索。`park.py` 增补后靠样本，refine 仅优化接回邻域。从 9e3dda2 的权重提取原始 231/68 单元后才能执行首次扩展。旧板起立参数在 contact 第 19 代基础上混入 20% 的 extension 第 19 代改动，坐姿参数取 park 第 20 代继续 refine 第 13 代。本轮使用 2c43561 的上版起立参数，运行 `transfer_fit.py 输入.npz 输出前缀`，仅将第 18 代第 82 至 125 号单元权重差的 30% 合入，其余及坐姿参数保持不变。`landings.csv` 为五次回坐后第 0、50、144 拍，前三轮用于训练，末两轮用于评估。`restart.csv` 是模拟的短停和长停样本，可用末尾参数 restart 继续训练。`follow.csv` 保留本次失败第 60–151 拍，供 `follow.py 输入.npz 输出前缀` 离线搜索，生成候选未部署。以下复验直接使用交付模型。
 
 ```bash
 cd train
@@ -69,6 +69,8 @@ make CROSS= OUT=build/host ORT="$HOST_ORT" build/host/{busy,r16,r16-long,replay}
 build/host/busy
 (cd "$POLICIES" && sha256sum --quiet -c "$OLDPWD/../code/orangepi/motion/models.sha256")
 cp "$POLICIES"/{hd1910_m6_sitstand_8997,hd1910_standup_clearance_13995,hd1910_walk_m6_lateral_9497}.onnx build/host/
+python3 test/loop.py placed cycle-r16
+DWELL=250 python3 test/loop.py loose cycle-fitted-r16
 python3 test/loop.py tilted hold
 python3 test/loop.py held adjust
 python3 test/loop.py held held-cycle-r16

@@ -181,6 +181,7 @@ def run(key="natural", mode="physics", gain=0.4):
                 "held": 2025,
                 "tilted": 2030,
                 "loose": 2038,
+                "placed": 2028,
             }.get(key, 2025)
             raw[s.active, 0] = np.rint(2048 - q / s.unit)
             raw[s.active, 1] = np.rint(-v / s.speed_unit)
