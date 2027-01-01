@@ -61,7 +61,7 @@ extern "C"
         uint8_t motion, blocked;
     } robot_status;
 
-    robot_session *robot_init(uint8_t six_face);
+    robot_session *robot_init(void);
     int32_t robot_authorize(robot_session *s);
     int32_t robot_read(robot_session *s, robot_sample *sample);
     int32_t robot_set_torque(robot_session *s, uint16_t mask, const uint8_t *kp);

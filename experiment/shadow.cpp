@@ -12,7 +12,7 @@ int main(int argc, char **argv)
         return 1;
     }
     transfer model(argv[1]);
-    auto s = robot_init(1);
+    auto s = robot_init();
     if(!s)
     {
         return 2;

@@ -462,8 +462,8 @@ namespace robot
 {
     extern "C"
     {
-        /** 默认只读，核对 PDB、15 台舵机及初始卸力状态。只有对应板才选择六面标定。 */
-        robot_session *robot_init(uint8_t six_face)
+        /** 默认只读，核对 PDB、15 台舵机及初始卸力状态。 */
+        robot_session *robot_init(void)
         {
             auto s = std::make_unique<robot_session>();
             uint32_t info[9];
@@ -476,7 +476,6 @@ namespace robot
                 return nullptr;
             }
             s->filter.tick_us = config[0];
-            s->filter.six_face = six_face;
             return s.release();
         }
         /** 首拍前显式申请运动权限，不写舵机。 */

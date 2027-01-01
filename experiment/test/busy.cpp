@@ -6,7 +6,7 @@ int main()
     for(int32_t test = 0; test < 3; test++)
     {
         mock::reset();
-        auto s = robot_init(0);
+        auto s = robot_init();
         assert(s && robot_authorize(s) == robot_ok);
         robot_sample sample{};
         for(uint32_t k = 0; k < 25; k++)

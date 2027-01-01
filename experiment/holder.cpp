@@ -537,10 +537,8 @@ int main(int argc, char **argv)
 
 #ifdef SIMULATED
     mock::reset();
-    auto session = robot_init(0);
-#else
-    auto session = robot_init(1);
 #endif
+    auto session = robot_init();
     if(!session || robot_authorize(session) != robot_ok)
     {
         return 3;

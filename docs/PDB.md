@@ -43,4 +43,4 @@ snapshot_us 是前台准备快照时的 MCU 时间，减去 published_us 只表�
 - [timebase.h](../code/pdb/app/timebase.h) 在 TIM2 CC1 更新微秒基准。原始计数每 67.109 秒回绕，转换后的 MCU 微秒时间每约 71.58 分钟回绕。published_us 为数据处理完成、快照指针切换前的本地时间。用 `uint32_t(new_us - old_us)` 求差。IMU tick 和 MCU 微秒属于两个时钟域，不能直接相减。复位后重新起算。
 - [imu.cpp](../code/pdb/app/imu.cpp) 按二进制浮点尾数乘积及一次最近偶数舍入换算。加速度 0.244 mg/count，乘 0.001 × 9.80665 转成 m/s²。角速度 35 mdps/count、零偏 4.375 mdps/count，再从 °/s 转为 rad/s。
 - 保留芯片原生右手坐标系。SFLP 输出 binary16 的 XYZ，扩展到 float32 后恢复 W。若舍入使 XYZ 平方和大于 1，归一化 XYZ 并取 W=0，否则 W 为剩余量的平方根。与上一帧点积为负时整体反号。采用 Hamilton 四元数，约定 `v_ref = q ⊗ v_sensor ⊗ q*`。参考系 Z 向上，偏航无绝对北向。芯片重力仍参与 SFLP FIFO 配对，不随快照返回。零偏为硬件估计，PDB 不从原始角速度扣除。
-- 本板有已知 Z 轴约 +0.6 g 的静态偏移，见[六面记录](measurements/pdb/six-faces.csv)。固件未引入补偿、人工标定、机身变换、附加滤波或软件融合。本机六面补正由[香橙派侧](ORANGEPI.md)显式选择，换板后重新核对。
+- 旧板有已知 Z 轴约 +0.6 g 的静态偏移，见[六面记录](measurements/pdb/six-faces.csv)。固件未引入补偿、人工标定、机身变换、附加滤波或软件融合。新板由[香橙派侧](ORANGEPI.md)直接使用标准单位数据和芯片姿态。

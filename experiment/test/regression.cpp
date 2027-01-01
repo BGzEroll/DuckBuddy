@@ -7,7 +7,7 @@ int main(int argc, char **argv)
     policy::model net(argv[1]);
     motion::control ctl(net);
     mock::reset();
-    auto r = robot_init(0);
+    auto r = robot_init();
     assert(r && robot_authorize(r) == robot_ok);
     const double q[] = {0, 7, -22, 66, 7, -135, -30, 0, 0, 0, 0, -7, 22, -66, -7};
     for(uint32_t i = 0; i < robot_axes; i++)

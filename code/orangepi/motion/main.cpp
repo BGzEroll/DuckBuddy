@@ -244,7 +244,7 @@ int main(int argc, char **argv)
         {
             model = std::make_unique<policy::model>(argv[2]);
         }
-        link = robot_init(1);
+        link = robot_init();
         if(!link)
         {
             fprintf(stderr, "初始化失败，检查总线交接、扭矩和板端版本\n");

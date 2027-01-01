@@ -41,7 +41,7 @@ namespace imu
     {
         const auto &a = raw.a;
         const auto &f = raw.f;
-        // 包括接管时重新读取的中间帧，只有控制拍才更新姿态积分。
+        // 包括接管时重新读取的中间帧，只有控制拍才更新躯干姿态。
         if(initialized &&
            (int32_t(raw.snapshot_us - snapshot_us) <= 0 || a.ticks <= ticks[0] || f.ticks <= ticks[1] ||
             int32_t(a.sequence - sequence[0]) <= 0 || int32_t(f.sequence - sequence[1]) <= 0))
@@ -67,70 +67,6 @@ namespace imu
         return true;
     }
 
-    bool attitude::correct(robot_imu &s, const vector3 &rate, float *q)
-    {
-        // 仅用于六面记录对应的这块 PDB，按传感器 XYZ 排列。
-        constexpr vector3 bias = {0.4009535, 0.763158, 5.8482515},
-                          gain = {0.99002427, 0.98975053, 0.99059715};
-        vector3 a;
-        for(uint32_t i = 0; i < 3; i++)
-        {
-            a[i] = (s.raw_accel[i] - bias[i]) / gain[i];
-        }
-        mount(s.accel, a);
-        double magnitude = std::sqrt(dot(a, a));
-        double dt = (s.published_us[0] - previous_us) * 1e-6;
-        bool near_g = std::abs(magnitude - 9.80665) < 1.3;
-        vector3 v;
-        if(samples && dt > 0 && dt < 0.1)
-        {
-            vector3 step;
-            for(uint32_t i = 0; i < 3; ++i)
-            {
-                step[i] = -0.5 * dt * (prior[i] + rate[i]);
-            }
-            auto d = cross(step, up), d2 = cross(step, d);
-            double weight = near_g ? dt / (0.6 + dt) : 0;
-            for(uint32_t i = 0; i < 3; i++)
-            {
-                double p = up[i] + d[i] + 0.5 * d2[i];
-                v[i] = near_g ? p + weight * (a[i] / magnitude - p) : p;
-            }
-            normalize(v);
-        }
-        else if(near_g)
-        {
-            for(uint32_t i = 0; i < 3; i++)
-            {
-                v[i] = a[i] / magnitude;
-            }
-        }
-        else
-        {
-            return false;
-        }
-        // 沿用原算法的 binary32 归一化和回写，增量在双精度中计算。
-        float length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-        double w = q[0] / length, x = q[1] / length, y = q[2] / length, z = q[3] / length;
-        vector3 raw = {2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)};
-        double scalar = 1 + dot(v, raw);
-        auto u = cross(v, raw);
-        double norm = std::sqrt(scalar * scalar + dot(u, u));
-        if(!std::isfinite(norm) || norm <= 1e-6)
-        {
-            return false;
-        }
-        auto [i, j, k] = u;
-        q[0] = (w * scalar - x * i - y * j - z * k) / norm;
-        q[1] = (w * i + x * scalar + y * k - z * j) / norm;
-        q[2] = (w * j - x * k + y * scalar + z * i) / norm;
-        q[3] = (w * k + x * j - y * i + z * scalar) / norm;
-        previous_us = s.published_us[0];
-        up = v;
-        prior = rate;
-        return true;
-    }
-
     /** 扣除一次芯片零偏，将姿态和向量转换到躯干系 y,x,-z。 */
     bool attitude::update(robot_imu &s)
     {
@@ -144,19 +80,8 @@ namespace imu
             }
         }
         mount(s.gyro, rate);
-        float q[4];
-        std::copy_n(s.raw_q, 4, q);
-        if(six_face)
-        {
-            if(!correct(s, rate, q))
-            {
-                return false;
-            }
-        }
-        else
-        {
-            mount(s.accel, {s.raw_accel[0], s.raw_accel[1], s.raw_accel[2]});
-        }
+        mount(s.accel, {s.raw_accel[0], s.raw_accel[1], s.raw_accel[2]});
+        const auto &q = s.raw_q;
         double n = 0;
         for(double a : q)
         {

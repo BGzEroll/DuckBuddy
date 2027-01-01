@@ -45,10 +45,8 @@ int main()
 {
 #ifdef SIMULATED
     mock::reset();
-    auto link = robot_init(0);
-#else
-    auto link = robot_init(1);
 #endif
+    auto link = robot_init();
     if(!link || robot_authorize(link) != robot_ok)
     {
         return 1;

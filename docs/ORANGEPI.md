@@ -77,7 +77,7 @@ aarch64-linux-gnu-g++ -std=c++17 -O3 -Icode/orangepi/io -c step.cpp
 # 与调用方一起链接 code/orangepi/build/libio.a
 ```
 
-1. `robot_init(1)` 选择本机六面修正，其他板用 `robot_init(0)`。初始化失败返回空指针。默认只读，盘点身份、锁、位置模式与卸力状态。维护时单独使用 [pdbctl](IAP.md)。
+1. `robot_init()` 无参数，调用方需使用新头文件重编。初始化失败返回空指针。默认只读，盘点身份、锁、位置模式与卸力状态。维护时单独使用 [pdbctl](IAP.md)。
 2. 需要运动时，首拍前显式调用 `robot_authorize(s)`，检查返回 `robot_ok`。只授权本次独占会话，按原路径尝试将调用线程设为 SCHED_RR 10。它不会写舵机。
 3. 只使用返回 `robot_ok` 的读取结果。姿态累计 25 个有效样本后 `ready` 置位。需要接管时，在读写之间用 `robot_set_torque(s, mask, kp)` 指定整组期望上力位。kp 是按下表排列的 15 个 uint8_t 原始比例增益，调度由上层决定。新轴先写增益并回读，重新采样，复采的新增轴位置也须通过接管行程判据，在 16 ms 窗口内按这份实测位置预填，再写扭矩并回读。接管使用已有下垂余量，常规写入不使用该余量或起坐专用放宽。
 4. `robot_set_gain(s, kp)` 只改已上力轴并回读。每拍仅消费一次 `robot_write`，输入 15 个有限弧度值，未驱动轴可填实测值，组合判断直接使用当拍实测姿态。下发前处理髋膝踝、双足、头壳、喙和俯仰架间隙。仅调整并发送掩码内的轴。组合边界向内取可发送的位置码，单轴仍取最近码。已有被动冲突允许无关动作和退出冲突。若主动目标会新增或加剧干涉且无法避让，返回 robot_denied，不发目标。主动嘴兼顾当前和目标开度，被动嘴使用实测开度。
@@ -104,7 +104,7 @@ aarch64-linux-gnu-g++ -std=c++17 -O3 -Icode/orangepi/io -c step.cpp
 
 - 固定映射及实测端点见 [servo.cpp](../code/orangepi/io/servo.cpp)。15 轴均以零位架 2048 为零，正向计数递减，4096 计数一圈。硬件中位已校正，不叠加旧偏移。CAD 站姿与此零点不同。拆换舵机后须重新核对对应轴。全轴掩码 0x7fff，实验策略的 0x7dff 排除了嘴。
 - 反馈为当拍 rad、rad/s、带符号 mA、V、°C 和有符号负载计数。电流方向按寄存器，速度方向按关节。模型需要的上一拍速度、电流绝对值和观测加工归调用方。
-- [imu.cpp](../code/orangepi/io/imu.cpp) 保留原始传感器值与 SFLP 零偏。安装变换为 y,x,−z，角速度仅扣偏一次。六面修正取自[本机记录](measurements/pdb/six-faces.csv)。q 为躯干到参考系的 wxyz，gravity 为世界向下单位向量投影到躯干系。该向量由修正后的四元数计算。
+- [imu.cpp](../code/orangepi/io/imu.cpp) 保留原始传感器值与 SFLP 零偏。安装变换为 y,x,−z，角速度仅扣偏一次。[旧板六面记录](measurements/pdb/six-faces.csv)仅供历史对照。q 为躯干到参考系的 wxyz，gravity 为世界向下单位向量投影到躯干系。该向量由安装变换后的 SFLP 四元数计算。
 - start_ns、servo_ns、finish_ns 属于 Linux。snapshot_us、published_us 是 MCU 的 32 位微秒，按无符号差计算年龄。ticks 是 IMU 展开的采样计数。tick_us 从初始化时的一次 CONFIG 读取并缓存。用 tick 与 request 追溯控制拍和请求，不能跨时钟域直接相减。
 
 标定依据为实验分支 [joints.csv](https://github.com/BGzEroll/DuckBuddy/blob/7a5358c24f88747625299b7559e58faaaecda088/docs/measurements/direct/joints.csv) 和 [center.csv](https://github.com/BGzEroll/DuckBuddy/blob/7a5358c24f88747625299b7559e58faaaecda088/docs/measurements/direct/center.csv)。该分支四组历史记录共 1199 帧、16786 个主动轴位置码。以最终位置码复算组合间隙，原本可行的 680 帧全部保持原码。其余 519 帧修正颈部 63 处、膝 323 处、髋侧摆 225 处、髋偏航 111 处。其中 716 处只变动一码，另 6 处因双足间隙改用最终姿态计算而变动 2–33 码。此处为离线回放，实机只读时延见[同步周期](ORANGEPI_CAPABILITIES.md#三种时间尺度)。
