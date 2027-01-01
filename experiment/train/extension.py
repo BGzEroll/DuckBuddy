@@ -6,11 +6,11 @@ from world import Worlds, np
 samples = np.loadtxt("extension.csv", delimiter=",")
 
 
-def setup(ticks, rng, scale):
+def setup(ticks, rng, scale, data=samples, first=121):
     cases = []
     velocity = []
     for i, k in enumerate(ticks):
-        row = samples[k - 121]
+        row = data[k - first]
         x = row[:30].copy()
         vel = np.zeros(34)
         vel[3:6] = np.radians(row[30:33])
@@ -34,7 +34,7 @@ def setup(ticks, rng, scale):
             )
         )
         velocity.append(vel)
-    return cases, np.array(velocity), np.radians(samples[np.asarray(ticks) - 121, 47:])
+    return cases, np.array(velocity), np.radians(data[np.asarray(ticks) - first, 47:])
 
 
 def score(z):
