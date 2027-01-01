@@ -65,6 +65,23 @@ execute()
     fi
 }
 
+extra=()
+if [[ $command = walk ]];then
+    (( $# && $#%4==0 ))
+    mkdir -p "$arm"
+    python3 - "$@" > "$arm/route.txt" <<'PYTHON'
+import math,sys
+values=list(map(float,sys.argv[1:]))
+for i in range(0,len(values),4):
+    row=values[i:i+4]
+    if not all(map(math.isfinite,row)) or row[-1]<=0:
+        sys.exit("每段需要前向、左向、左转速度及正的持续秒数")
+    print(*row)
+PYTHON
+    extra=("$arm/route.txt")
+    command=cycle
+    set -- walk
+fi
 case "$command" in
 start|replace-holder)
     start_holder "$command"
@@ -80,7 +97,7 @@ cycle|job)
         mkdir -p "$arm"
         files=()
         for source in "$@"; do
-            if [[ $source = r16 || $source = r16-long ]]; then
+            if [[ $source = walk || $source = r16 || $source = r16-long ]]; then
                 make "$arm/$source"
                 files+=("$arm/$source")
                 manifest=$PWD/../code/orangepi/motion/models.sha256
@@ -93,7 +110,7 @@ cycle|job)
             files+=("$file")
         done
     fi
-    candidates=$(upload task.py "${files[@]}" "${models[@]}")
+    candidates=$(upload task.py "${files[@]}" "${models[@]}" "${extra[@]}")
     args=()
     for file in "${files[@]}"; do
         args+=("../$candidates/${file##*/}")
@@ -111,7 +128,11 @@ adjust)
     for value in "$@";do [[ $value =~ ^[+-]?[0-9]+([.][0-9]+)?$ ]]; done
     execute task.py "$@"
     ;;
-hold|resume|sit)
+hold)
+    for id in "$@";do [[ $id =~ ^[0-9]+$ ]];done
+    execute task.py "$@"
+    ;;
+relax|resume|sit)
     execute task.py
     ;;
 status|joints|pause|recover|release-supported|quit)

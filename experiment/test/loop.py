@@ -14,6 +14,7 @@ from bam.mujoco import MujocoController
 
 
 def run(key="natural", mode="physics", gain=0.4):
+    walking = mode == "walk"
     formal = mode.endswith("-r16")
     if formal:
         mode = mode.removesuffix("-r16")
@@ -57,6 +58,8 @@ def run(key="natural", mode="physics", gain=0.4):
         end = len(capture) if raised else len(capture) - 1
     mock = mode in ["regression", "fall", "pause", "late", "low", "fixed", "jitter", "blocked_down"]
     programs = ["r16", "r16-long"] if formal else ["example", "new"]
+    if walking:
+        programs = ["walk"]
     files = [root / "build/host" / x for x in programs]
     if restart:
         queue = deque([np.radians(pose[:14])] * 8, maxlen=8)
@@ -276,6 +279,16 @@ def run(key="natural", mode="physics", gain=0.4):
                     "low",
                     low,
                     flush=True,
+                )
+            if walking and (name != previous or name == "test" and k % 25 == 0):
+                a, b, c, e = d.qpos[3:7]
+                print(
+                    "pose",
+                    k,
+                    name,
+                    *np.round(
+                        [*d.qpos[:3], np.arctan2(2 * (a * e + b * c), 1 - 2 * (c * c + e * e)), pitch], 4
+                    )
                 )
             if name != previous:
                 if previous == "test" or previous == "down":

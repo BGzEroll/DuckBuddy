@@ -48,11 +48,11 @@ $(OUT)/probe: real2sim/probe.cpp $(driver) $(headers) | $(OUT)
 $(OUT)/probe-sim: real2sim/probe.cpp test/bus.h $(driver) $(headers) | $(OUT)
 	$(CROSS)g++ $(flags) -DSIMULATED $(filter %.cpp,$^) $(virtual) -o $@
 
-$(OUT)/busy $(OUT)/adjust: $(OUT)/%: test/%.cpp test/bus.h $(driver) $(headers) | $(OUT)
+$(OUT)/busy $(OUT)/adjust $(OUT)/lift: $(OUT)/%: test/%.cpp test/bus.h $(driver) $(headers) | $(OUT)
 	$(CROSS)g++ $(flags) $(filter %.cpp,$^) $(virtual) -o $@
 
 $(OUT)/replay: test/replay.cpp policy.cpp policy.h $(io)/robot.h | $(OUT)
 	$(CROSS)g++ $(flags) $(filter %.cpp,$^) $(lib) -o $@
 
-$(OUT)/r16 $(OUT)/r16-long: r16.cpp client.h $(io)/../motion/policy.cpp $(io)/../motion/policy.h $(io)/robot.h | $(OUT)
+$(OUT)/walk $(OUT)/r16 $(OUT)/r16-long: r16.cpp client.h $(io)/../motion/policy.cpp $(io)/../motion/policy.h $(io)/robot.h | $(OUT)
 	$(CROSS)g++ $(flags) -DSTAND_TICKS=$(if $(findstring long,$@),150,100) $(filter %.cpp,$^) $(lib) -o $@
